@@ -53,3 +53,25 @@ _Avoid_: mode, rules
 **Legacy Rule**:
 A behaviour of the **Legacy Client** that other players or replays can see, kept on purpose in the **Rust Client** under a stable name and with its own test.
 _Avoid_: quirk, bug-compat
+
+### Online play
+
+**Room**:
+The server channel where a **Series** of **Matches** is played, joined by players and **Spectators**.
+_Avoid_: channel, lobby, game room
+
+**Spectator**:
+A member of a **Room** who watches its **Matches** without holding a **Seat**.
+_Avoid_: observer, viewer
+
+**Series**:
+The run of **Matches** played in one **Room**, with each player's win count carried from one **Match** to the next.
+_Avoid_: set, best-of, session
+
+**Join Log**:
+A **Rust Client** player's record of a **Match** in progress (its setup and every message applied so far), sent to a joining **Rust Client** so it can re-simulate the **Match** exactly.
+_Avoid_: snapshot, catch-up data
+
+**Rejoin**:
+A disconnected player's return to the same **Room**, keeping their **Series** wins; the **Match** in progress at the disconnect is still lost.
+_Avoid_: reconnect, resume
