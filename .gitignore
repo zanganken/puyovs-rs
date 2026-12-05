@@ -3,3 +3,6 @@ docs/agents/subagent-sizing.md
 
 # workspace
 puyovs-3.code-workspace
+
+# agent worktrees
+.claude/worktrees/
