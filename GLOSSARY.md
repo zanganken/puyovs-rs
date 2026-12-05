@@ -54,6 +54,14 @@ _Avoid_: mode, rules
 A behaviour of the **Legacy Client** that other players or replays can see, kept on purpose in the **Rust Client** under a stable name and with its own test.
 _Avoid_: quirk, bug-compat
 
+**Conformance**:
+The property that the **Rust Client**'s game logic reaches the same outcomes as the **Legacy Client**'s from the same **Match** setup and messages.
+_Avoid_: parity, accuracy, correctness
+
+**Divergence**:
+The first **Tick** at which the **Rust Client** and the **Legacy Client** disagree about a **Seat** in the same **Match**.
+_Avoid_: mismatch, diff
+
 ### Online play
 
 **Room**:
