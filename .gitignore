@@ -6,3 +6,6 @@ puyovs-3.code-workspace
 
 # agent worktrees
 .claude/worktrees/
+
+# local replay corpus (player names; never committed)
+/corpus/
