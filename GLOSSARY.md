@@ -58,6 +58,14 @@ _Avoid_: replay human
 One step of the **Match**, every 16 ms (62.5 per second), the only unit of time the game logic knows.
 _Avoid_: frame, update
 
+**Button**:
+One of the seven game inputs (Up, Down, Left, Right, A, B, Start) that a **Local Seat**'s player presses each **Tick**.
+_Avoid_: key, action, control
+
+**Binding**:
+The keyboard key or gamepad input that presses a **Button**.
+_Avoid_: mapping, keybind, control
+
 **Rule Set**:
 A named set of game rules (Tsu, Fever, Fever 15th, EndlessFeverVS, and the offline modes) that a **Match** is played under, adjusted by room options.
 _Avoid_: mode, rules
