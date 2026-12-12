@@ -1,31 +1,33 @@
 <!doctype html>
 <!--
-  PROTOTYPE, throwaway. Ticket: zanganken/puyovs-3#7 "Rust Client UI design".
-  Three radically different variants of the Rust Client's shell and flow, each
-  shown on five screens, switchable via ?variant=A|B|C&screen=home|lobby|offline|game|post.
+  PROTOTYPE, throwaway. Ticket: zanganken/puyovs-3#22
+  "Prototype: a first draft of the reference Rust Client UI, assuming Build 31".
+  Built on prototype/7-ui-design (variant B "Lobby client" chosen; A and C removed).
+  Every state is reachable with ?screen=<key> (see SCREENS below) or the yellow prototype bar.
+  Extra prototype params: ?lang=en|ja  ?b31=1 (outline every place the Build 31 assumption shows)
+                          ?rs=1 (show which players run the Rust Client: an open question).
   Open the file in a browser (double-click), or: python3 -m http.server -d prototype/ui 8000
-  Keys: Left/Right cycle variants, Up/Down cycle screens (prototype bar, not part of the design).
+  Keys: Up/Down cycle screens (prototype bar, not part of the design).
   The 640x480 arena is a placeholder at Legacy geometry (fields 192x336 at x=48 and x=400, y=84),
   scaled as one block. Its contents come from User Content and are not being redesigned.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>PROTOTYPE - Rust Client UI</title>
+<title>PROTOTYPE - Rust Client UI (Build 31 draft)</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; font-family: system-ui, "Segoe UI", sans-serif; }
+  html, body { margin: 0; height: 100%; font-family: system-ui, "Segoe UI", "Noto Sans", "Noto Sans CJK JP", "Noto Sans Arabic", sans-serif; }
   body { overflow: hidden; }
   #app { position: fixed; inset: 0; }
   button { font: inherit; cursor: pointer; }
 
-  /* ---------- shared: the Legacy arena (User Content, fixed geometry) ---------- */
+  /* ---------- the Legacy arena (User Content, fixed geometry) ---------- */
   .arena-fit { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
   .arena { position: absolute; width: 640px; height: 480px; transform-origin: center center;
     background: linear-gradient(160deg, #2f5d3a, #1c3a24 60%, #0e2414); box-shadow: 0 0 0 1px #0006; }
   .arena .tag { position: absolute; left: 6px; top: 4px; font: 10px monospace; color: #fff8; }
-  .field { position: absolute; top: 84px; width: 192px; height: 336px; background: #000a;
-    outline: 13px solid #c9b48a55; outline-offset: 0; }
+  .field { position: absolute; top: 84px; width: 192px; height: 336px; background: #000a; outline: 13px solid #c9b48a55; }
   .field.p1 { left: 48px; } .field.p2 { left: 400px; }
   .puyo { position: absolute; width: 32px; height: 32px; border-radius: 50%; box-shadow: inset -3px -4px 0 #0004; }
   .c0 { background: #e33; } .c1 { background: #3c4; } .c2 { background: #36e; } .c3 { background: #ec3; } .c4 { background: #a4d; }
@@ -35,70 +37,44 @@
   .score.p1 { left: 48px; } .score.p2 { left: 400px; }
   .nuis { position: absolute; top: 60px; height: 18px; display: flex; gap: 2px; }
   .nuis.p2 { left: 400px; } .nuis i { width: 18px; height: 18px; border-radius: 50%; background: #ddd; }
+  .arena .ov { position: absolute; inset: 0; background: #000b; display: grid; place-items: center; color: #fff; text-align: center; font-size: 15px; }
+  .arena .ov b { display: block; font-size: 22px; margin-bottom: 6px; }
+  .bar { width: 260px; height: 8px; background: #fff3; border-radius: 4px; margin: 10px auto 0; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: #7fb8ff; }
 
-  /* ---------- prototype switcher (not part of the design) ---------- */
+  /* ---------- prototype bar and markers (not part of the design) ---------- */
   #proto-bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 9999;
     display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
     background: #ff0; color: #000; font: 13px/1 monospace; box-shadow: 0 4px 18px #0008; border: 2px solid #000; }
   #proto-bar button { border: 0; background: #000; color: #ff0; border-radius: 999px; width: 26px; height: 26px; }
-  #proto-bar select { font: inherit; }
-  #proto-bar .lbl { min-width: 200px; text-align: center; font-weight: bold; }
+  #proto-bar select, #proto-bar label { font: inherit; }
+  body.b31 .b31 { outline: 2px dashed #ff0 !important; outline-offset: 2px; position: relative; }
+  body.b31 .b31::after { content: "B31"; position: absolute; top: -9px; right: -6px; background: #ff0; color: #000;
+    font: bold 9px monospace; padding: 1px 3px; border-radius: 3px; z-index: 5; }
+  .q { background: #ff0; color: #000; font: 11px monospace; padding: 2px 6px; border-radius: 4px; }
 
-  /* ======================= VARIANT A: Title menu ======================= */
-  .A { background: radial-gradient(circle at 30% 20%, #3b2a6b, #120c24 70%); color: #f3eefe; height: 100%; }
-  .A .hint { position: absolute; bottom: 60px; left: 48px; font-size: 13px; opacity: .6; letter-spacing: 1px; }
-  .A .logo { font-size: 64px; font-weight: 900; letter-spacing: -2px; line-height: .9; }
-  .A .logo small { display: block; font-size: 16px; letter-spacing: 6px; opacity: .6; font-weight: 600; }
-  .A .home { display: grid; grid-template-columns: 1fr 1fr; height: 100%; padding: 80px 48px; gap: 48px; }
-  .A .menu { list-style: none; padding: 0; margin: 48px 0 0; display: flex; flex-direction: column; gap: 6px; }
-  .A .menu li { font-size: 30px; font-weight: 800; padding: 8px 18px; border-radius: 10px; opacity: .55; }
-  .A .menu li.on { opacity: 1; background: #ffffff18; border-left: 6px solid #ffcc33; }
-  .A .side { align-self: center; background: #0005; border-radius: 16px; padding: 28px; }
-  .A .side h3 { margin: 0 0 8px; color: #ffcc33; }
-  .A .page { height: 100%; padding: 36px 48px; display: flex; flex-direction: column; }
-  .A .crumb { font-size: 14px; letter-spacing: 3px; opacity: .6; text-transform: uppercase; }
-  .A .page h1 { font-size: 44px; margin: 4px 0 20px; }
-  .A .tabs { display: flex; gap: 8px; margin-bottom: 24px; }
-  .A .tabs span { padding: 8px 20px; border-radius: 999px; background: #ffffff12; font-weight: 700; }
-  .A .tabs span.on { background: #ffcc33; color: #120c24; }
-  .A .bigcards { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; flex: 1; max-height: 340px; }
-  .A .bigcard { border-radius: 20px; padding: 28px; display: flex; flex-direction: column; justify-content: flex-end; font-size: 18px; }
-  .A .bigcard b { font-size: 48px; }
-  .A .bigcard.tsu { background: linear-gradient(140deg, #e33, #7a1030); outline: 4px solid #ffcc33; }
-  .A .bigcard.fev { background: linear-gradient(140deg, #36e, #1a1060); }
-  .A .steps { display: flex; gap: 0; margin-bottom: 24px; }
-  .A .steps span { flex: 1; padding: 10px; border-bottom: 4px solid #ffffff22; opacity: .5; font-weight: 700; }
-  .A .steps span.on { border-color: #ffcc33; opacity: 1; } .A .steps span.done { border-color: #ffcc3388; opacity: .8; }
-  .A .rows { display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
-  .A .rows div { padding: 16px 22px; background: #ffffff0d; border-radius: 12px; display: flex; justify-content: space-between; font-size: 20px; font-weight: 700; }
-  .A .rows div.on { background: #ffcc33; color: #120c24; }
-  .A .rows div small { font-weight: 400; opacity: .7; font-size: 15px; }
-  .A .game { display: grid; grid-template-columns: 220px 1fr 220px; height: 100%; background: #000; }
-  .A .pcard { padding: 24px 18px; display: flex; flex-direction: column; gap: 8px; }
-  .A .pcard .av { width: 100%; aspect-ratio: 1; border-radius: 16px; background: #ffffff10; display: grid; place-items: center; font-size: 12px; opacity: .7; }
-  .A .pcard b { font-size: 22px; } .A .pcard .wins { font-size: 40px; font-weight: 900; color: #ffcc33; }
-  .A .toast { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); background: #000c; padding: 8px 16px; border-radius: 8px; font-size: 14px; }
-  .A .overlay { position: absolute; inset: 0; background: #000b; display: grid; place-items: center; }
-  .A .overlay .box { text-align: center; }
-  .A .overlay h2 { font-size: 56px; margin: 0; color: #ffcc33; }
-
-  /* ======================= VARIANT B: Lobby client ======================= */
-  .B { background: #1d2127; color: #dfe3ea; height: 100%; display: grid; grid-template-rows: 44px 1fr; font-size: 14px; }
+  /* ======================= Lobby client ======================= */
+  .B { background: #1d2127; color: #dfe3ea; height: 100%; display: grid; grid-template-rows: 44px auto 1fr; font-size: 14px; }
   .B .top { display: flex; align-items: center; gap: 16px; padding: 0 14px; background: #15181d; border-bottom: 1px solid #2c323b; }
   .B .top .brand { font-weight: 800; color: #7fb8ff; }
   .B .top .sp { flex: 1; }
   .B .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #4c4; margin-right: 6px; }
+  .B .dot.warn { background: #e0b050; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .B .strip { background: #4a3a14; color: #ffd98a; padding: 7px 14px; border-bottom: 1px solid #6a5320; display: flex; gap: 12px; align-items: center; }
   .B .body { display: grid; grid-template-columns: 64px 1fr 300px; min-height: 0; }
   .B .rail { background: #15181d; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 10px; border-right: 1px solid #2c323b; }
-  .B .rail div { width: 52px; padding: 8px 0; text-align: center; font-size: 10px; border-radius: 8px; opacity: .6; }
+  .B .rail div { width: 56px; padding: 8px 0; text-align: center; font-size: 10px; border-radius: 8px; opacity: .6; cursor: pointer; }
   .B .rail div i { display: block; font-style: normal; font-size: 20px; }
   .B .rail div.on { background: #2b3440; opacity: 1; color: #7fb8ff; }
-  .B .main { padding: 16px 20px; overflow: auto; min-width: 0; }
+  .B .main { padding: 16px 20px 70px; overflow: auto; min-width: 0; position: relative; }
   .B h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #8a94a3; margin: 18px 0 8px; }
+  .B h2:first-child { margin-top: 2px; }
   .B .queues { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .B .queue { background: #252b33; border: 1px solid #323a45; border-radius: 8px; padding: 14px; display: flex; align-items: center; justify-content: space-between; }
   .B .queue b { font-size: 18px; } .B .btn { background: #3a7bd5; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; }
-  .B .btn.ghost { background: #323a45; }
+  .B .btn.ghost { background: #323a45; } .B .btn.sm { padding: 3px 9px; font-size: 12px; }
+  .B .btn:disabled { opacity: .5; cursor: default; }
   .B table { width: 100%; border-collapse: collapse; }
   .B th { text-align: left; color: #8a94a3; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid #323a45; }
   .B td { padding: 7px 8px; border-bottom: 1px solid #262c34; }
@@ -107,285 +83,369 @@
   .B .rhead { color: #8a94a3; font-weight: 600; padding: 0 12px 6px; }
   .B .room { background: #232830; border: 1px solid #2c323b; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
   .B .room.sel { border-color: #3a7bd5; }
-  .B .plist { margin: 6px 0 0 48px; max-width: 340px; font-size: 13px; }
-  .B .prow { display: grid; grid-template-columns: 130px 70px 60px; padding: 3px 0; color: #c3c9d3; }
+  .B .plist { margin: 6px 0 0 48px; max-width: 360px; font-size: 13px; }
+  .B .prow { display: grid; grid-template-columns: 150px 70px 60px; padding: 3px 0; color: #c3c9d3; }
   .B .prow.more { display: block; color: #7fb8ff; cursor: pointer; }
   .B .chip { display: inline-block; padding: 1px 7px; border-radius: 4px; background: #323a45; font-size: 12px; }
+  .B .rsb { display: inline-block; font-size: 9px; font-weight: 800; color: #ffb37f; border: 1px solid #ffb37f88; border-radius: 3px; padding: 0 3px; margin-left: 5px; vertical-align: 1px; }
   .B .dock { background: #181b20; border-left: 1px solid #2c323b; display: grid; grid-template-rows: auto 1fr auto auto; min-height: 0; }
   .B .dock .tabs { display: flex; border-bottom: 1px solid #2c323b; }
   .B .dock .tabs span { padding: 9px 12px; font-size: 12px; opacity: .6; } .B .dock .tabs span.on { opacity: 1; border-bottom: 2px solid #7fb8ff; }
   .B .msgs { padding: 10px 12px; overflow: auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
   .B .msgs b { color: #7fb8ff; } .B .msgs .sys { color: #e0b050; }
+  .B .chal { background: #2b3440; border: 1px solid #3a7bd5; border-radius: 6px; padding: 8px; color: #dfe3ea; }
   .B .users { border-top: 1px solid #2c323b; padding: 8px 12px; font-size: 12px; color: #8a94a3; max-height: 120px; overflow: auto; }
-  .B .input { margin: 8px; padding: 8px; border-radius: 6px; background: #252b33; color: #8a94a3; }
+  .B .input { margin: 8px; padding: 8px; border-radius: 6px; background: #252b33; color: #8a94a3; position: relative; }
+  .B .input.live { color: #dfe3ea; outline: 1px solid #3a7bd5; }
+  .B .ime u { text-decoration: underline 2px #7fb8ff; } .B .caret { border-left: 1px solid #dfe3ea; margin-left: 1px; animation: pulse 1s infinite; }
+  .B .cands { position: absolute; bottom: 38px; left: 30px; background: #f4f5f7; color: #222; border-radius: 4px; box-shadow: 0 4px 14px #0008; font-size: 13px; min-width: 150px; }
+  .B .cands div { padding: 4px 10px; } .B .cands div.on { background: #3a7bd5; color: #fff; }
   .B .login { display: grid; place-items: center; height: 100%; background: #1d2127; }
-  .B .card { background: #252b33; border: 1px solid #323a45; border-radius: 10px; padding: 26px; width: 360px; display: flex; flex-direction: column; gap: 10px; }
-  .B .field-in { background: #15181d; border: 1px solid #323a45; border-radius: 6px; padding: 9px; color: #8a94a3; }
+  .B .card { background: #252b33; border: 1px solid #323a45; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+  .B .login .card { width: 360px; padding: 26px; }
+  .B .field-in { background: #15181d; border: 1px solid #323a45; border-radius: 6px; padding: 8px 9px; color: #dfe3ea; font: inherit; }
+  .B .field-in.ph { color: #8a94a3; }
+  .B .muted { color: #8a94a3; } .B .small { font-size: 12px; }
   .B .chargrid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
-  .B .chargrid div { aspect-ratio: 1; background: #252b33; border-radius: 6px; } .B .chargrid div.on { outline: 2px solid #7fb8ff; }
-  .B .radios label { display: block; padding: 6px 0; }
+  .B .ch { background: #252b33; border-radius: 6px; padding: 6px 4px 4px; text-align: center; font-size: 11px; color: #a9b2bf; cursor: pointer; }
+  .B .ch.on { outline: 2px solid #7fb8ff; color: #dfe3ea; } .B .ch.taken { opacity: .5; }
+  .B .sil { width: 100%; aspect-ratio: 1; display: block; }
   .B .gamemain { padding: 0; background: #000; display: grid; grid-template-rows: 1fr auto; }
   .B .banner { background: #253a25; border-top: 1px solid #3c6a3c; padding: 10px 16px; display: flex; gap: 12px; align-items: center; }
+  .B .banner.plain { background: #20252c; border-color: #323a45; }
   .B .banner b { font-size: 16px; flex: 1; }
-
-  /* ======================= VARIANT C: Hub with sheets ======================= */
-  .C { background: linear-gradient(180deg, #fdf6ec, #f3e3cf); color: #3a2a1c; height: 100%; position: relative; }
-  .C .bar { display: flex; align-items: center; padding: 16px 28px; gap: 12px; }
-  .C .bar .brand { font-weight: 900; font-size: 22px; flex: 1; color: #d2452f; }
-  .C .chipp { background: #fff; border-radius: 999px; padding: 6px 14px; box-shadow: 0 2px 8px #0001; font-size: 14px; }
-  .C .hero { margin: 10px 28px 0; border-radius: 28px; padding: 40px; background: linear-gradient(120deg, #d2452f, #f08a3c); color: #fff; display: flex; align-items: center; gap: 40px; }
-  .C .hero h1 { font-size: 46px; margin: 0; } .C .hero p { margin: 6px 0 0; opacity: .9; }
-  .C .qp { margin-left: auto; display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
-  .C .seg { display: flex; background: #0002; border-radius: 999px; padding: 4px; }
-  .C .seg span { flex: 1; text-align: center; padding: 6px 18px; border-radius: 999px; font-weight: 700; }
-  .C .seg span.on { background: #fff; color: #d2452f; }
-  .C .go { background: #fff; color: #d2452f; border: 0; border-radius: 18px; font-size: 26px; font-weight: 900; padding: 16px 40px; box-shadow: 0 6px 0 #0003; }
-  .C .tiles { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: 18px; margin: 22px 28px; }
-  .C .tile { background: #fff; border-radius: 22px; padding: 20px; min-height: 170px; box-shadow: 0 4px 14px #0000000f; display: flex; flex-direction: column; gap: 6px; }
-  .C .tile h3 { margin: 0; font-size: 20px; } .C .tile .muted { opacity: .6; font-size: 13px; }
-  .C .tile ul { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; display: flex; flex-direction: column; gap: 5px; }
-  .C .bubble { position: absolute; right: 28px; bottom: 70px; background: #3a2a1c; color: #fff; border-radius: 999px; padding: 12px 18px; font-weight: 700; box-shadow: 0 6px 16px #0003; }
-  .C .bubble i { font-style: normal; background: #d2452f; border-radius: 999px; padding: 1px 7px; margin-left: 6px; font-size: 12px; }
-  .C .dim { position: absolute; inset: 0; background: #3a2a1c66; }
-  .C .sheet { position: absolute; left: 6%; right: 6%; bottom: 0; top: 12%; background: #fffaf3; border-radius: 28px 28px 0 0; padding: 26px 32px; box-shadow: 0 -10px 40px #0003; display: flex; flex-direction: column; }
-  .C .sheet .grab { width: 60px; height: 6px; border-radius: 3px; background: #0002; margin: -12px auto 14px; }
-  .C .sheet h2 { margin: 0 0 14px; font-size: 28px; }
-  .C .rooms { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-  .C .room { background: #fff; border-radius: 18px; padding: 16px; box-shadow: 0 2px 10px #0000000d; display: flex; flex-direction: column; gap: 8px; }
-  .C .room .tags span { background: #f3e3cf; border-radius: 999px; padding: 2px 9px; font-size: 12px; margin-right: 4px; }
-  .C .room .who { display: flex; gap: 4px; } .C .room .who i { width: 26px; height: 26px; border-radius: 50%; background: #e7cfb2; }
-  .C .modechips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
-  .C .modechips span { padding: 8px 16px; border-radius: 999px; background: #fff; font-weight: 700; box-shadow: 0 2px 6px #0001; }
-  .C .modechips span.on { background: #d2452f; color: #fff; }
-  .C .carousel { flex: 1; display: flex; align-items: center; justify-content: center; gap: 18px; }
-  .C .carousel div { width: 110px; height: 150px; border-radius: 18px; background: #e7cfb2; opacity: .5; }
-  .C .carousel div.on { width: 190px; height: 260px; opacity: 1; background: linear-gradient(160deg, #f08a3c, #d2452f); color: #fff; display: grid; place-items: end center; padding: 14px; font-weight: 900; font-size: 20px; }
-  .C .cta { align-self: flex-end; background: #d2452f; color: #fff; border: 0; border-radius: 14px; padding: 12px 34px; font-weight: 900; font-size: 18px; }
-  .C .game { position: absolute; inset: 0; background: #000; }
-  .C .strip { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: center; gap: 30px; padding: 8px; background: linear-gradient(#000c, #0000); color: #fff; font-weight: 700; }
-  .C .strip .vs { color: #f08a3c; }
-  .C .ticker { position: absolute; left: 0; right: 0; bottom: 0; background: #000a; color: #fff; padding: 6px 16px; font-size: 13px; }
-  .C .result { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #fffaf3; border-radius: 28px; padding: 30px 36px; width: 520px; box-shadow: 0 20px 60px #000a; }
-  .C .result h2 { margin: 0; font-size: 40px; color: #d2452f; }
-  .C .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 18px 0; }
-  .C .stats div { background: #fff; border-radius: 14px; padding: 12px; text-align: center; font-size: 12px; } .C .stats b { display: block; font-size: 24px; }
-  .C .acts { display: flex; gap: 10px; } .C .acts button { flex: 1; border: 0; border-radius: 14px; padding: 12px; font-weight: 800; background: #f3e3cf; }
-  .C .acts button.pri { background: #d2452f; color: #fff; }
+  .B .stabs { display: flex; gap: 2px; border-bottom: 1px solid #323a45; margin-bottom: 14px; }
+  .B .stabs span { padding: 8px 14px; color: #8a94a3; cursor: pointer; } .B .stabs span.on { color: #dfe3ea; border-bottom: 2px solid #7fb8ff; }
+  .B .form { display: grid; grid-template-columns: 200px 260px; gap: 9px 14px; align-items: center; }
+  .B .kbd { display: inline-block; min-width: 90px; padding: 4px 10px; border-radius: 5px; background: #15181d; border: 1px solid #323a45; cursor: pointer; }
+  .B .kbd.wait { border-color: #7fb8ff; color: #7fb8ff; animation: pulse 1s infinite; }
+  .B .kbd.empty { border-color: #e0b050; background: #3a3018; color: #e0b050; }
+  .B .modal { position: absolute; inset: 0; background: #0009; display: grid; place-items: center; z-index: 10; }
+  .B .modal .card { width: 420px; }
+  .B .toggle { display: inline-block; width: 34px; height: 18px; border-radius: 9px; background: #323a45; position: relative; vertical-align: middle; }
+  .B .toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #8a94a3; }
+  .B .toggle.on { background: #3a7bd5; } .B .toggle.on::after { left: 18px; background: #fff; }
+  .B .list > div { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid #262c34; }
+  .B .pcontrols { display: flex; gap: 6px; align-items: center; background: #15181d; padding: 8px 12px; border-top: 1px solid #2c323b; }
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="proto-bar">
-  <button id="pv" title="previous variant (Left)">&#8249;</button>
-  <span class="lbl" id="plbl"></span>
-  <button id="nv" title="next variant (Right)">&#8250;</button>
+  <button id="ps" title="previous screen (Up)">&#8249;</button>
   <select id="psc" title="screen (Up/Down)"></select>
+  <button id="ns" title="next screen (Down)">&#8250;</button>
+  <select id="plang" title="UI language"><option value="en">en</option><option value="ja">ja</option></select>
+  <label title="outline every place the Build 31 assumption shows"><input type="checkbox" id="pb31"> B31</label>
+  <label title="open question: show which players run the Rust Client?"><input type="checkbox" id="prs"> Rust badge</label>
 </div>
 <script>
-const VARIANTS = { A: 'Title menu', B: 'Lobby client', C: 'Hub with sheets' };
-const SCREENS = { home: 'Home / launch', lobby: 'Online lobby', offline: 'Offline setup', game: 'In match', post: 'Post-match' };
-const VK = Object.keys(VARIANTS), SK = Object.keys(SCREENS);
+// ---------------------------------------------------------------- states
+const SCREENS = {
+  login: 'Login',
+  'login-rejoin': 'Login › Rejoin match prompt',
+  firstrun: 'Lobby › first run, no character skins',
+  lobby: 'Lobby (Play)',
+  'lobby-ja': 'Lobby, whole UI in Japanese',
+  'chat-ime': 'Chat: mixed scripts + IME composition',
+  reconnecting: 'Reconnecting…',
+  rooms: 'Rooms / chatroom list',
+  search: 'Player search',
+  challenge: 'Challenge › incoming (dock)',
+  'challenge-rules': 'Challenge › Review rules',
+  'challenge-send': 'Challenge › sending one',
+  charselect: 'Character select (online room)',
+  offline: 'Offline setup',
+  game: 'In match',
+  catchup: 'Spectator catching up (Join Log)',
+  'catchup-legacy': 'Spectator joins, no Rust player in room',
+  rejoined: 'Rejoined as Spectator, wins restored',
+  post: 'Post-match',
+  replays: 'Replays playlist + player',
+  'set-general': 'Settings › General (Language)',
+  'set-rules': 'Settings › Rules',
+  'set-controls': 'Settings › Controls',
+  'set-controls-wait': 'Settings › Controls › waiting for input',
+  'set-controls-moved': 'Settings › Controls › Binding moved',
+  'set-skins': 'Settings › Skins (Content Folders)',
+  'set-characters': 'Settings › Characters',
+  'set-music': 'Settings › Music',
+};
+const SK = Object.keys(SCREENS);
 const q = new URLSearchParams(location.search);
-let variant = VK.includes(q.get('variant')) ? q.get('variant') : 'A';
-let screen = SK.includes(q.get('screen')) ? q.get('screen') : 'home';
+let screen = SK.includes(q.get('screen')) ? q.get('screen') : 'login';
+let lang = q.get('lang') === 'ja' ? 'ja' : 'en';
+let showB31 = q.get('b31') === '1', showRs = q.get('rs') === '1';
 
-// ---------- shared arena placeholder (Legacy geometry, User Content) ----------
+// ---------------------------------------------------------------- strings (Fluent in the real client)
+const L = {
+  en: { play:'Play', rooms:'Rooms', replays:'Replays', offline:'Offline', settings:'Settings', ranked:'Ranked', friendly:'Friendly matches',
+    create:'Create room', find:'Find match', inq:'in queue', join:'Join', spectate:'Spectate', playing:'Playing', waiting:'Waiting',
+    seats:'Seats', state:'State', rules:'Rules', settingsCol:'Settings', wins:'wins', win:'win', more:'more players', less:'Show less',
+    message:'Message', online:'online', connect:'Connect', offlineInstead:'Play offline instead', user:'Username', pass:'Password', auto:'Sign in automatically' },
+  ja: { play:'プレイ', rooms:'ルーム', replays:'リプレイ', offline:'オフライン', settings:'設定', ranked:'ランクマッチ', friendly:'フリーマッチ',
+    create:'ルーム作成', find:'対戦相手を探す', inq:'人待機中', join:'参加', spectate:'観戦', playing:'対戦中', waiting:'待機中',
+    seats:'席', state:'状態', rules:'ルール', settingsCol:'設定', wins:'勝', win:'勝', more:'人をさらに表示', less:'閉じる',
+    message:'メッセージ:', online:'人オンライン', connect:'接続', offlineInstead:'オフラインで遊ぶ', user:'ユーザー名', pass:'パスワード', auto:'自動でサインイン' },
+};
+const t = k => L[lang][k] ?? L.en[k];
+
+// 24 Character Slots, Legacy order and names (translated: Character Slot names are translated)
+const SLOTS_EN = ['Ms. Accord','Amitie','Arle','Dongurigaeru','Draco','Carbuncle','Ecolo','Feli','Klug','Lemres','Maguro','Ocean Prince',
+  'Onion Pixy','Raffine','Rider','Risukuma','Ringo','Rulue','Satan','Schezo','Sig','Suketoudara','Witch','Yu & Rei'];
+const SLOTS_JA = ['アコール先生','アミティ','アルル','どんぐりガエル','ドラコケンタウロス','カーバンクル','エコロ','フェーリ','クルーク','レムレス','まぐろ','おさかな王子',
+  'おにおん','ラフィーナ','ライダー','りすくま','りんご','ルルー','サタン','シェゾ','シグ','すけとうだら','ウィッチ','ユウちゃん＆レイくん'];
+const slotName = i => (lang === 'ja' ? SLOTS_JA : SLOTS_EN)[i];
+// Placeholder character: a silhouette plus the slot name (no character skins ship).
+const sil = `<svg class="sil" viewBox="0 0 40 40"><rect width="40" height="40" rx="5" fill="#1b1f25"/><circle cx="20" cy="15" r="7" fill="#3a424e"/><path d="M7 38c1-9 6-13 13-13s12 4 13 13z" fill="#3a424e"/></svg>`;
+const placeholder = (i, cls = '', extra = '') => `<div class="ch ${cls}" ${extra}>${sil}<div>${slotName(i)}</div></div>`;
+
+// ---------------------------------------------------------------- arena
 const BOARD1 = [[0,11,0],[1,11,0],[2,11,1],[3,11,2],[4,11,2],[5,11,3],[0,10,1],[1,10,0],[2,10,1],[3,10,3],[0,9,2],[1,9,2],[2,9,1],[5,10,3],[4,10,2],[5,9,0],[0,8,3]];
 const BOARD2 = [[0,11,2],[1,11,2],[2,11,3],[3,11,0],[4,11,1],[5,11,1],[0,10,3],[1,10,2],[5,10,1],[4,10,0],[0,9,0],[2,10,3],[3,10,0]];
-function field(cls, board) {
-  return `<div class="field ${cls}">${board.map(([x,y,c]) => `<div class="puyo c${c}" style="left:${x*32}px;top:${(y-1)*32+16}px"></div>`).join('')}</div>`;
-}
-function arena(extra = '') {
-  return `<div class="arena-fit" style="width:100%;height:100%"><div class="arena">
-    <span class="tag">ARENA 640x480 · User Content (back.png, field, border, puyo sheet) · Legacy layout</span>
-    ${field('p1', BOARD1)}${field('p2', BOARD2)}
+const field = (cls, board) => `<div class="field ${cls}">${board.map(([x,y,c]) => `<div class="puyo c${c}" style="left:${x*32}px;top:${(y-1)*32+16}px"></div>`).join('')}</div>`;
+const arena = (extra = '', b1 = BOARD1, b2 = BOARD2) => `<div class="arena-fit" style="width:100%;height:100%"><div class="arena">
+    <span class="tag">ARENA 640x480 · User Content · Legacy layout</span>
+    ${field('p1', b1)}${field('p2', b2)}
     <div class="next p1"></div><div class="next p2"></div>
     <div class="nuis p2"><i></i><i></i><i></i><i></i></div>
     <div class="score p1">00048210</div><div class="score p2">00031560</div>${extra}
   </div></div>`;
-}
 function fitArenas() {
   document.querySelectorAll('.arena-fit').forEach(el => {
     const s = Math.min(el.clientWidth / 640, el.clientHeight / 480);
     el.querySelector('.arena').style.transform = `scale(${s})`;
   });
 }
-const go = s => `onclick="setState(variant,'${s}')"`;
+const go = s => `onclick="setState('${s}')"`;
 
-// ======================= VARIANT A: Title menu =======================
-// Main menu first, full-screen pages, keyboard/gamepad-first, everything one focus list at a time.
-const A = {
-  home: () => `<div class="A"><div class="home">
-    <div><div class="logo">PUYO VS<small>RUST CLIENT</small></div>
-      <ul class="menu">
-        <li class="on" ${go('lobby')}>Play Online</li><li ${go('offline')}>Play Offline</li>
-        <li>Replays</li><li>Settings</li><li>Quit</li></ul></div>
-    <div class="side"><h3>Play Online</h3>
-      <p>Ranked Tsu and Fever queues, friendly rooms and chat. You'll sign in on the next screen; your account is remembered.</p>
-      <p style="opacity:.6;font-size:13px">Server: Puyo Nexus (EU) · 132 online<br>MOTD: Weekend Fever cup starts Saturday 18:00 UTC.</p></div>
-    </div><div class="hint">↑ ↓ SELECT &nbsp;·&nbsp; X CONFIRM &nbsp;·&nbsp; Z BACK</div></div>`,
-  lobby: () => `<div class="A"><div class="page">
-    <div class="crumb">Main menu › Online · signed in as Zanganken</div><h1>Play Online</h1>
-    <div class="tabs"><span class="on">Ranked</span><span>Friendly rooms</span><span>Chatrooms</span><span>Find player</span></div>
-    <div class="bigcards">
-      <div class="bigcard tsu" ${go('game')}><span>Ranked</span><b>Tsu</b><span>14 searching · ~20 s</span></div>
-      <div class="bigcard fev"><span>Ranked</span><b>Fever</b><span>6 searching · ~1 min</span></div></div>
-    <div style="margin-top:20px;opacity:.7">Chat is one button away: press <b>Enter</b> anywhere to open the chat overlay for the current room.</div>
-    </div><div class="hint">← → TAB &nbsp;·&nbsp; X JOIN QUEUE &nbsp;·&nbsp; ENTER CHAT &nbsp;·&nbsp; Z BACK</div></div>`,
-  offline: () => `<div class="A"><div class="page">
-    <div class="crumb">Main menu › Offline</div><h1>Play Offline</h1>
-    <div class="steps"><span class="on">1 · Mode</span><span>2 · Players & rules</span><span>3 · Characters</span></div>
-    <div class="rows">
-      <div class="on" ${go('game')}>Tsu <small>Classic versus vs CPU</small></div>
-      <div>Fever <small>Fever gauge and counter-chains</small></div>
-      <div>Endless <small>Solo, no garbage</small></div>
-      <div>Endless Fever <small>Solo fever drills</small></div>
-      <div>Non-stop Fever <small>Fever without end</small></div></div>
-    </div><div class="hint">↑ ↓ SELECT &nbsp;·&nbsp; X NEXT &nbsp;·&nbsp; Z BACK</div></div>`,
-  game: () => `<div class="A"><div class="game">
-    <div class="pcard"><div class="av">character icon.png</div><b>Zanganken</b><span style="opacity:.6">Rating 1612</span><span class="wins">2</span></div>
-    ${arena()}
-    <div class="pcard"><div class="av">character icon.png</div><b>CPU · Hard</b><span style="opacity:.6">Tsu · first to 3</span><span class="wins">1</span></div>
-    </div><div class="toast"><b>Mira:</b> gg so far · <span style="opacity:.6">Enter to chat</span></div></div>`,
-  post: () => `<div class="A" style="position:relative">${A.game()}<div class="overlay"><div class="box">
-    <h2>YOU WIN</h2><p style="font-size:20px">Zanganken 3 – 1 CPU</p>
-    <ul class="menu" style="align-items:center"><li class="on">Rematch</li><li>Change character</li><li ${go('home')}>Back to menu</li></ul>
-    </div></div></div>`,
-};
-
-// ======================= VARIANT B: Lobby client =======================
-// Online first, like a desktop chat client: nav rail + content + persistent chat dock. Offline is a section.
-const bTop = `<div class="top"><span class="brand">PuyoVS</span><span><span class="dot"></span>Puyo Nexus (EU)</span><span class="sp"></span><span>Zanganken · 1612</span><span style="opacity:.6">⚙</span></div>`;
-const bRail = on => `<div class="rail">${[['▶','Play','lobby'],['💬','Rooms',''],['⟲','Replays',''],['☖','Offline','offline'],['⚙','Settings','']]
-  .map(([i,l,s]) => `<div class="${s===on?'on':''}" ${s?go(s):''}><i>${i}</i>${l}</div>`).join('')}</div>`;
-const bDock = (title, game) => `<div class="dock">
+// ---------------------------------------------------------------- shell
+// Rust badge (open question): Rust Client peers advertise rs:N on update|, Build 31 peers don't.
+const RUST = new Set(['Zanganken', 'Ollie']);
+const who = n => `${n}${showRs && RUST.has(n) ? '<span class="rsb" title="Runs the Rust Client (advertises rs:N)">RS</span>' : ''}`;
+const topBar = (status = 'ok') => `<div class="top"><span class="brand">PuyoVS</span>
+  <span class="b31" title="Server from Build 31's list (puyovs.net/files/servers.txt)"><span class="dot ${status === 'warn' ? 'warn' : ''}"></span>bayoen.fr${status === 'warn' ? ' · reconnecting…' : ''}</span>
+  <span class="sp"></span><span>Zanganken · 1612</span><span style="opacity:.6;cursor:pointer" ${go('set-general')}>⚙</span></div>`;
+const rail = on => `<div class="rail">${[['▶','play','lobby'],['💬','rooms','rooms'],['⟲','replays','replays'],['☖','offline','offline'],['⚙','settings','set-general']]
+  .map(([i,l,s]) => `<div class="${s===on?'on':''}" ${go(s)}><i>${i}</i>${t(l)}</div>`).join('')}</div>`;
+const dock = ({ title = '#Lobby', game = false, chal = false, input = '', users } = {}) => `<div class="dock">
   <div class="tabs"><span class="on">${title}</span><span>PM: Mira</span><span>+</span></div>
   <div class="msgs">${game ? `<div class="sys">Match: Tsu, first to 3 · 2 spectators</div>` : `<div class="sys">Welcome to #Lobby. Weekend Fever cup Saturday!</div>`}
-    <div><b>Mira</b> anyone up for fever?</div><div><b>Ollie</b> ranked tsu queue is fast today</div>
-    <div class="sys">Kaz challenges you (Tsu, 3 colours…) <u>Review rules</u> · <u>Accept</u> · <u>Decline</u></div>
-    <div><b>Zanganken</b> gg</div></div>
-  <div class="users">${game ? 'In match: Zanganken, Kaz · Watching: Mira, Ollie' : '132 online · Mira · Ollie · Kaz · Rin · Tomo · …'}</div>
-  <div class="input">Message ${title}…</div></div>`;
-// Friendly rooms: each row has a player table below it; rooms with more than 2 players start collapsed.
-const bRooms = [
-  { id: 12, rules: 'Tsu', chips: ['4 col','FT 5'], seats: 2, state: 'Playing', players: [['Mira',2,1702],['Rin',1,1655]] },
-  { id: 15, rules: 'Fever 15th', chips: ['🔒','margin 96'], seats: 2, state: 'Waiting', players: [['Tomo',0,1540]] },
-  { id: 17, rules: 'Tsu', chips: ['custom'], seats: 6, state: 'Waiting', players: [['Ollie',3,1610],['Kaz',2,1588],['Lin',1,1499],['Rin',0,1655]] },
+    <div><b>Mira</b> anyone up for fever?</div><div><b>${who('Ollie')}</b> ranked tsu queue is fast today</div>
+    <div><b>${who('Rin')}</b> gg ありがとう · 감사합니다 · 謝謝 · <span dir="rtl">شكرا</span></div>
+    ${chal ? `<div class="chal"><b>Kaz</b> challenges you<br><span class="small muted">Tsu · 2 players · 4 colours · first to 3</span><br>
+      <button class="btn sm ghost" ${go('challenge-rules')}>Review rules</button> <button class="btn sm" ${go('charselect')}>Accept</button> <button class="btn sm ghost">Decline</button></div>` : ''}
+    <div><b>${who('Zanganken')}</b> gg</div></div>
+  <div class="users">${users ?? (game ? `In match: ${who('Zanganken')}, ${who('Kaz')} · Watching: ${who('Mira')}, ${who('Ollie')}` : `132 ${t('online')} · ${who('Mira')} · ${who('Ollie')} · ${who('Kaz')} · ${who('Rin')} · ${who('Tomo')} · …`)}</div>
+  ${input || `<div class="input">${t('message')} ${title}…</div>`}</div>`;
+const shell = (on, main, opts = {}) => `<div class="B">${topBar(opts.status)}${opts.strip ? `<div class="strip">${opts.strip}</div>` : '<div></div>'}<div class="body">${rail(on)}${main}${dock(opts.dock)}</div></div>`;
+
+// ---------------------------------------------------------------- screens
+const rooms = [
+  { id: 12, rules: 'Tsu', chips: ['4 col','FT 5'], seats: 2, state: 'playing', players: [['Mira',2,1702],['Rin',1,1655]] },
+  { id: 15, rules: 'Fever 15th', chips: ['🔒','margin 96'], seats: 2, state: 'waiting', players: [['Tomo',0,1540]] },
+  { id: 17, rules: 'Tsu', chips: ['custom'], seats: 6, state: 'waiting', players: [['Ollie',3,1610],['Kaz',2,1588],['Lin',1,1499],['Rin',0,1655]] },
 ];
-const bOpen = new Set();
-const bOff = { rules: 'Tsu', players: 1, colours: 4, picks: [] };
-const B = {
-  home: () => `<div class="B" style="display:block"><div class="login"><div class="card">
+const openRooms = new Set();
+const off = { rules: 'Tsu', players: 1, colours: 4, picks: [] };
+
+const lobbyMain = (card = '') => `<div class="main">${card}
+  <h2>${t('ranked')}</h2><div class="queues">
+    <div class="queue"><div><b>Tsu</b><br><span class="muted b31" title="getrankedcount|31: Build 31 queue">14 ${t('inq')}</span></div><button class="btn" ${go('game')}>${t('find')}</button></div>
+    <div class="queue"><div><b>Fever</b><br><span class="muted b31" title="getrankedcount|31: Build 31 queue">6 ${t('inq')}</span></div><button class="btn">${t('find')}</button></div></div>
+  <h2>${t('friendly')} <button class="btn ghost" style="float:right;margin-top:-8px">${t('create')}</button></h2>
+  <div class="rgrid rhead"><span>#</span><span>${t('rules')}</span><span>${t('settingsCol')}</span><span>${t('seats')}</span><span>${t('state')}</span><span></span></div>
+  ${rooms.map(r => {
+    const o = openRooms.has(r.id), shown = o ? r.players : r.players.slice(0, 2), more = r.players.length - 2;
+    const tog = `onclick="openRooms.has(${r.id})?openRooms.delete(${r.id}):openRooms.add(${r.id});setState(screen)"`;
+    return `<div class="room ${r.id===12?'sel':''}">
+      <div class="rgrid"><span class="muted">${r.id}</span><b>${r.rules}</b><span>${r.chips.map(c=>`<span class="chip">${c}</span>`).join(' ')}</span>
+        <span>${r.players.length} / ${r.seats}</span><span>${t(r.state)}</span>
+        <span style="text-align:right"><button class="btn ${r.state==='playing'?'ghost':''}" ${go(r.state==='playing'?'catchup':'charselect')}>${t(r.state==='playing'?'spectate':'join')}</button></span></div>
+      <div class="plist">${shown.map(([n,w,rt]) => `<div class="prow"><span>${who(n)}</span><span>${w} ${w===1?t('win'):t('wins')}</span><span class="muted">${rt}</span></div>`).join('')}
+        ${more > 0 ? `<div class="prow more" ${tog}>${o ? '▴ '+t('less') : `▾ ${more} ${t('more')}`}</div>` : ''}</div></div>`; }).join('')}
+  </div>`;
+
+const settingsTabs = on => `<div class="stabs">${[['general','General'],['rules','Rules'],['controls','Controls'],['skins','Skins'],['characters','Characters'],['music','Music']]
+  .map(([k,l]) => `<span class="${k===on?'on':''}" ${go('set-'+k)}>${l}</span>`).join('')}</div>`;
+const sel = (opts, v, attrs = '') => `<select class="field-in" ${attrs}>${opts.map(o => `<option ${o==v?'selected':''}>${o}</option>`).join('')}</select>`;
+const tog = on => `<span class="toggle ${on?'on':''}"></span>`;
+const LANGS = [['en','English'],['fr','Français'],['es','Español'],['cs','Čeština'],['ja','日本語'],['ko','한국어'],['zh-Hant','繁體中文']];
+
+const BUTTONS = [['Up','↑','D-pad up / left stick'],['Down','↓','D-pad down / left stick'],['Left','←','D-pad left / left stick'],['Right','→','D-pad right / left stick'],['A','X','East face'],['B','Z','South face'],['Start','Enter','Start']];
+const controls = mode => {
+  const rows = BUTTONS.map(([b,k,g]) => {
+    let kc = `<span class="kbd">${k}</span>`, gc = `<span class="kbd">${g}</span>`;
+    if (mode === 'wait' && b === 'A') kc = `<span class="kbd wait">Press a key…</span>`;
+    if (mode === 'moved' && b === 'A') kc = `<span class="kbd">Z</span>`;
+    if (mode === 'moved' && b === 'B') kc = `<span class="kbd empty" title="Z moved to A">— unbound —</span>`;
+    return `<tr><td><b>${b}</b></td><td>${kc}</td><td>${gc}</td></tr>`; }).join('');
+  return `${settingsTabs('controls')}
+    <table style="max-width:620px"><tr><th>Button</th><th>Keyboard</th><th>Gamepad</th></tr>${rows}</table>
+    ${mode === 'wait' ? `<p class="small muted">Esc or 5 s with no input cancels. Esc, F1–F12 and the OS key can't be bound.</p>` : ''}
+    ${mode === 'moved' ? `<p class="small" style="color:#e0b050">Z moved from B to A. B has no keyboard Binding.</p>` : ''}
+    <p><button class="btn ghost">Reset to defaults</button></p>
+    <div class="form"><span>Swap confirm and cancel</span><span>${tog(false)} <span class="small muted">B confirms, A cancels in menus</span></span></div>
+    <h2>Replay player shortcuts (fixed)</h2>
+    <div class="small muted">Space pause · ←/→ rewind/step · [ ] speed · PgUp/PgDn previous/next replay</div>`;
+};
+
+const S = {
+  login: (rejoin) => `<div class="B" style="display:block"><div class="login"><div class="card">
     <div style="font-size:22px;font-weight:800;color:#7fb8ff">PuyoVS</div>
-    <div class="field-in">Puyo Nexus (EU) ▾</div><div class="field-in">Username</div><div class="field-in">Password</div>
-    <label><input type="checkbox" checked> Sign in automatically</label>
-    <button class="btn" ${go('lobby')}>Connect</button>
-    <button class="btn ghost" ${go('offline')}>Play offline instead</button></div></div></div>`,
-  lobby: () => `<div class="B">${bTop}<div class="body">${bRail('lobby')}<div class="main">
-    <h2>Ranked</h2><div class="queues">
-      <div class="queue"><div><b>Tsu</b><br><span style="opacity:.6">14 in queue</span></div><button class="btn" ${go('game')}>Find match</button></div>
-      <div class="queue"><div><b>Fever</b><br><span style="opacity:.6">6 in queue</span></div><button class="btn">Find match</button></div></div>
-    <h2>Friendly matches <button class="btn ghost" style="float:right;margin-top:-8px">Create room</button></h2>
-    <div class="rgrid rhead"><span>#</span><span>Rules</span><span>Settings</span><span>Seats</span><span>State</span><span></span></div>
-    ${bRooms.map(r => {
-      const open = bOpen.has(r.id), shown = open ? r.players : r.players.slice(0, 2), more = r.players.length - 2;
-      const toggle = `onclick="bOpen.has(${r.id})?bOpen.delete(${r.id}):bOpen.add(${r.id});setState('B','lobby')"`;
-      return `<div class="room ${r.id===12?'sel':''}">
-        <div class="rgrid"><span style="opacity:.6">${r.id}</span><b>${r.rules}</b><span>${r.chips.map(c=>`<span class="chip">${c}</span>`).join(' ')}</span>
-          <span>${r.players.length} / ${r.seats}</span><span>${r.state}</span>
-          <span style="text-align:right"><button class="btn ${r.state==='Playing'?'ghost':''}">${r.state==='Playing'?'Spectate':'Join'}</button></span></div>
-        <div class="plist">
-          ${shown.map(([n,w,rt]) => `<div class="prow"><span>${n}</span><span>${w} ${w===1?'win':'wins'}</span><span style="opacity:.6">${rt}</span></div>`).join('')}
-          ${more > 0 ? `<div class="prow more" ${toggle}>${open ? '▴ Show less' : `▾ ${more} more player${more>1?'s':''}`}</div>` : ''}
-        </div></div>`; }).join('')}
-    </div>${bDock('#Lobby')}</div></div>`,
-  // Offline: three selects (Rules, Players 1-8 default 1, Colours 3-5 default 4), then characters
-  // picked in seat order: You, then CPU 1, CPU 2, ... Clicking a grid cell fills the current slot.
+    <span class="b31" title="Filled from Build 31's server list: http://www.puyovs.net/files/servers.txt">${sel(['bayoen.fr','Custom server…'],'bayoen.fr','style="width:100%"')}</span>
+    <div class="field-in">Zanganken</div><div class="field-in">••••••••</div>
+    <label><input type="checkbox" checked> ${t('auto')}</label>
+    <button class="btn" ${go('lobby')}>${t('connect')}</button>
+    <button class="btn ghost" ${go('offline')}>${t('offlineInstead')}</button>
+    <div class="small muted b31" style="text-align:center" title="Claims version 31 on the wire (PVSL0031 channels)">Plays with PuyoVS Build 31</div></div>
+    ${rejoin ? `<div class="modal"><div class="card"><b style="font-size:16px">Rejoin match?</b>
+      <div>You left <b>Room 12 · Tsu FT 5</b> when the client closed.</div>
+      <div class="muted">Series: you 2 – 1 Mira. You'll watch the current match and take your Seat at the next rematch.</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('lobby')}>Not now</button><button class="btn" ${go('rejoined')}>Rejoin match</button></div></div></div>` : ''}
+    </div></div>`,
+  'login-rejoin': () => S.login(true),
+  lobby: () => shell('lobby', lobbyMain()),
+  'lobby-ja': () => shell('lobby', lobbyMain()),
+  firstrun: () => shell('lobby', lobbyMain(`<div class="card" style="border-color:#3a7bd5;margin-bottom:6px">
+    <b style="font-size:15px">No character skins found</b>
+    <div class="muted">Characters show as placeholders until you add skins. If you have a PuyoVS install, the Rust Client can read its skins where they are.</div>
+    <div style="display:flex;gap:8px;align-items:center"><button class="btn">Have a PuyoVS install? Choose its folder…</button>
+      <a href="#" style="color:#7fb8ff">Get characters and skins ↗</a><span class="sp" style="flex:1"></span><button class="btn ghost sm">Dismiss</button></div></div>`)),
+  'chat-ime': () => shell('lobby', lobbyMain(), { dock: { input: `<div class="input live"><span class="ime">今日は <u>にほんご</u></span><span class="caret"></span>
+    <div class="cands"><div class="on">1 日本語</div><div>2 二本後</div><div>3 にほんご</div></div></div>` } }),
+  reconnecting: () => shell('lobby', `<div class="main" style="opacity:.55;pointer-events:none">${lobbyMain().slice(18)}`,
+    { status: 'warn', strip: `<span class="dot warn"></span><b>Connection lost. Reconnecting…</b><span class="small">Attempt 3 · you'll rejoin Room 12 automatically</span>` }),
+  rooms: () => shell('rooms', `<div class="main"><h2>Chatrooms <button class="btn ghost" style="float:right;margin-top:-8px">Create chatroom</button></h2>
+    <div class="list">${[['#Lobby',132,'Main lobby',true],['#Fever',18,'Fever discussion'],['#Français',9,'Salon francophone'],['#日本語',7,'日本語チャット'],['#Tourney',4,'Weekend cup 🔒']]
+      .map(([n,c,d,j]) => `<div><b style="width:110px">${n}</b><span class="muted" style="flex:1">${d}</span><span class="muted">${c}</span><button class="btn sm ${j?'ghost':''}">${j?'Joined':'Join'}</button></div>`).join('')}</div></div>`),
+  search: () => shell('lobby', `<div class="main"><h2>Find player</h2>
+    <input class="field-in" value="ri" style="width:320px">
+    <div class="list" style="max-width:560px;margin-top:8px">${[['Rin',1655,'In Room 12 (playing)'],['Ringo_fan',1420,'In lobby'],['Rika',1588,'Offline']]
+      .map(([n,r,s]) => `<div><b style="width:120px">${who(n)}</b><span class="muted" style="width:60px">${r}</span><span style="flex:1" class="muted">${s}</span>
+        <button class="btn sm ghost">Message</button><button class="btn sm" ${s!=='Offline'?go('challenge-send'):'disabled'}>Challenge</button></div>`).join('')}</div></div>`),
+  challenge: () => shell('lobby', lobbyMain(), { dock: { chal: true } }),
+  'challenge-rules': () => shell('lobby', `<div class="main">${lobbyMain().slice(18)}<div class="modal"><div class="card">
+    <b style="font-size:16px">Kaz's challenge</b>
+    <div class="form" style="grid-template-columns:150px 1fr"><span class="muted">Rules</span><span>Tsu</span><span class="muted">Players</span><span>2</span>
+      <span class="muted">Colours</span><span>4</span><span class="muted">First to</span><span>3</span><span class="muted">Margin time</span><span>96 s</span><span class="muted">Target points</span><span>70</span></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('lobby')}>Decline</button><button class="btn" ${go('charselect')}>Accept</button></div></div></div></div>`, { dock: { chal: true } }),
+  'challenge-send': () => shell('lobby', `<div class="main">${lobbyMain().slice(18)}<div class="modal"><div class="card">
+    <b style="font-size:16px">Challenge Rin</b>
+    <div class="form" style="grid-template-columns:120px 1fr"><span>Rules</span>${sel(['Tsu','Fever','Fever 15th','Endless Fever VS'],'Tsu')}<span>Colours</span>${sel([3,4,5],4)}<span>First to</span>${sel([1,2,3,5,7],3)}</div>
+    <div class="small muted">Waiting for Rin to answer…</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('search')}>Cancel</button><button class="btn" disabled>Sent</button></div></div></div></div>`),
+  charselect: () => shell('lobby', `<div class="main"><h2>Room 17 · Tsu · choose your character</h2>
+    <div class="small muted" style="margin-bottom:10px">Others see the character their own skins map to this Character Slot. 3 of 4 players ready.</div>
+    <div class="chargrid">${SLOTS_EN.map((_,i) => placeholder(i, i===2?'on':i===16||i===20?'taken':'')).join('')}</div>
+    <p><button class="btn" ${go('game')}>Ready</button> <span class="muted small">A confirm · B cancel</span></p></div>`, { dock: { title: 'Room 17' } }),
   offline: () => {
-    const o = bOff, n = o.players, rules = ['Tsu','Fever','Endless','Endless Fever','Non-stop Fever'];
-    const sel = (key, opts) => `<select class="field-in" style="color:#dfe3ea" onchange="bOff.${key}=${key==='rules'?'this.value':'+this.value'};bOff.picks=bOff.picks.slice(0,bOff.players);setState('B','offline')">
-      ${opts.map(v => `<option ${v==o[key]?'selected':''}>${v}</option>`).join('')}</select>`;
-    const slots = Array.from({length:n},(_,i)=>i===0?'You':`CPU ${i}`);
-    const cur = o.picks.length;
-    return `<div class="B">${bTop}<div class="body">${bRail('offline')}<div class="main">
-    <h2>Offline match</h2>
-    <div style="display:grid;grid-template-columns:90px 220px;gap:8px 12px;align-items:center">
-      <span>Rules</span>${sel('rules', rules)}
-      <span>Players</span>${sel('players', [1,2,3,4,5,6,7,8])}
-      <span>Colours</span>${sel('colours', [3,4,5])}</div>
-    <h2>Characters</h2>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${slots.map((s,i)=>`<div class="queue" style="padding:8px 12px;${i===cur?'border-color:#7fb8ff':''}${i>cur?';opacity:.45':''}">
-      <div><b style="font-size:14px">${s}</b><br><span style="opacity:.7">${i<cur?'Character '+(o.picks[i]+1):i===cur?'choosing…':'—'}</span></div></div>`).join('')}</div>
-    <div style="opacity:.7;margin-bottom:8px">${cur<n?`Pick a character for <b>${slots[cur]}</b>`:'All characters chosen'} ${cur?`· <u style="cursor:pointer" onclick="bOff.picks.pop();setState('B','offline')">undo</u>`:''}</div>
-    <div class="chargrid">${Array.from({length:24},(_,i)=>`<div class="${o.picks.includes(i)?'on':''}" style="cursor:pointer" onclick="if(bOff.picks.length<bOff.players){bOff.picks.push(${i});setState('B','offline')}"></div>`).join('')}</div>
-    <p><button class="btn" ${cur<n?'disabled style="opacity:.5"':go('game')}>Play</button></p>
-    </div>${bDock('#Lobby')}</div></div>`;
+    const o = off, n = o.players, R = ['Tsu','Fever','Endless','Endless Fever','Non-stop Fever'];
+    const s = (k, opts) => `<select class="field-in" onchange="off.${k}=${k==='rules'?'this.value':'+this.value'};off.picks=off.picks.slice(0,off.players);setState('offline')">
+      ${opts.map(v => `<option ${v==o[k]?'selected':''}>${v}</option>`).join('')}</select>`;
+    const slots = Array.from({length:n},(_,i)=>i===0?'You':`CPU ${i}`), cur = o.picks.length;
+    return shell('offline', `<div class="main"><h2>Offline match</h2>
+      <div style="display:grid;grid-template-columns:90px 220px;gap:8px 12px;align-items:center"><span>Rules</span>${s('rules',R)}<span>Players</span>${s('players',[1,2,3,4,5,6,7,8])}<span>Colours</span>${s('colours',[3,4,5])}</div>
+      <h2>Characters</h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${slots.map((sl,i)=>`<div class="queue" style="padding:8px 12px;${i===cur?'border-color:#7fb8ff':''}${i>cur?';opacity:.45':''}">
+        <div><b style="font-size:14px">${sl}</b><br><span style="opacity:.7">${i<cur?slotName(o.picks[i]):i===cur?'choosing…':'—'}</span></div></div>`).join('')}</div>
+      <div style="opacity:.7;margin-bottom:8px">${cur<n?`Pick a character for <b>${slots[cur]}</b>`:'All characters chosen'} ${cur?`· <u style="cursor:pointer" onclick="off.picks.pop();setState('offline')">undo</u>`:''}</div>
+      <div class="chargrid">${SLOTS_EN.map((_,i)=>placeholder(i, o.picks.includes(i)?'on':'', `onclick="if(off.picks.length<off.players){off.picks.push(${i});setState('offline')}"`)).join('')}</div>
+      <p><button class="btn" ${cur<n?'disabled':go('game')}>Play</button></p></div>`);
   },
-  game: (post) => `<div class="B">${bTop}<div class="body">${bRail('lobby')}<div class="main gamemain">
-    ${arena()}
-    ${post ? `<div class="banner"><b>You win 3 – 1 against Kaz</b><button class="btn">Rematch</button><span style="opacity:.6">Replay saved</span><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
-           : `<div class="banner" style="background:#20252c;border-color:#323a45"><b style="font-weight:400">Ranked Tsu · Zanganken 2 – 1 Kaz · first to 3</b><span style="opacity:.6">F11 fullscreen · Tab hide chat</span></div>`}
-    </div>${bDock('Match chat', true)}</div></div>`,
-  post: () => B.game(true),
+  game: (mode) => {
+    const ov = {
+      catchup: `<div class="ov"><div><b>Catching up…</b>Re-simulating the match from ${who('Ollie')}'s Join Log<div class="bar"><i style="width:62%"></i></div><div style="font-size:12px;opacity:.7;margin-top:6px">Tick 3 112 of 5 020</div></div></div>`,
+      'catchup-legacy': `<div class="ov"><div><b>Match in progress</b>No Rust Client player in this room to sync from.<br>You'll watch from the next match.<div style="margin-top:10px"><span class="q b31">OPEN: best-effort mid-game join with Build 31 players: what is shown?</span></div></div></div>`,
+    }[mode] || '';
+    const banner = mode === 'post'
+      ? `<div class="banner"><b>You win 3 – 1 against Kaz</b><button class="btn">Rematch</button><span style="opacity:.6">Replay saved</span><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
+      : mode === 'rejoined'
+      ? `<div class="banner" style="background:#20304a;border-color:#3a5a8a"><b style="font-weight:400">Rejoined Room 12 · watching this match · <b>Series: you 2 – 1 Mira</b> · you take your Seat at the rematch</b></div>`
+      : mode && mode.startsWith('catchup')
+      ? `<div class="banner plain"><b style="font-weight:400">Spectating Room 12 · Tsu · Mira 2 – 1 Rin · first to 5</b><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
+      : `<div class="banner plain"><b style="font-weight:400">Ranked Tsu · Zanganken 2 – 1 Kaz · first to 3</b><span style="opacity:.6">F11 fullscreen · Tab hide chat</span></div>`;
+    const users = mode === 'rejoined' ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')} (rejoined), ${who('Ollie')}`
+      : mode && mode.startsWith('catchup') ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')}, ${who('Ollie')}` : undefined;
+    return shell('lobby', `<div class="main gamemain" style="padding:0">${arena(ov)}${banner}</div>`, { dock: { title: 'Match chat', game: true, users } });
+  },
+  catchup: () => S.game('catchup'),
+  'catchup-legacy': () => S.game('catchup-legacy'),
+  rejoined: () => S.game('rejoined'),
+  post: () => S.game('post'),
+  replays: () => shell('replays', `<div class="main" style="display:grid;grid-template-columns:320px 1fr;gap:14px;padding-bottom:16px">
+    <div><h2>Replays <span class="muted small" style="text-transform:none;letter-spacing:0">· saved automatically</span></h2>
+      <div class="list small">${[['Today 21:04','vs Kaz','Won 3–1','Ranked Tsu',1],['Today 20:41','vs Mira','Lost 1–3','Tsu FT5'],['Yesterday','vs Rin, Ollie, +2','—','Tsu 4P'],['Yesterday','Endless Fever','62 410','Offline'],['12 Dec','vs Tomo','Won 2–0','Fever 15th']]
+        .map(([d,v,r,m,on]) => `<div style="${on?'background:#2b3440':''}"><span style="width:76px" class="muted">${d}</span><span style="flex:1">${v}<br><span class="muted">${m}</span></span><span>${r}</span></div>`).join('')}</div>
+      <p class="small"><a href="#" style="color:#7fb8ff">Open replays folder</a> · <a href="#" style="color:#7fb8ff">Add .rvs files…</a></p></div>
+    <div style="display:grid;grid-template-rows:1fr auto;background:#000;min-height:380px">${arena()}
+      <div class="pcontrols"><button class="btn sm ghost">⏮</button><button class="btn sm ghost">⏪</button><button class="btn sm">⏸</button><button class="btn sm ghost">⏩</button><button class="btn sm ghost">⏭</button>
+        <span class="small muted">1×</span><input type="range" style="flex:1" value="40"><span class="small muted">1:42 / 4:12</span></div></div></div>`),
+  'set-general': () => shell('', `<div class="main">${settingsTabs('general')}
+    <div class="form"><span>Language</span><select class="field-in" onchange="setLang(this.value)">${LANGS.map(([c,n])=>`<option ${c===lang?'selected':''}>${n}</option>`).join('')}</select>
+      <span>Sign in automatically</span>${tog(true)}<span>Alert when my name is mentioned</span>${tog(true)}
+      <span>Save chat logs</span>${tog(false)}<span>Decline challenges while playing</span>${tog(true)}
+      <span>Music volume</span><input type="range" value="70"><span>Sound volume</span><input type="range" value="85"></div>
+    <h2>About</h2><div class="small muted">PuyoVS Rust Client 0.1 · GPL-3.0 · <span class="b31" title="Claims PVSVERSION 31 (PVSL0031 channels, new|31|)">plays with PuyoVS Build 31</span></div></div>`),
+  'set-rules': () => shell('', `<div class="main">${settingsTabs('rules')}
+    <div class="small muted" style="margin-bottom:10px">Defaults for rooms you create and challenges you send.</div>
+    <div class="form"><span>Base rules</span>${sel(['Tsu','Fever','Fever (15th)','Endless Fever VS'],'Tsu')}
+      <span>Margin time</span><input class="field-in" value="96"><span>Target points</span><input class="field-in" value="70">
+      <span>Required chain</span><input class="field-in" value="0"><span>Puyo to clear</span><input class="field-in" value="4">
+      <span>Initial Fever count</span><input class="field-in" value="0"><span>Fever power</span><input class="field-in" value="100">
+      <span>Colours</span>${sel([3,4,5],4)}<span>Number of players</span>${sel([2,3,4,5,6,7,8],2)}<span>Quick drop</span>${tog(false)}</div>
+    <p><button class="btn ghost">Default</button></p></div>`),
+  'set-controls': () => shell('', `<div class="main">${controls()}</div>`),
+  'set-controls-wait': () => shell('', `<div class="main">${controls('wait')}</div>`),
+  'set-controls-moved': () => shell('', `<div class="main">${controls('moved')}</div>`),
+  'set-skins': () => shell('', `<div class="main">${settingsTabs('skins')}
+    <div class="form"><span>Puyo skin</span>${sel(['Default','Aqua (C:\\Games\\PuyoVS)'],'Default')}<span>Background</span>${sel(['Forest','Ocean (C:\\Games\\PuyoVS)'],'Forest')}<span>Sounds</span>${sel(['Default'],'Default')}</div>
+    <h2>Content Folders</h2><div class="small muted" style="margin-bottom:6px">Read in place, in this order. Earlier folders win.</div>
+    <div class="list" style="max-width:620px">${[['User (built in)','~/.local/share/puyovs/User',true],['PuyoVS install','C:\\Games\\PuyoVS\\User'],['Mods','D:\\puyo-mods']]
+      .map(([n,p,fixed],i)=>`<div><span class="muted">${i+1}</span><b style="width:120px">${n}</b><span class="muted small" style="flex:1">${p}</span>${fixed?'':'<button class="btn sm ghost">↑</button><button class="btn sm ghost">↓</button><button class="btn sm ghost">Remove</button>'}</div>`).join('')}</div>
+    <p><button class="btn ghost">Add folder…</button> <a href="#" style="color:#7fb8ff">Get characters and skins ↗</a></p></div>`),
+  'set-characters': () => shell('', `<div class="main">${settingsTabs('characters')}
+    <div class="small muted" style="margin-bottom:10px">Which character Bundle draws each Character Slot. Slots with no skin show a placeholder.</div>
+    <div class="chargrid">${SLOTS_EN.map((_,i) => i<3 ? `<div class="ch"><div class="sil" style="background:linear-gradient(160deg,#f08a3c,#d2452f);border-radius:5px"></div><div>${slotName(i)}</div><div class="small muted">${['Accord','Amitie','Arle'][i]} ▾</div></div>` : placeholder(i)).join('')}</div>
+    <p class="form"><span>Default character</span>${sel(SLOTS_EN,'Arle')}</p></div>`),
+  'set-music': () => shell('', `<div class="main">${settingsTabs('music')}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:760px">${['Normal','Fever'].map(k=>`<div><h2>${k} playlist</h2>
+      <div class="list small">${(k==='Normal'?['field_01.ogg','field_02.logg','vs_theme.ogg']:['fever_a.ogg','fever_b.ogg']).map(f=>`<div>${f}</div>`).join('')}</div>
+      <p><button class="btn sm ghost">Add</button> <button class="btn sm ghost">Remove</button></p></div>`).join('')}</div>
+    <h2>Behaviour</h2><div class="form"><span>Stop music after round</span>${tog(false)}<span>Advance music at round start</span>${tog(true)}
+      <span>Loop at least once before advancing</span>${tog(true)}<span>Randomise order</span>${tog(false)}<span>Loop</span>${sel(['Loop all','Loop single'],'Loop all')}</div></div>`),
 };
 
-// ======================= VARIANT C: Hub with sheets =======================
-// One hub screen, Quick Match as the hero, everything else slides up as a sheet over the hub.
-const cHub = () => `<div class="bar"><span class="brand">PuyoVS</span><span class="chipp">🟢 Online · 132 players</span><span class="chipp">Zanganken · 1612</span><span class="chipp">⚙</span></div>
-  <div class="hero"><div><h1>Ready for a match?</h1><p>Ranked queues match you in about 20 seconds.</p></div>
-    <div class="qp"><div class="seg"><span class="on">Tsu</span><span>Fever</span></div><button class="go" ${go('game')}>Quick Match</button></div></div>
-  <div class="tiles">
-    <div class="tile" ${go('lobby')}><h3>Friendly rooms</h3><span class="muted">3 open · 1 playing you can watch</span><ul><li>Tsu FT5 · Mira vs Rin</li><li>Fever 15th · Tomo waiting</li></ul></div>
-    <div class="tile" ${go('offline')}><h3>Offline</h3><span class="muted">vs CPU, Endless, Fever drills</span></div>
-    <div class="tile"><h3>Replays</h3><ul><li>vs Kaz · Won 3–1 · today</li><li>vs Mira · Lost 1–3 · yesterday</li><li>Open folder…</li></ul></div>
-    <div class="tile"><h3>Skins & characters</h3><span class="muted">Puyo: Default · Background: Forest · 24 characters</span></div></div>
-  <div class="bubble">💬 Chat <i>3</i></div>`;
-const C = {
-  home: () => `<div class="C">${cHub()}</div>`,
-  lobby: () => `<div class="C">${cHub()}<div class="dim"></div><div class="sheet"><div class="grab"></div>
-    <h2>Friendly rooms <button class="cta" style="float:right;font-size:14px;padding:8px 18px">+ Create room</button></h2>
-    <div class="rooms">
-      <div class="room"><b>Room 12 · Playing</b><div class="tags"><span>Tsu</span><span>4 colours</span><span>FT 5</span></div><div class="who"><i></i><i></i></div><span>Mira 2 – 1 Rin</span><button class="cta" style="align-self:stretch;font-size:14px">Spectate</button></div>
-      <div class="room"><b>Room 15 · Waiting</b><div class="tags"><span>Fever 15th</span><span>🔒</span></div><div class="who"><i></i></div><span>Tomo</span><button class="cta" style="align-self:stretch;font-size:14px" ${go('game')}>Join</button></div>
-      <div class="room"><b>Room 17 · Waiting</b><div class="tags"><span>Tsu</span><span>custom</span></div><div class="who"><i></i><i></i><i></i></div><span>Ollie, Kaz, Lin</span><button class="cta" style="align-self:stretch;font-size:14px">Join</button></div>
-    </div><p style="opacity:.6">Chatrooms and private messages live in the 💬 drawer, reachable from every screen.</p></div></div>`,
-  offline: () => `<div class="C">${cHub()}<div class="dim"></div><div class="sheet"><div class="grab"></div>
-    <h2>Offline</h2><div class="modechips"><span class="on">Tsu vs CPU</span><span>Fever vs CPU</span><span>Endless</span><span>Endless Fever</span><span>Non-stop Fever</span><span style="opacity:.6">Colours: 4 ▾</span><span style="opacity:.6">Players: 2 ▾</span></div>
-    <div class="carousel"><div></div><div></div><div class="on">select.png</div><div></div><div></div></div>
-    <button class="cta" ${go('game')}>Play</button></div></div>`,
-  game: () => `<div class="C"><div class="game">${arena()}
-    <div class="strip"><span>Zanganken 1612</span><span class="vs">2 – 1</span><span>Kaz 1588</span><span style="opacity:.5;font-weight:400">· Ranked Tsu · auto-hides</span></div>
-    <div class="ticker"><b>Kaz:</b> nice 7 chain · <span style="opacity:.6">T to talk</span></div></div></div>`,
-  post: () => `<div class="C">${C.game()}<div class="dim" style="background:#000a"></div><div class="result">
-    <h2>Victory</h2><div>Zanganken 3 – 1 Kaz · Ranked Tsu · rating +14</div>
-    <div class="stats"><div><b>9</b>max chain</div><div><b>2</b>all clears</div><div><b>4:12</b>match time</div></div>
-    <div class="acts"><button class="pri">Queue again</button><button>Save replay</button><button ${go('home')}>Hub</button></div></div></div>`,
-};
-
-const R = { A, B, C };
-function setState(v, s) {
-  variant = v; screen = s;
-  history.replaceState(null, '', `?variant=${v}&screen=${s}`);
-  document.getElementById('app').innerHTML = R[v][s]();
-  document.getElementById('plbl').textContent = `${v} (${VARIANTS[v]})`;
-  document.getElementById('psc').value = s;
+// ---------------------------------------------------------------- state switcher
+function setLang(name) { lang = name === "日本語" ? "ja" : "en"; setState(screen); }
+function setState(s) {
+  screen = s;
+  if (s === 'lobby-ja') lang = 'ja';
+  const p = new URLSearchParams({ screen: s }); if (lang !== 'en') p.set('lang', lang); if (showB31) p.set('b31', 1); if (showRs) p.set('rs', 1);
+  history.replaceState(null, '', '?' + p);
+  document.documentElement.lang = lang;
+  document.body.classList.toggle('b31', showB31);
+  document.getElementById('app').innerHTML = S[s]();
+  psc.value = s; plang.value = lang; pb31.checked = showB31; prs.checked = showRs;
   fitArenas();
 }
-const psc = document.getElementById('psc');
+const psc = document.getElementById('psc'), plang = document.getElementById('plang'), pb31 = document.getElementById('pb31'), prs = document.getElementById('prs');
 psc.innerHTML = SK.map(s => `<option value="${s}">${SCREENS[s]}</option>`).join('');
-psc.onchange = () => setState(variant, psc.value);
-const cyc = (arr, cur, d) => arr[(arr.indexOf(cur) + d + arr.length) % arr.length];
-document.getElementById('pv').onclick = () => setState(cyc(VK, variant, -1), screen);
-document.getElementById('nv').onclick = () => setState(cyc(VK, variant, 1), screen);
+psc.onchange = () => setState(psc.value);
+plang.onchange = () => { lang = plang.value; setState(screen === 'lobby-ja' && lang === 'en' ? 'lobby' : screen); };
+pb31.onchange = () => { showB31 = pb31.checked; setState(screen); };
+prs.onchange = () => { showRs = prs.checked; setState(screen); };
+const cyc = d => SK[(SK.indexOf(screen) + d + SK.length) % SK.length];
+const step = d => { if (screen === 'lobby-ja') lang = 'en'; setState(cyc(d)); };
+document.getElementById('ps').onclick = () => step(-1);
+document.getElementById('ns').onclick = () => step(1);
 addEventListener('keydown', e => {
   if (e.target.closest('input,textarea,select,[contenteditable]')) return;
-  if (e.key === 'ArrowLeft') setState(cyc(VK, variant, -1), screen);
-  if (e.key === 'ArrowRight') setState(cyc(VK, variant, 1), screen);
-  if (e.key === 'ArrowUp') setState(variant, cyc(SK, screen, -1));
-  if (e.key === 'ArrowDown') setState(variant, cyc(SK, screen, 1));
+  if (e.key === 'ArrowUp') step(-1);
+  if (e.key === 'ArrowDown') step(1);
 });
 addEventListener('resize', fitArenas);
-setState(variant, screen);
+setState(screen);
 </script>
 </body>
 </html>
