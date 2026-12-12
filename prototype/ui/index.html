@@ -355,7 +355,7 @@ const S = {
   game: (mode) => {
     const ov = {
       catchup: `<div class="ov"><div><b>Catching up…</b>Re-simulating the match from ${who('Ollie')}'s Join Log<div class="bar"><i style="width:62%"></i></div><div style="font-size:12px;opacity:.7;margin-top:6px">Tick 3 112 of 5 020</div></div></div>`,
-      'catchup-legacy': `<div class="ov"><div><b>Match in progress</b>No Rust Client player in this room to sync from.<br>You'll watch from the next match.<div style="margin-top:10px"><span class="q b31">OPEN: best-effort mid-game join with Build 31 players: what is shown?</span></div></div></div>`,
+      'catchup-legacy': `<div class="ov"><div><b>Match in progress</b>No Rust Client player in this room to sync from.<br><span class="b31" title="Build 31 peers send no Join Log">You'll watch from the next match.</span></div></div>`,
     }[mode] || '';
     const banner = mode === 'post'
       ? `<div class="banner"><b>You win 3 – 1 against Kaz</b><button class="btn">Rematch</button><span style="opacity:.6">Replay saved</span><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
