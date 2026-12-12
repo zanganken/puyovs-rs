@@ -20,6 +20,18 @@ _Avoid_: interop, cross-play
 Character, skin, sound and rule-set folders made by players for the **Legacy Client**, which the **Rust Client** must load unchanged.
 _Avoid_: mods, custom assets
 
+**Bundle**:
+One named folder of **User Content**: a puyo skin, a background, a sound set or a character.
+_Avoid_: pack, theme, skin (for anything but puyo skins)
+
+**Content Folder**:
+A folder the **Rust Client** reads **User Content** from in place, such as its own `User/` folder or one the player added.
+_Avoid_: library, mod folder, import
+
+**Character Slot**:
+One of the 24 fixed characters a player picks for a **Match**, identified on the wire by its number and drawn with whatever character **Bundle** each client has mapped to it.
+_Avoid_: character (for the number), character skin (for the slot)
+
 ### Game logic
 
 **Match**:
