@@ -102,9 +102,8 @@
   @container (max-width: 380px) {
     .B .crow { grid-template-columns: minmax(0, 1fr) 64px; grid-template-areas: "n b" "d c"; }
     .B .crow .cc { font-size: 12px; }
-    .B .main .room .rgrid { grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-areas: "i r b" "i c b" "i s b"; }
+    .B .main .room { grid-template-columns: 22px minmax(0, 1fr); grid-template-areas: "i r" "i c" "i s" "i p" "i b"; }
     .B .main .room .rgrid > :nth-child(4) { text-align: left; font-size: 12px; color: #8a94a3; }
-    .B .main .plist { margin-left: 30px; }
   }
   /* small windows: tighter panel padding */
   @media (max-width: 760px) {
@@ -128,13 +127,17 @@
   /* friendly rooms on a narrow panel: rules + seats over the chips, button on the right, no column header or state */
   @container (max-width: 640px) {
     .B .rhead { display: none; }
-    .B .room .rgrid { grid-template-columns: 26px minmax(0, 1fr) 64px 92px; grid-template-areas: "i r s b" "i c c b"; row-gap: 4px; }
-    .B .room .rgrid > :nth-child(1) { grid-area: i; } .B .room .rgrid > :nth-child(2) { grid-area: r; }
+    /* the card itself is the grid (rgrid flattens into it), so the button can sit under the players and never squeezes text */
+    .B .room { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-areas: "i r s" "i c c" "i p p" "i b b"; gap: 4px 8px; align-items: center; }
+    .B .room .rgrid { display: contents; }
+    .B .room .rgrid > :nth-child(1) { grid-area: i; align-self: start; } .B .room .rgrid > :nth-child(2) { grid-area: r; }
     .B .room .rgrid > :nth-child(3) { grid-area: c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .B .room .rgrid > :nth-child(4) { grid-area: s; text-align: right; }
-    .B .room .rgrid > :nth-child(5) { display: none; } /* the button already says it: Spectate = playing, Join = waiting */ .B .room .rgrid > :nth-child(6) { grid-area: b; }
-    .B .plist { margin-left: 34px; }
+    .B .room .rgrid > :nth-child(5) { display: none; } /* the button already says it: Spectate = playing, Join = waiting */
+    .B .room .rgrid > :nth-child(6) { grid-area: b; justify-self: end; margin-top: 4px; }
+    .B .room .plist { grid-area: p; margin: 2px 0 0; max-width: none; }
     .B .prow { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
   }
+  .B .prow > :first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .B .prow.more { display: block; color: #7fb8ff; cursor: pointer; }
   .B .chip { display: inline-block; padding: 1px 7px; border-radius: 4px; background: #323a45; font-size: 12px; }
   .B .rsb { display: inline-block; font-size: 9px; font-weight: 800; color: #ffb37f; border: 1px solid #ffb37f88; border-radius: 3px; padding: 0 3px; margin-left: 5px; vertical-align: 1px; }
