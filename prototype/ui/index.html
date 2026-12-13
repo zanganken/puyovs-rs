@@ -175,6 +175,19 @@
   .B .msgs { padding: 10px 12px; overflow: auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
   .B .msgs b { color: #7fb8ff; } .B .msgs .sys { color: #e0b050; }
   .B .chal { background: #2b3440; border: 1px solid #3a7bd5; border-radius: 6px; padding: 8px; color: #dfe3ea; }
+  /* member list: 👥 in the tab bar (or a click on the footer) swaps the messages for the channel's members */
+  .B .users { cursor: pointer; } .B .users:hover { color: #c3c9d3; }
+  .B .dmem { margin-left: auto; background: none; border: 0; color: #8a94a3; font-size: 12px; padding: 6px 4px 6px 10px; cursor: pointer; white-space: nowrap; }
+  .B .dmem.on, .B .dmem:hover { color: #7fb8ff; } .B .dmem + .dtog { margin-left: 0; }
+  .B .members { overflow: auto; padding: 6px 0; font-size: 13px; }
+  .B .members .mh { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px 4px; color: #8a94a3; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .B .members .mh button { background: none; border: 0; color: #8a94a3; cursor: pointer; font-size: 14px; } .B .members .mh button:hover { color: #dfe3ea; }
+  .B .members .mfind { margin: 4px 12px 6px; padding: 5px 8px; border-radius: 5px; background: #252b33; color: #8a94a3; font-size: 12px; }
+  .B .mem { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 4px 12px; cursor: pointer; }
+  .B .mem:hover { background: #232830; }
+  .B .mem .ico { width: 22px; } .B .mem .mn { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .B .mem .ms { font-size: 11px; color: #8a94a3; } .B .mem .ms.ok { color: #6fcf8a; } .B .mem .mr { font-size: 11px; color: #8a94a3; min-width: 30px; text-align: right; }
+  .B .mem .act { display: none; } .B .mem:hover .act { display: inline; } .B .mem:hover .mr { display: none; }
   .B .users { border-top: 1px solid #2c323b; padding: 8px 12px; font-size: 12px; color: #8a94a3; max-height: 120px; overflow: auto; }
   .B .input { margin: 8px; padding: 8px; border-radius: 6px; background: #252b33; color: #8a94a3; position: relative; }
   .B .input.live { color: #dfe3ea; outline: 1px solid #3a7bd5; }
@@ -279,6 +292,7 @@ const SCREENS = {
   'challenge-rules': 'Challenge › Review rules',
   'challenge-send': 'Challenge › sending one',
   charselect: 'Character select (online room)',
+  'room-users': 'Room members (👥 in the chat dock)',
   offline: 'Offline setup',
   game: 'In match',
   'game-hud-off': 'In match, names and score hidden (setting off)',
@@ -306,6 +320,7 @@ const USER = (q.get('user') || 'user').replace(/\/?$/, '/');
 let haveUser = false, art = q.get('art') !== '0';
 // Settings › General › "Show names and score in matches" (on by default)
 let showHud = true;
+let usersOpen = false; // the dock's member list (👥)
 let chatOpen = true; // the chat dock's » / « button; Tab toggles it in a match
 const useArt = () => haveUser && art && screen !== 'firstrun';
 const enc = path => USER + path.split('/').map(encodeURIComponent).join('/');
@@ -412,16 +427,35 @@ function toggleChat() {
 const dockTip = () => isMatch() ? ' (Tab)' : '';
 const dock = (o = {}) => chatShown() ? dockFull(o) : `<div class="dock mini" onclick="toggleChat()" title="Show chat${dockTip()}">
   <button class="dtog">«</button><span>💬</span>${o.chal ? '<span class="unread hot" title="Kaz challenges you">!</span>' : '<span class="unread" title="Unread messages">3</span>'}</div>`;
-const dockFull = ({ title = '#Lobby', game = false, chal = false, input = '', users } = {}) => `<div class="dock">
-  <div class="tabs"><span class="on">${title}</span><span>PM: Mira</span><span>+</span><button class="dtog" onclick="toggleChat()" title="Hide chat${dockTip()}">»</button></div>
-  <div class="msgs">${game ? `<div class="sys">Match: Tsu, first to 3 · 2 spectators</div>` : `<div class="sys">Welcome to #Lobby. Weekend Fever cup Saturday!</div>`}
+// Members of the dock's current channel, by context: a friendly room (Seats + Spectators), a match, or the lobby.
+const RATING = { Zanganken: 1612, Mira: 1702, Ollie: 1610, Rin: 1655, Kaz: 1588, Tomo: 1540, Lin: 1499, Ringo_fan: 1420, Rika: 1588 };
+const membersOf = ({ title = '#Lobby', game = false } = {}) => {
+  const m = (n, st = '', cls = '') => ({ n, st, cls });
+  if (/^Room/.test(title)) return { count: 6, groups: [
+    ['Players · 4 / 6 seats', [m('Zanganken', 'choosing'), m('Ollie', 'ready', 'ok'), m('Kaz', 'ready', 'ok'), m('Lin', 'ready', 'ok')]],
+    ['Spectators', [m('Rin'), m('Mira')]]] };
+  if (game) return { count: 4, groups: [['In match', [m('Zanganken', '2 wins'), m('Kaz', '1 win')]], ['Watching', [m('Mira'), m('Ollie')]]] };
+  return { count: 132, find: true, groups: [['Online · 132', ['Mira','Ollie','Kaz','Rin','Tomo','Lin','Ringo_fan','Rika'].map(n => m(n, n === 'Rin' || n === 'Mira' ? 'in a room' : ''))]] };
+};
+const membersPanel = o => { const M = membersOf(o); return `<div class="members">
+  <div class="mh"><span>Members</span><button onclick="usersOpen=false;setState(screen)" title="Back to chat">×</button></div>
+  ${M.find ? '<div class="mfind">Find in channel…</div>' : ''}
+  ${M.groups.map(([h, list]) => `<div class="mh">${h}</div>${list.map(({ n, st, cls }) => `<div class="mem" title="${n}">${ico(n) || '<span></span>'}<span class="mn">${who(n)}${n === 'Zanganken' ? ' <span class="muted">(you)</span>' : ''}</span>
+    <span class="ms ${cls}">${st}</span><span class="mr">${RATING[n] ?? ''}</span>${n === 'Zanganken' ? '' : '<span class="act"><button class="btn sm ghost">PM</button></span>'}</div>`).join('')}`).join('')}
+  ${M.find ? '<div class="mh" style="text-transform:none;letter-spacing:0;font-weight:400">…and 124 more</div>' : ''}</div>`; };
+const usersShown = () => usersOpen || screen === 'room-users';
+const toggleUsers = () => { if (screen === 'room-users') { usersOpen = false; return setState('charselect'); } usersOpen = !usersOpen; setState(screen); };
+const dockFull = (o = {}) => { const { title = '#Lobby', game = false, chal = false, input = '', users } = o, M = membersOf(o); return `<div class="dock">
+  <div class="tabs"><span class="on">${title}</span><span>PM: Mira</span><span>+</span><button class="dmem ${usersShown() ? 'on' : ''}" onclick="toggleUsers()" title="${usersShown() ? 'Back to chat' : 'Members'}">👥 ${M.count}</button><button class="dtog" onclick="toggleChat()" title="Hide chat${dockTip()}">»</button></div>
+  ${usersShown() ? membersPanel(o) : `<div class="msgs">${game ? `<div class="sys">Match: Tsu, first to 3 · 2 spectators</div>` : /^Room/.test(title) ? `<div class="sys">You joined ${title} · Tsu · 4 / 6 seats</div>` : `<div class="sys">Welcome to #Lobby. Weekend Fever cup Saturday!</div>`}
     <div>${ico('Mira')}<b>Mira</b> anyone up for fever?</div><div>${ico('Ollie')}<b>${who('Ollie')}</b> ranked tsu queue is fast today</div>
     <div>${ico('Rin')}<b>${who('Rin')}</b> gg ありがとう · 감사합니다 · 謝謝 · <span dir="rtl">شكرا</span></div>
     ${chal ? `<div class="chal"><b>Kaz</b> challenges you<br><span class="small muted">Tsu · 2 players · 4 colours · first to 3</span><br>
       <button class="btn sm ghost" ${go('challenge-rules')}>Review rules</button> <button class="btn sm" ${go('charselect')}>Accept</button> <button class="btn sm ghost">Decline</button></div>` : ''}
-    <div>${ico('Zanganken')}<b>${who('Zanganken')}</b> gg</div></div>
-  <div class="users">${users ?? (game ? `In match: ${who('Zanganken')}, ${who('Kaz')} · Watching: ${who('Mira')}, ${who('Ollie')}` : `132 ${t('online')} · ${who('Mira')} · ${who('Ollie')} · ${who('Kaz')} · ${who('Rin')} · ${who('Tomo')} · …`)}</div>
-  ${input || `<div class="input">${t('message')} ${title}…</div>`}</div>`;
+    <div>${ico('Zanganken')}<b>${who('Zanganken')}</b> gg</div></div>`}
+  <div class="users" onclick="toggleUsers()" title="Show all members">${users ?? (game ? `In match: ${who('Zanganken')}, ${who('Kaz')} · Watching: ${who('Mira')}, ${who('Ollie')}`
+    : /^Room/.test(title) ? `In room: 4 players · 2 watching` : `132 ${t('online')} · ${who('Mira')} · ${who('Ollie')} · ${who('Kaz')} · ${who('Rin')} · ${who('Tomo')} · …`)}</div>
+  ${input || `<div class="input">${t('message')} ${title}…</div>`}</div>`; };
 const shell = (on, main, opts = {}) => `<div class="B ${chatShown() ? '' : 'chat-off'}">${topBar(opts.status)}${opts.strip ? `<div class="strip">${opts.strip}</div>` : '<div></div>'}<div class="body">${rail(on)}${main}${dock(opts.dock)}</div></div>`;
 
 // ---------------------------------------------------------------- screens
@@ -519,6 +553,7 @@ const S = {
     <div class="form" style="grid-template-columns:120px 1fr"><span>Rules</span>${sel(['Tsu','Fever','Fever 15th','Endless Fever VS'],'Tsu')}<span>Colours</span>${sel([3,4,5],4)}<span>First to</span>${sel([1,2,3,5,7],3)}</div>
     <div class="small muted">Waiting for Rin to answer…</div>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('search')}>Cancel</button><button class="btn" disabled>Sent</button></div></div></div>`)),
+  'room-users': () => S.charselect(),
   charselect: () => shell('lobby', `<div class="main"><h2>Room 17 · Tsu · choose your character</h2>
     <div class="small muted" style="margin-bottom:10px">Others see the character their own skins map to this Character Slot. 3 of 4 players ready.</div>
     <div class="chargrid">${SLOTS_EN.map((_,i) => placeholder(i, i===2?'on':i===16||i===20?'taken':'')).join('')}</div>
