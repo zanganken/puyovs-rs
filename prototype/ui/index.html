@@ -39,6 +39,8 @@
     under the arena carries the room, who's ready and the keys. Replaces the HTML character grid from the Rust Client UI design.
   - Between points, Legacy's in-arena menu (Menu.cpp) on your field: Rematch / Select Character / Quit, with the win / lose
     art on each field (Player::drawWin / drawLose). Replaces the post-match banner's Rematch / Leave buttons.
+  - Offline too: setup keeps rules, players and colours; characters are then chosen in the same in-arena select, you first,
+    then each CPU in turn (B undoes). More than 4 players: name banners only, in a grid, as in Legacy.
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
@@ -84,7 +86,7 @@
   /* character select in the arena */
   .cs-dim { position: absolute; inset: 0; background: #0008; }
   .cs-cell { position: absolute; width: 60px; height: 46px; border-radius: 7px; background: #23408a; border: 2px solid #3d6ae0; box-sizing: border-box; color: #ffffff60; font: bold 13px/42px sans-serif; text-align: center; }
-  .cs-cell.lit { background: #4a74d8; color: #fff; }
+  .cs-cell.lit { background: #4a74d8; color: #fff; } .cs-pick { cursor: pointer; }
   .cs-cur { position: absolute; width: 67px; height: 56px; border: 3px solid #fff; border-radius: 9px; box-sizing: border-box; box-shadow: 0 0 6px #fff8; }
   .cs-pn { position: absolute; font: 900 13px sans-serif; color: #fff; -webkit-text-stroke: 3px #1c2a7a; paint-order: stroke; }
   .cs-side { position: absolute; bottom: 0; display: flex; flex-direction: column; align-items: center; }
@@ -371,6 +373,7 @@ const SCREENS = {
   'room-users': 'Room users (chat dock › Users tab)',
   'lobby-users': 'Lobby users: all online, filterable',
   offline: 'Offline setup',
+  'offline-select': 'Offline character select, in the arena (you, then each CPU)',
   game: 'In match',
   'game-hud-off': 'In match, names and score hidden (setting off)',
   'game-chat-collapsed': 'In match, chat collapsed (» or Tab)',
@@ -484,16 +487,19 @@ const DATA = f => USER + '../Data/' + f;
 const CS_ORDER = [2,19,17,4,1,13,20,14,22,18,21,5,0,8,3,11,16,10,15,6,7,9,12,23];
 // players: [name, slot, chosen]. Grid cell (r, c) at (64 + 66c, 64 + 52r); icons dim unless someone is on them.
 // Each player gets select.png + nameHolder + name.png centred at x = 640/(2n)·(2i+1), scale min(2/n, 1), on the bottom edge.
-const csArena = players => { const n = players.length, sc = Math.min(2 / n, 1), on = new Set(players.map(p => p[1])), A = useArt();
+// More than 4 players (offline goes up to 8): Legacy draws no portraits, only name banners in a ceil(sqrt(n))-wide grid
+// at scale 2/width, rows stacked 128·scale apart. pick: optional handler name, makes the cells clickable (offline).
+const csArena = (players, pick = '') => { const n = players.length, wd = n > 4 ? Math.ceil(Math.sqrt(n)) : n, sc = n > 4 ? 2 / wd : Math.min(2 / n, 1), on = new Set(players.map(p => p[1])), A = useArt();
   const cells = CS_ORDER.map((slot, k) => { const x = 64 + 66 * (k % 8), y = 64 + 52 * Math.floor(k / 8), lit = on.has(slot);
-    return A ? `<img class="bimg" src="${DATA('CharSelect/charHolder.png')}" style="left:${x}px;top:${y}px"><img class="bimg" src="${charImg(slot, 'icon.png')}" style="left:${x+1}px;top:${y+1}px;${lit?'':'filter:brightness(.5)'}">`
-      : `<div class="cs-cell ${lit?'lit':''}" style="left:${x}px;top:${y}px">${slotName(slot).slice(0,3)}</div>`; }).join('');
+    const c = pick ? `onclick="${pick}(${slot})" title="${slotName(slot)}"` : '';
+    return A ? `<img class="bimg" src="${DATA('CharSelect/charHolder.png')}" style="left:${x}px;top:${y}px"><img class="bimg ${pick?'cs-pick':''}" src="${charImg(slot, 'icon.png')}" style="left:${x+1}px;top:${y+1}px;${lit?'':'filter:brightness(.5)'}" ${c}>`
+      : `<div class="cs-cell ${lit?'lit':''} ${pick?'cs-pick':''}" style="left:${x}px;top:${y}px" ${c}>${slotName(slot).slice(0,3)}</div>`; }).join('');
   const cursors = players.map(([nm, slot], i) => { const k = CS_ORDER.indexOf(slot), x = 64 + 66 * (k % 8) - 1, y = 64 + 52 * Math.floor(k / 8) - 1;
     return (A ? `<img class="bimg" src="${DATA('CharSelect/charSelect.png')}" style="left:${x}px;top:${y}px">` : `<div class="cs-cur" style="left:${x}px;top:${y}px"></div>`)
       + `<div class="cs-pn" style="left:${x+5}px;top:${y+1}px">${i+1}P</div>`; }).join('');
-  const sides = players.map(([nm, slot, chosen], i) => { const cx = 640 / (2 * n) * (2 * i + 1), w = 256 * sc;
-    return `<div class="cs-side ${chosen?'chosen':''}" style="left:${cx - w/2}px;width:${w}px">
-      ${A ? `<img src="${charImg(slot, 'select.png')}" style="width:${w}px;margin-bottom:${-10*sc}px">` : `<div class="cs-sil" style="height:${200*sc}px"></div>`}
+  const sides = players.map(([nm, slot, chosen], i) => { const cx = 640 / (2 * wd) * (2 * (i % wd) + 1), w = 256 * sc, row = Math.floor(i / wd);
+    return `<div class="cs-side ${chosen?'chosen':''}" style="left:${cx - w/2}px;width:${w}px;bottom:${row * 128 * sc}px">
+      ${n > 4 ? '' : A ? `<img src="${charImg(slot, 'select.png')}" style="width:${w}px;margin-bottom:${-10*sc}px">` : `<div class="cs-sil" style="height:${200*sc}px"></div>`}
       <div class="cs-pl" style="font-size:${Math.max(11, 20*sc)}px">${i+1}P · ${nm}${chosen?' ✓':''}</div>
       <div class="cs-name" style="height:${48*sc}px;${A?`background-image:url('${DATA('CharSelect/nameHolder.png')}')`:''}">${A ? `<img src="${charImg(slot, 'name.png')}" style="height:${40*sc}px">` : `<span style="font-size:${18*sc}px">${slotName(slot)}</span>`}</div></div>`; }).join('');
   return `<div class="arena-fit" style="width:100%;height:100%"><div class="arena ${A?'art':''}">${A ? `<img class="bg" src="${BG('back.png')}">` : ''}<div class="cs-dim"></div>${cells}${cursors}${sides}</div></div>`; };
@@ -584,7 +590,8 @@ const rooms = [
   { id: 17, rules: 'Tsu', chips: ['custom'], seats: 6, state: 'waiting', players: [['Ollie',3,1610],['Kaz',2,1588],['Lin',1,1499],['Rin',0,1655]] },
 ];
 const openRooms = new Set();
-const off = { rules: 'Tsu', players: 1, colours: 4, picks: [] };
+const off = { rules: 'Tsu', players: 2, colours: 4, picks: [] };
+const offPick = slot => { if (off.picks.length < off.players) { off.picks.push(slot); setState('offline-select'); } };
 
 const lobbyMain = (card = '', inner = '') => `<div class="main">${card}
   <h2>${t('ranked')}</h2><div class="queues">
@@ -738,19 +745,23 @@ const S = {
   // Like Legacy, character select happens in the game room, drawn in the arena; the banner carries the room and who's ready.
   charselect: () => shell('lobby', `<div class="main gamemain" style="padding:0">${csArena([['Zanganken',2,false],['Ollie',8,true],['Kaz',20,true],['Lin',6,true]])}
     <div class="banner plain"><b style="font-weight:400">Room 17 · Tsu · choose your character · 3 of 4 ready</b><span class="hint" style="opacity:.6">Arrows move · A confirm · B cancel</span><button class="btn ghost" ${go('lobby')}>Leave</button></div></div>`, { dock: { title: 'Room 17' } }),
+  // Offline character select in the arena: you pick, then the cursor passes to each CPU in turn (Legacy moves CPUs with
+  // player 1); B undoes the last pick. Unpicked cursors start on grid cell i, as in Legacy (m_sel[i] = i % 24).
+  'offline-select': () => { const o = off, n = o.players, cur = o.picks.length;
+    const pl = Array.from({ length: n }, (_, i) => [i === 0 ? 'You' : `CPU ${i}`, i < cur ? o.picks[i] : CS_ORDER[i % 24], i < cur]);
+    return shell('offline', `<div class="main gamemain" style="padding:0">${csArena(pl, cur < n ? 'offPick' : '')}
+      <div class="banner plain"><b style="font-weight:400">Offline · ${o.rules} · ${cur < n ? `choosing for <b>${pl[cur][0]}</b>` : 'all characters chosen'}</b>
+        <span class="hint" style="opacity:.6">Arrows move · A confirm · B undo</span>
+        ${cur ? `<button class="btn ghost" onclick="off.picks.pop();setState('offline-select')">Undo</button>` : `<button class="btn ghost" ${go('offline')}>Back</button>`}
+        ${cur < n ? '' : `<button class="btn" ${go('game')}>Play</button>`}</div></div>`); },
   offline: () => {
     const o = off, n = o.players, R = ['Tsu','Fever','Endless','Endless Fever','Non-stop Fever'];
     const s = (k, opts) => `<select class="field-in" onchange="off.${k}=${k==='rules'?'this.value':'+this.value'};off.picks=off.picks.slice(0,off.players);setState('offline')">
       ${opts.map(v => `<option ${v==o[k]?'selected':''}>${v}</option>`).join('')}</select>`;
-    const slots = Array.from({length:n},(_,i)=>i===0?'You':`CPU ${i}`), cur = o.picks.length;
     return shell('offline', `<div class="main"><h2>Offline match</h2>
       <div class="fit-in" style="display:grid;grid-template-columns:90px minmax(0,220px);gap:8px 12px;align-items:center"><span>Rules</span>${s('rules',R)}<span>Players</span>${s('players',[1,2,3,4,5,6,7,8])}<span>Colours</span>${s('colours',[3,4,5])}</div>
-      <h2>Characters</h2>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${slots.map((sl,i)=>`<div class="queue" style="padding:8px 12px;${i===cur?'border-color:#7fb8ff':''}${i>cur?';opacity:.45':''}">
-        <div><b style="font-size:14px">${sl}</b><br><span style="opacity:.7">${i<cur?slotName(o.picks[i]):i===cur?'choosing…':'—'}</span></div></div>`).join('')}</div>
-      <div style="opacity:.7;margin-bottom:8px">${cur<n?`Pick a character for <b>${slots[cur]}</b>`:'All characters chosen'} ${cur?`· <u style="cursor:pointer" onclick="off.picks.pop();setState('offline')">undo</u>`:''}</div>
-      <div class="chargrid">${SLOTS_EN.map((_,i)=>placeholder(i, o.picks.includes(i)?'on':'', `onclick="if(off.picks.length<off.players){off.picks.push(${i});setState('offline')}"`)).join('')}</div>
-      <p class="sticky-actions"><button class="btn" ${cur<n?'disabled':go('game')}>Play</button></p></div>`);
+      <p class="small muted" style="margin-top:12px">Characters are chosen in the arena next, as in Legacy: you pick first, then each CPU in turn.</p>
+      <p class="sticky-actions"><button class="btn" onclick="off.picks=[];setState('offline-select')">Choose characters</button></p></div>`);
   },
   game: (mode) => {
     const hudData = { post: ['Zanganken','Kaz',2,1,3], rejoined: ['Mira','Rin',2,1,5], catchup: ['Mira','Rin',2,1,5], 'catchup-legacy': ['Mira','Rin',2,1,5] }[mode] || ['Zanganken','Kaz',2,1,3];
