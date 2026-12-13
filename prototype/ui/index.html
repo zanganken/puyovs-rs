@@ -296,7 +296,8 @@ const puyoAt = (l, t, c, z = 32, link = 0) => `<div class="puyo c${c}" style="le
   ? `;background:url('${enc('Puyo/Default.png')}') ${-z*link}px ${-z*c}px / ${512*z/32}px` : ''}"></div>`;
 // death-spot cross: sprite tile (7*32, 12*32), column 3, top row (Player.cpp)
 const cross = () => useArt() ? `<div class="cross" style="left:64px;top:0;background:url('${enc('Puyo/Default.png')}') -224px -384px"></div>` : `<div class="cross" style="left:64px;top:0">✕</div>`;
-const field = (cls, board, ch, falling) => `<div class="field ${cls}">${useArt() ? `<img class="bimg" src="${charImg(ch, 'field.png')}" style="left:0;top:0">` : ''}${cross()}
+/* the local player's field.png as drawn; every opponent's is mirrored so their character faces the player */
+const field = (cls, board, ch, falling) => `<div class="field ${cls}">${useArt() ? `<img class="bimg" src="${charImg(ch, 'field.png')}" style="left:0;top:0${cls==='p1'?'':';transform:scaleX(-1)'}">` : ''}${cross()}
   ${falling ? puyoAt(64, 51, falling[0]) + puyoAt(64, 79, falling[1]) : ''}${board.map(([x,y,c]) => puyoAt(x*32, y*28-4, c, 32, links(board, x, y, c))).join('')}</div>`;
 // next pair (full size) and next-next pair (33/48), centres measured from Build 31 and NextPuyo.cpp offsets
 const nextPairs = (side, [a, b, c2, d]) => { const s = 22, bx = side === 'p1' ? 25 : 40, sx = side === 'p1' ? 47 : 18;
