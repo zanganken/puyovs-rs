@@ -33,6 +33,7 @@
     Lobby / Game / Sound and adds Room password, Save replays automatically, Play music, Play sound effects (volume sliders
     disable with their toggle); Rules adds "Use the rule set's defaults" (on: the value fields are disabled) and Colours ›
     "Players choose", Margin time and Fever power default to Legacy's 192; Skins adds "Draw the character on the field" (field.png).
+  - Challenge › sending one: First to is a free numeric input, empty by default; empty means no first-to (no win limit).
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
@@ -674,7 +675,8 @@ const S = {
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('lobby')}>Decline</button><button class="btn" ${go('charselect')}>Accept</button></div></div></div>`), { dock: { chal: true } }),
   'challenge-send': () => shell('lobby', lobbyMain('', `<div class="modal"><div class="card">
     <b style="font-size:16px">Challenge Rin</b>
-    <div class="form" style="grid-template-columns:120px 1fr"><span>Rules</span>${sel(['Tsu','Fever','Fever 15th','Endless Fever VS'],'Tsu')}<span>Colours</span>${sel([3,4,5],4)}<span>First to</span>${sel([1,2,3,5,7],3)}</div>
+    <div class="form" style="grid-template-columns:120px 1fr"><span>Rules</span>${sel(['Tsu','Fever','Fever 15th','Endless Fever VS'],'Tsu')}<span>Colours</span>${sel([3,4,5],4)}<span>First to</span><input class="field-in" type="number" min="1" step="1" inputmode="numeric" placeholder="No limit">
+      <span></span><span class="small muted">Wins needed to take the match. Leave empty to play without a limit.</span></div>
     <div class="small muted">Waiting for Rin to answer…</div>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('search')}>Cancel</button><button class="btn" disabled>Sent</button></div></div></div>`)),
   'room-users': () => S.charselect(),
