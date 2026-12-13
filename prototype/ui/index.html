@@ -46,7 +46,8 @@
     a dot when it waits for you, × to leave or stop watching). The strip scrolls sideways when it overflows (wheel or drag,
     no scrollbar, edge fades), so the top bar keeps its 44px height.
   - Friendly rooms offer the choice: Spectate (watch without a Seat) or Join (take a Seat). A room in a match, or full,
-    offers Spectate only.
+    offers Spectate only. Spectators never see character select: in a waiting room they get the idle arena with who's
+    ready and who's choosing, then the match when it starts; Join in the banner takes a free Seat.
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists and room buttons under their content (ranked queues keep
     Find match on their line, which fits at the 640px minimum),
@@ -118,6 +119,8 @@
   .tray i { display: block; border-radius: 50%; background: #ddd; box-shadow: inset -2px -2px 0 #0003; }
   .arena .ov { position: absolute; inset: 0; background: #000b; display: grid; place-items: center; color: #fff; text-align: center; font-size: 15px; }
   .arena .ov b { display: block; font-size: 22px; margin-bottom: 6px; }
+  .arena .wlist { display: grid; gap: 4px; margin: 8px auto 0; width: 300px; text-align: left; font-size: 14px; }
+  .arena .wlist > div { display: flex; justify-content: space-between; gap: 12px; } .arena .wlist .rdy { color: #6fcf8a; } .arena .wlist .chs { color: #f0b232; }
   .arena .bg, .arena .bimg { position: absolute; display: block; }
   .arena .bg { left: 0; top: 0; width: 640px; height: 480px; }
   .art .field { background: none; outline: none; }
@@ -399,6 +402,7 @@ const SCREENS = {
   'challenge-send': 'Challenge › sending one',
   charselect: 'Character select, in the arena (online room)',
   'room-users': 'Room users (chat dock › Users tab)',
+  'room-watch': 'Spectating a waiting room (no character select for spectators)',
   'lobby-users': 'Lobby users: all online, filterable',
   offline: 'Offline setup',
   'offline-select': 'Offline character select, in the arena (you, then each CPU)',
@@ -499,14 +503,14 @@ const tray = (side, n) => { const x0 = side === 'p1' ? 48 : 400; let out = '';
 const score = (side, n) => { const x0 = side === 'p1' ? 48 : 400, str = String(n).padStart(10, '0');
   return useArt() ? [...str].map((d, i) => `<div class="digit" style="left:${x0+6+18*i}px;top:428px;width:18px;height:31px;background:url('${BG('score.png')}') ${-18*d}px 0 / 198px 31px"></div>`).join('')
     : `<div class="score ${side}">${str}</div>`; };
-const arena = (extra = '', b1 = BOARD1, b2 = BOARD2) => `<div class="arena-fit" style="width:100%;height:100%"><div class="arena ${useArt()?'art':''}">
+// idle: no match running (empty fields, no pieces, next holders empty, no scores)
+const arena = (extra = '', b1 = BOARD1, b2 = BOARD2, idle = false) => `<div class="arena-fit" style="width:100%;height:100%"><div class="arena ${useArt()?'art':''}">
     ${useArt() ? `<img class="bg" src="${BG('back.png')}"><img class="bimg" src="${BG('border1.png')}" style="left:35px;top:65px"><img class="bimg" src="${BG('border2.png')}" style="left:387px;top:65px">` : ''}
     ${useArt() ? '' : '<span class="tag">ARENA 640x480 · User Content · Legacy layout</span>'}
-    ${field('p1', b1, 2, [0, 3])}${field('p2', b2, 1)}
-    <div class="next p1">${useArt() ? `<img class="bimg" src="${BG('nextR.png')}">` : ''}${nextPairs('p1', [1, 1, 1, 0])}</div>
-    <div class="next p2">${useArt() ? `<img class="bimg" src="${BG('nextL.png')}">` : ''}${nextPairs('p2', [0, 2, 0, 3])}</div>
-    ${tray('p2', 212)}
-    ${score('p1', 48210)}${score('p2', 31560)}${extra}
+    ${field('p1', b1, 2, idle ? null : [0, 3])}${field('p2', b2, 1)}
+    <div class="next p1">${useArt() ? `<img class="bimg" src="${BG('nextR.png')}">` : ''}${idle ? '' : nextPairs('p1', [1, 1, 1, 0])}</div>
+    <div class="next p2">${useArt() ? `<img class="bimg" src="${BG('nextL.png')}">` : ''}${idle ? '' : nextPairs('p2', [0, 2, 0, 3])}</div>
+    ${idle ? '' : tray('p2', 212) + score('p1', 48210) + score('p2', 31560)}${extra}
   </div></div>`;
 // Legacy Data/ (sibling of User/: Data/CharSelect, Data/Menu), shipped with the game; local symlink prototype/ui/Data
 const DATA = f => USER + '../Data/' + f;
@@ -657,7 +661,7 @@ const lobbyMain = (card = '', inner = '') => `<div class="main">${card}
     return `<div class="room ${r.id===12?'sel':''}">
       <div class="rgrid"><span class="muted">${r.id}</span><b>${r.rules}</b><span>${r.chips.map(c=>`<span class="chip">${c}</span>`).join(' ')}</span>
         <span>${r.players.length} / ${r.seats}</span><span>${t(r.state)}</span>
-        <span class="rbtns">${/* Join takes a Seat; Spectate only watches. A room in a match, or with every Seat taken, offers Spectate alone. */''}<button class="btn ghost" ${go(r.state==='playing'?'catchup':'charselect')} title="${t('spectate')}: watch without taking a Seat">${t('spectate')}</button>${r.state==='playing' || r.players.length >= r.seats ? '' : ` <button class="btn" ${go('charselect')} title="${t('join')}: take a Seat (${r.players.length} / ${r.seats})">${t('join')}</button>`}</span></div>
+        <span class="rbtns">${/* Join takes a Seat; Spectate only watches. A room in a match, or with every Seat taken, offers Spectate alone. */''}<button class="btn ghost" ${go(r.state==='playing'?'catchup':'room-watch')} title="${t('spectate')}: watch without taking a Seat">${t('spectate')}</button>${r.state==='playing' || r.players.length >= r.seats ? '' : ` <button class="btn" ${go('charselect')} title="${t('join')}: take a Seat (${r.players.length} / ${r.seats})">${t('join')}</button>`}</span></div>
       <div class="plist">${shown.map(([n,w,rt]) => `<div class="prow"><span>${who(n)}</span><span>${w} ${w===1?t('win'):t('wins')}</span><span class="muted">${rt}</span></div>`).join('')}
         ${more > 0 ? `<div class="prow more" ${tog}>${o ? '▴ '+t('less') : `▾ ${more} ${t('more')}`}</div>` : ''}</div></div>`; }).join('')}
   ${inner}</div>`;
@@ -793,6 +797,15 @@ const S = {
     <div class="small muted">Waiting for Rin to answer…</div>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('search')}>Cancel</button><button class="btn" disabled>Sent</button></div></div></div>`)),
   'room-users': () => S.charselect(),
+  // Spectating a room that is still waiting: spectators never see character select. The arena sits idle under an overlay
+  // with who's ready and who's still choosing; the match shows as soon as it starts. Join takes a free Seat from here.
+  'room-watch': () => { const mem = [['Ollie', true], ['Kaz', true], ['Lin', true], ['Rin', false]];
+    const ov = `<div class="ov"><div><b>Waiting for the match to start</b>
+      <div class="wlist">${mem.map(([n, r]) => `<div><span>${who(n)}</span><span class="${r?'rdy':'chs'}">${r ? 'ready' : 'choosing a character…'}</span></div>`).join('')}</div>
+      <div style="font-size:12px;opacity:.7;margin-top:8px">You're watching. The match appears here when it starts.</div></div></div>`;
+    return shell('lobby', `<div class="main gamemain" style="padding:0">${arena(ov, [], [], true)}
+      <div class="banner plain"><b style="font-weight:400">Watching Room 17 · Tsu · 4 / 6 seats</b><button class="btn" ${go('charselect')} title="Take a free Seat">Join</button><button class="btn ghost" ${go('lobby')}>Leave</button></div></div>`,
+      { dock: { title: 'Room 17', users: `Players: ${who('Ollie')}, Kaz, Lin, Rin · Watching: ${who('Zanganken')}, Mira` } }); },
   'lobby-users': () => S.lobby(),
   // Like Legacy, character select happens in the game room, drawn in the arena; the banner carries the room and who's ready.
   charselect: () => shell('lobby', `<div class="main gamemain" style="padding:0">${csArena([['Zanganken',2,false],['Ollie',8,true],['Kaz',20,true],['Lin',6,true]])}
