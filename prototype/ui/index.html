@@ -20,7 +20,7 @@
     the 48px match banner doesn't repeat them unless the toggle is off.
   - The arena matches Build 31: next holders, score digits, death cross, garbage tray from sheet sprites,
     landed puyos use their linked sprites, opponents' field.png mirrored to face the player.
-  - Minimum window size 520x480 (logical px); every layout below is designed for that size and up.
+  - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
 -->
@@ -33,9 +33,9 @@
   html, body { margin: 0; height: 100%; font-family: system-ui, "Segoe UI", "Noto Sans", "Noto Sans CJK JP", "Noto Sans Arabic", sans-serif; }
   body { overflow: hidden; }
   #app { position: fixed; inset: 0; overflow: auto; }
-  /* Minimum window size: the Rust Client sets it on its window (Bevy resize_constraints, 520x480 logical px; 480 is the
-     Legacy arena's height), so nothing is laid out below it. In the browser the page scrolls instead, standing in for the OS refusing to shrink further. */
-  .B { min-width: 520px; min-height: 480px; }
+  /* Minimum window size: the Rust Client sets it on its window (Bevy resize_constraints, 640x480 logical px, the
+     Legacy game window's size), so nothing is laid out below it. In the browser the page scrolls instead, standing in for the OS refusing to shrink further. */
+  .B { min-width: 640px; min-height: 480px; }
   button { font: inherit; cursor: pointer; }
 
   /* ---------- the Legacy arena (User Content, fixed geometry) ---------- */
@@ -122,7 +122,7 @@
   @media (max-width: 760px) {
     .B .main { padding: 12px 12px 70px; }
     .B .rplayer { top: -12px; }
-    .B .sticky-actions { margin: 0 -12px -70px; padding: 12px 12px 82px; }
+    .B .main .sticky-actions { margin: 0 -12px -70px; padding: 12px 12px 82px; }
   }
   .B .queue { background: #252b33; border: 1px solid #323a45; border-radius: 8px; padding: 14px; display: flex; align-items: center; justify-content: space-between; }
   .B .queue b { font-size: 18px; } .B .btn { background: #3a7bd5; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; }
@@ -207,18 +207,23 @@
   .B .banner b { overflow: hidden; text-overflow: ellipsis; }
   .B .banner.plain { background: #20252c; border-color: #323a45; }
   .B .banner b { font-size: 16px; flex: 1; }
-  .B .stabs { display: flex; gap: 2px; border-bottom: 1px solid #323a45; margin-bottom: 14px; }
+  .B .stabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid #323a45; margin-bottom: 14px; }
   .B .stabs span { padding: 8px 14px; color: #8a94a3; cursor: pointer; } .B .stabs span.on { color: #dfe3ea; border-bottom: 2px solid #7fb8ff; }
-  .B .form { display: grid; grid-template-columns: 200px 260px; gap: 9px 14px; align-items: center; }
+  .B .form { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 260px); gap: 9px 14px; align-items: center; }
+  .B .form > .field-in, .B .fit-in .field-in { width: 100%; box-sizing: border-box; min-width: 0; }
   .B .kbd { display: inline-block; min-width: 90px; padding: 4px 10px; border-radius: 5px; background: #15181d; border: 1px solid #323a45; cursor: pointer; }
   .B .kbd.wait { border-color: #7fb8ff; color: #7fb8ff; animation: pulse 1s infinite; }
   .B .kbd.empty { border-color: #e0b050; background: #3a3018; color: #e0b050; }
+  /* Content Folders: name + buttons on the first line, the full path under the name */
+  .B .list > .frow { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; grid-template-areas: "i n b" "i p p"; gap: 2px 10px; }
+  .B .frow .fi { grid-area: i; } .B .frow .fn { grid-area: n; } .B .frow .fb { grid-area: b; white-space: nowrap; }
+  .B .frow .fp { grid-area: p; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .B .modal { position: absolute; inset: 0; background: #0009; display: grid; place-items: center; z-index: 10; }
-  .B .modal .card { width: 420px; }
+  .B .modal .card { width: min(420px, calc(100% - 24px)); box-sizing: border-box; }
   .B .toggle { display: inline-block; width: 34px; height: 18px; border-radius: 9px; background: #323a45; position: relative; vertical-align: middle; }
   .B .toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #8a94a3; }
   .B .toggle.on { background: #3a7bd5; } .B .toggle.on::after { left: 18px; background: #fff; }
-  .B .list > div { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid #262c34; }
+  .B .list > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; overflow-wrap: anywhere; padding: 7px 10px; border-bottom: 1px solid #262c34; }
   /* replays: playlist beside the player; on a narrow panel the player goes on top, kept at 4:3, and the playlist under it */
   .B .main.replays { padding-bottom: 16px; }
   /* the player takes the column's full width at 4:3, and shrinks (letterboxed) when that would overflow the panel's height */
@@ -496,7 +501,7 @@ const S = {
     <div class="clist">${[['#Lobby',132,'Main lobby',true],['#Fever',18,'Fever discussion'],['#Français',9,'Salon francophone'],['#日本語',7,'日本語チャット'],['#Tourney',4,'Weekend cup 🔒']]
       .map(([n,c,d,j]) => `<div class="crow"><b class="cn">${n}</b><span class="muted cd">${d}</span><span class="muted cc" title="members">${c}</span><button class="btn sm cb ${j?'ghost':''}">${j?'Joined':'Join'}</button></div>`).join('')}</div></div>`),
   search: () => shell('lobby', `<div class="main"><h2>Find player</h2>
-    <input class="field-in" value="ri" style="width:320px">
+    <input class="field-in" value="ri" style="width:min(320px,100%);box-sizing:border-box">
     <div class="list" style="max-width:560px;margin-top:8px">${[['Rin',1655,'In Room 12 (playing)'],['Ringo_fan',1420,'In lobby'],['Rika',1588,'Offline']]
       .map(([n,r,s]) => `<div><b style="width:120px">${who(n)}</b><span class="muted" style="width:60px">${r}</span><span style="flex:1" class="muted">${s}</span>
         <button class="btn sm ghost">Message</button><button class="btn sm" ${s!=='Offline'?go('challenge-send'):'disabled'}>Challenge</button></div>`).join('')}</div></div>`),
@@ -521,7 +526,7 @@ const S = {
       ${opts.map(v => `<option ${v==o[k]?'selected':''}>${v}</option>`).join('')}</select>`;
     const slots = Array.from({length:n},(_,i)=>i===0?'You':`CPU ${i}`), cur = o.picks.length;
     return shell('offline', `<div class="main"><h2>Offline match</h2>
-      <div style="display:grid;grid-template-columns:90px 220px;gap:8px 12px;align-items:center"><span>Rules</span>${s('rules',R)}<span>Players</span>${s('players',[1,2,3,4,5,6,7,8])}<span>Colours</span>${s('colours',[3,4,5])}</div>
+      <div class="fit-in" style="display:grid;grid-template-columns:90px minmax(0,220px);gap:8px 12px;align-items:center"><span>Rules</span>${s('rules',R)}<span>Players</span>${s('players',[1,2,3,4,5,6,7,8])}<span>Colours</span>${s('colours',[3,4,5])}</div>
       <h2>Characters</h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${slots.map((sl,i)=>`<div class="queue" style="padding:8px 12px;${i===cur?'border-color:#7fb8ff':''}${i>cur?';opacity:.45':''}">
         <div><b style="font-size:14px">${sl}</b><br><span style="opacity:.7">${i<cur?slotName(o.picks[i]):i===cur?'choosing…':'—'}</span></div></div>`).join('')}</div>
@@ -587,7 +592,7 @@ const S = {
     <div class="form"><span>Puyo skin</span>${sel(['Default','Aqua (C:\\Games\\PuyoVS)'],'Default')}<span>Background</span>${sel(['Forest','Ocean (C:\\Games\\PuyoVS)'],'Forest')}<span>Sounds</span>${sel(['Default'],'Default')}</div>
     <h2>Content Folders</h2><div class="small muted" style="margin-bottom:6px">Read in place, in this order. Earlier folders win.</div>
     <div class="list" style="max-width:620px">${[['User (built in)','~/.local/share/puyovs/User',true],['PuyoVS install','C:\\Games\\PuyoVS\\User'],['Mods','D:\\puyo-mods']]
-      .map(([n,p,fixed],i)=>`<div><span class="muted">${i+1}</span><b style="width:120px">${n}</b><span class="muted small" style="flex:1">${p}</span>${fixed?'':'<button class="btn sm ghost">↑</button><button class="btn sm ghost">↓</button><button class="btn sm ghost">Remove</button>'}</div>`).join('')}</div>
+      .map(([n,p,fixed],i)=>`<div class="frow"><span class="muted fi">${i+1}</span><b class="fn">${n}</b><span class="muted small fp" title="${p}">${p}</span><span class="fb">${fixed?'':'<button class="btn sm ghost" title="Move up">↑</button> <button class="btn sm ghost" title="Move down">↓</button> <button class="btn sm ghost">Remove</button>'}</span></div>`).join('')}</div>
     <p><button class="btn ghost">Add folder…</button> <a href="#" style="color:#7fb8ff">Get characters and skins ↗</a></p></div>`),
   'set-characters': () => shell('', `<div class="main">${settingsTabs('characters')}
     <div class="small muted" style="margin-bottom:10px">Which character Bundle draws each Character Slot. Slots with no skin show a placeholder.</div>
