@@ -32,6 +32,12 @@
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
+
+  Spec notes (requirements agreed during the desktop check that the prototype can't show):
+  - Replay playlist is not paginated: one continuous list, virtualised (only the rows on screen are drawn), so thousands
+    of replays scroll like twenty. Filters, the "n of N replays" count and the date headings work over every replay at once,
+    from a local index of each replay's date, players, mode and result, built from the replay files in the background,
+    cached, and updated as new replays are saved. Pages would split date groups and make "of N" ambiguous.
 -->
 <html lang="en">
 <head>
