@@ -6,8 +6,8 @@ Artifacts for [issue 25](https://github.com/zanganken/puyovs-3/issues/25). Throw
 
 ## Setup
 
-1. Start Docker Desktop with WSL integration, then run the task 23 server image (fresh database, so the accounts get registered again):
-   `docker run -d --rm --name pvs-t25 -p 127.0.0.1:2425:2424/udp pvs-t23-server`
+1. Run the task 23 server image (fresh database, so the accounts get registered again):
+   `docker.exe run -d --name pvs-t25 -p 127.0.0.1:2425:2424/udp pvs-t23-server`
 2. Run the proxy in WSL:
    `python3 -I pvs_wire.py proxy --advertise t25a t25c --log /tmp/t25/proxy-b31.log`
 3. Start the three Build 31 copies on Windows (`C:\Users\ohers\pvs-t23\a`, `b`, `c`), type `127.0.0.1` in the Server box, and register `t25a`, `t25b` and `t25c`.
@@ -26,3 +26,11 @@ For each step, check that nothing shows up (in the chat, the user list, a dialog
 6. **From and to a Spectator.** Mid-Match, type `adv t25c PVSM` (sender status 2) and `adv t25a PVSM` (receiver status 2). Let a Rematch run while the Spectator watches.
 
 **Server relay.** Each `ADV` should be followed by an `RS-RECV` at the receiver, `MESCHANNELPEER from=<sender id> sub=82 ch=<same> 'rs|1'`.
+
+## Result (2026-12-13)
+
+Passed. Run as above, except that the proxy was restarted once after the first lobby step to fix stdin command reading (`[restart: stdin fix]` in `proxy-b31.log`), and the three clients logged in again. Peer ids after the restart: `t25b` 4, `t25a` 5, `t25c` 6.
+
+- `proxy-b31.log`: the whole session, with `NOTE` lines marking each step. `server-run.log`: the server's stdout.
+- 208 Rust Advertisements were injected, and every one reached its receiver as `MESCHANNELPEER from=<sender> sub=82 ch=<same> 'rs|1'`.
+- No Build 31 client ever sent anything on subchannel 82, and nothing showed up or stalled on any screen (driving dev).

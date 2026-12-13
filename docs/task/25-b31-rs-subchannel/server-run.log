@@ -1,0 +1,38 @@
+Created new user database.
+error: XDG_RUNTIME_DIR is invalid or not set in the environment.
+Enter admin username: 
+Enter admin password: 
+Host Created at (null).
+***Network initialized***
+1 - connected from 172.17.0.1:40021
+1 () - attempts to log in.
+1 () - registered.
+1 () - attempts to log in.
+1 set name to (t25b).
+2 - connected from 172.17.0.1:60082
+2 () - attempts to log in.
+2 () - registered.
+2 () - attempts to log in.
+2 set name to (t25a).
+3 - connected from 172.17.0.1:60270
+3 () - attempts to log in.
+3 () - registered.
+3 () - attempts to log in.
+3 set name to (t25c).
+2 (t25a) - disconnected
+0064:err:vulkan:vulkan_init_once Failed to load libvulkan.so.1
+0064:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+0064:err:winediag:nodrv_CreateWindow L"The explorer process failed to start."
+0064:err:systray:initialize_systray Could not create tray window
+00c0:err:ntoskrnl:ZwLoadDriver failed to create driver L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\winebth": c00000e5
+3 (t25c) - disconnected
+1 (t25b) - disconnected
+4 - connected from 172.17.0.1:42100
+4 () - attempts to log in.
+4 set name to (t25b).
+5 - connected from 172.17.0.1:59342
+5 () - attempts to log in.
+5 set name to (t25a).
+6 - connected from 172.17.0.1:38402
+6 () - attempts to log in.
+6 set name to (t25c).
