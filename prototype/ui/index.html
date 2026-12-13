@@ -40,8 +40,8 @@
   .digit { position: absolute; width: 20px; height: 34px; }
   .score { position: absolute; top: 430px; width: 192px; text-align: right; font: bold 22px monospace; color: #fff; letter-spacing: 2px; }
   .score.p1 { left: 48px; } .score.p2 { left: 400px; }
-  .nuis { position: absolute; top: 60px; height: 18px; display: flex; gap: 2px; }
-  .nuis.p2 { left: 400px; } .nuis i { width: 18px; height: 18px; border-radius: 50%; background: #ddd; }
+  .tray { position: absolute; width: 32px; height: 32px; display: grid; place-items: center; }
+  .tray i { display: block; border-radius: 50%; background: #ddd; box-shadow: inset -2px -2px 0 #0003; }
   .arena .ov { position: absolute; inset: 0; background: #000b; display: grid; place-items: center; color: #fff; text-align: center; font-size: 15px; }
   .arena .ov b { display: block; font-size: 22px; margin-bottom: 6px; }
   .arena .bg, .arena .bimg { position: absolute; display: block; }
@@ -233,6 +233,13 @@ const field = (cls, board, ch, falling) => `<div class="field ${cls}">${useArt()
 // next pair (full size) and next-next pair (33/48), centres measured from Build 31 and NextPuyo.cpp offsets
 const nextPairs = (side, [a, b, c2, d]) => { const s = 22, bx = side === 'p1' ? 25 : 40, sx = side === 'p1' ? 47 : 18;
   return puyoAt(bx-16, 10, a) + puyoAt(bx-16, 42, b) + puyoAt(sx-s/2, 86-s/2, c2, s) + puyoAt(sx-s/2, 108-s/2, d, s); };
+// garbage tray: 6 sprites centred at (field x + 16 + 32i, field y - 32), the incoming garbage split greedily
+// into 720/360/180/30/6/1, sheet tiles (10,11) (11,11) (12,11) (12,12) (13,12) (14,12) (OtherObjects.cpp, Player.cpp)
+const TRAY = [[720,10,11,30],[360,11,11,28],[180,12,11,26],[30,12,12,22],[6,13,12,16],[1,14,12,10]];
+const tray = (side, n) => { const x0 = side === 'p1' ? 48 : 400; let out = '';
+  for (let i = 0; i < 6; i++) { const t = TRAY.find(([v]) => n >= v); if (!t) break; n -= t[0];
+    out += `<div class="tray" style="left:${x0+32*i}px;top:36px${useArt() ? `;background:url('${enc('Puyo/Default.png')}') ${-32*t[1]}px ${-32*t[2]}px` : ''}">${useArt() ? '' : `<i style="width:${t[3]}px;height:${t[3]}px"></i>`}</div>`; }
+  return out; };
 // score: 10 glyphs from the background's score.png (20x34 each). The Legacy Source spaces them 20 px from x = field + 6,
 // y = 428 (OtherObjects.cpp); Build 31 draws them at about 0.9 scale, 18 px apart (measured from a Build 31 screenshot).
 const score = (side, n) => { const x0 = side === 'p1' ? 48 : 400, str = String(n).padStart(10, '0');
@@ -242,9 +249,9 @@ const arena = (extra = '', b1 = BOARD1, b2 = BOARD2) => `<div class="arena-fit" 
     ${useArt() ? `<img class="bg" src="${BG('back.png')}"><img class="bimg" src="${BG('border1.png')}" style="left:35px;top:65px"><img class="bimg" src="${BG('border2.png')}" style="left:387px;top:65px">` : ''}
     ${useArt() ? '' : '<span class="tag">ARENA 640x480 · User Content · Legacy layout</span>'}
     ${field('p1', b1, 2, [0, 3])}${field('p2', b2, 1)}
-    <div class="next p1">${useArt() ? `<img class="bimg" src="${BG('nextL.png')}">` : ''}${nextPairs('p1', [1, 1, 1, 0])}</div>
-    <div class="next p2">${useArt() ? `<img class="bimg" src="${BG('nextR.png')}">` : ''}${nextPairs('p2', [0, 2, 0, 3])}</div>
-    <div class="nuis p2"><i></i><i></i><i></i><i></i></div>
+    <div class="next p1">${useArt() ? `<img class="bimg" src="${BG('nextR.png')}">` : ''}${nextPairs('p1', [1, 1, 1, 0])}</div>
+    <div class="next p2">${useArt() ? `<img class="bimg" src="${BG('nextL.png')}">` : ''}${nextPairs('p2', [0, 2, 0, 3])}</div>
+    ${tray('p2', 212)}
     ${score('p1', 48210)}${score('p2', 31560)}${extra}
   </div></div>`;
 function fitArenas() {
