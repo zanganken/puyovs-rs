@@ -4,7 +4,10 @@
   "Prototype: the reference Rust Client UI for the Rust Client spec".
   Built on prototype/22-build31-draft (variant B "Lobby client" only; Build 31 confirmed as the target).
   Every state is reachable with ?screen=<key> (see SCREENS below) or the yellow prototype bar.
-  Extra prototype param: ?lang=en|ja
+  Extra prototype params: ?lang=en|ja  ?art=0 (force placeholders)  ?user=<url of a User folder>
+  User Content: if prototype/ui/user (gitignored symlink to a Legacy User folder) or ?user= loads,
+  the arena, character select, Settings › Characters and the dock use that art. Without it, everything
+  shows the placeholders that ship. The first-run state always shows placeholders (no skins found).
   RS badge: players running the Rust Client (a Rust Advertisement rs|N on subchannel 82) carry a small "RS" badge.
   Open the file in a browser (double-click), or: python3 -m http.server -d prototype/ui 8000
   Keys: Up/Down cycle screens (prototype bar, not part of the design).
@@ -39,6 +42,11 @@
   .nuis.p2 { left: 400px; } .nuis i { width: 18px; height: 18px; border-radius: 50%; background: #ddd; }
   .arena .ov { position: absolute; inset: 0; background: #000b; display: grid; place-items: center; color: #fff; text-align: center; font-size: 15px; }
   .arena .ov b { display: block; font-size: 22px; margin-bottom: 6px; }
+  .arena .bg, .arena .bimg { position: absolute; display: block; }
+  .arena .bg { left: 0; top: 0; width: 640px; height: 480px; }
+  .art .field { background: none; outline: none; }
+  .art .next { background: none; }
+  .art .puyo { border-radius: 0; box-shadow: none; }
   .bar { width: 260px; height: 8px; background: #fff3; border-radius: 4px; margin: 10px auto 0; overflow: hidden; }
   .bar i { display: block; height: 100%; background: #7fb8ff; }
 
@@ -107,6 +115,8 @@
   .B .ch { background: #252b33; border-radius: 6px; padding: 6px 4px 4px; text-align: center; font-size: 11px; color: #a9b2bf; cursor: pointer; }
   .B .ch.on { outline: 2px solid #7fb8ff; color: #dfe3ea; } .B .ch.taken { opacity: .5; }
   .B .sil { width: 100%; aspect-ratio: 1; display: block; }
+  .B img.sil { object-fit: cover; border-radius: 5px; background: #1b1f25; }
+  .B .ico { height: 15px; vertical-align: -3px; margin-right: 4px; border-radius: 2px; }
   .B .gamemain { padding: 0; background: #000; display: grid; grid-template-rows: 1fr auto; }
   .B .banner { background: #253a25; border-top: 1px solid #3c6a3c; padding: 10px 16px; display: flex; gap: 12px; align-items: center; }
   .B .banner.plain { background: #20252c; border-color: #323a45; }
@@ -133,6 +143,7 @@
   <select id="psc" title="screen (Up/Down)"></select>
   <button id="ns" title="next screen (Down)">&#8250;</button>
   <select id="plang" title="UI language"><option value="en">en</option><option value="ja">ja</option></select>
+  <label id="partl" title="use the art from the local User folder" hidden><input type="checkbox" id="part"> art</label>
 </div>
 <script>
 // ---------------------------------------------------------------- states
@@ -170,6 +181,16 @@ const SK = Object.keys(SCREENS);
 const q = new URLSearchParams(location.search);
 let screen = SK.includes(q.get('screen')) ? q.get('screen') : 'login';
 let lang = q.get('lang') === 'ja' ? 'ja' : 'en';
+// ---------------------------------------------------------------- User Content (local only)
+const USER = (q.get('user') || 'user').replace(/\/?$/, '/');
+let haveUser = false, art = q.get('art') !== '0';
+const useArt = () => haveUser && art && screen !== 'firstrun';
+const enc = path => USER + path.split('/').map(encodeURIComponent).join('/');
+// Character Slot -> Bundle folder in User/Characters (the PP20 set)
+const BUNDLES = ['Ms. Accord','Amitie','Arle','Dongurigaeru','Draco Centauros','Carbuncle','Ecolo','Feli','Klug','Lemres','Maguro','Ocean Prince',
+  'Onion Pixy','Raffine','Rider','Risukuma','Ringo','Rulue','Satan','Schezo','Sig','Suketoudara','Witch','Yu & Rei'].map(n => `Characters/[PP20] ${n}/`);
+const charImg = (i, f) => enc(BUNDLES[i] + f);
+const BG = f => enc('Backgrounds/Forest/' + f);
 
 // ---------------------------------------------------------------- strings (Fluent in the real client)
 const L = {
@@ -192,16 +213,21 @@ const SLOTS_JA = ['アコール先生','アミティ','アルル','どんぐり�
 const slotName = i => (lang === 'ja' ? SLOTS_JA : SLOTS_EN)[i];
 // Placeholder character: a silhouette plus the slot name (no character skins ship).
 const sil = `<svg class="sil" viewBox="0 0 40 40"><rect width="40" height="40" rx="5" fill="#1b1f25"/><circle cx="20" cy="15" r="7" fill="#3a424e"/><path d="M7 38c1-9 6-13 13-13s12 4 13 13z" fill="#3a424e"/></svg>`;
-const placeholder = (i, cls = '', extra = '') => `<div class="ch ${cls}" ${extra}>${sil}<div>${slotName(i)}</div></div>`;
+const portrait = i => useArt() ? `<img class="sil" src="${charImg(i, 'select.png')}" alt="">` : sil;
+const placeholder = (i, cls = '', extra = '') => `<div class="ch ${cls}" ${extra}>${portrait(i)}<div>${slotName(i)}</div></div>`;
 
 // ---------------------------------------------------------------- arena
 const BOARD1 = [[0,11,0],[1,11,0],[2,11,1],[3,11,2],[4,11,2],[5,11,3],[0,10,1],[1,10,0],[2,10,1],[3,10,3],[0,9,2],[1,9,2],[2,9,1],[5,10,3],[4,10,2],[5,9,0],[0,8,3]];
 const BOARD2 = [[0,11,2],[1,11,2],[2,11,3],[3,11,0],[4,11,1],[5,11,1],[0,10,3],[1,10,2],[5,10,1],[4,10,0],[0,9,0],[2,10,3],[3,10,0]];
-const field = (cls, board) => `<div class="field ${cls}">${board.map(([x,y,c]) => `<div class="puyo c${c}" style="left:${x*32}px;top:${(y-1)*32+16}px"></div>`).join('')}</div>`;
-const arena = (extra = '', b1 = BOARD1, b2 = BOARD2) => `<div class="arena-fit" style="width:100%;height:100%"><div class="arena">
+// Legacy grid: 32x28 cells, 32x32 sprites, 12 rows filling the 336 px field (Player.cpp).
+// Legacy puyo sheet: a lone puyo is the 32x32 tile at (0, 32*colour) (NextPuyo.cpp)
+const puyoStyle = c => useArt() ? `;background:url('${enc('Puyo/Default.png')}') 0 ${-32*c}px` : '';
+const field = (cls, board, ch) => `<div class="field ${cls}">${useArt() ? `<img class="bimg" src="${charImg(ch, 'field.png')}" style="left:0;top:0">` : ''}${board.map(([x,y,c]) => `<div class="puyo c${c}" style="left:${x*32}px;top:${y*28-4}px${puyoStyle(c)}"></div>`).join('')}</div>`;
+const arena = (extra = '', b1 = BOARD1, b2 = BOARD2) => `<div class="arena-fit" style="width:100%;height:100%"><div class="arena ${useArt()?'art':''}">
+    ${useArt() ? `<img class="bg" src="${BG('back.png')}"><img class="bimg" src="${BG('border1.png')}" style="left:35px;top:65px"><img class="bimg" src="${BG('border2.png')}" style="left:387px;top:65px">` : ''}
     <span class="tag">ARENA 640x480 · User Content · Legacy layout</span>
-    ${field('p1', b1)}${field('p2', b2)}
-    <div class="next p1"></div><div class="next p2"></div>
+    ${field('p1', b1, 2)}${field('p2', b2, 1)}
+    <div class="next p1">${useArt() ? `<img class="bimg" src="${BG('nextL.png')}">` : ''}</div><div class="next p2">${useArt() ? `<img class="bimg" src="${BG('nextR.png')}">` : ''}</div>
     <div class="nuis p2"><i></i><i></i><i></i><i></i></div>
     <div class="score p1">00048210</div><div class="score p2">00031560</div>${extra}
   </div></div>`;
@@ -216,6 +242,8 @@ const go = s => `onclick="setState('${s}')"`;
 // ---------------------------------------------------------------- shell
 // RS badge (chosen in #22): Rust Client peers send a Rust Advertisement (rs|N, subchannel 82); Build 31 peers don't.
 const RUST = new Set(['Zanganken', 'Ollie']);
+const ICON = { Zanganken: 2, Mira: 1, Ollie: 8, Rin: 16, Kaz: 20, Tomo: 19, Lin: 6 };
+const ico = n => useArt() && n in ICON ? `<img class="ico" src="${charImg(ICON[n], 'icon.png')}" alt="">` : '';
 const who = n => `${n}${RUST.has(n) ? '<span class="rsb" title="Runs the Rust Client (sent a Rust Advertisement)">RS</span>' : ''}`;
 const topBar = (status = 'ok') => `<div class="top"><span class="brand">PuyoVS</span>
   <span title="Server from Build 31's list (puyovs.net/files/servers.txt)"><span class="dot ${status === 'warn' ? 'warn' : ''}"></span>bayoen.fr${status === 'warn' ? ' · reconnecting…' : ''}</span>
@@ -225,11 +253,11 @@ const rail = on => `<div class="rail">${[['▶','play','lobby'],['💬','rooms',
 const dock = ({ title = '#Lobby', game = false, chal = false, input = '', users } = {}) => `<div class="dock">
   <div class="tabs"><span class="on">${title}</span><span>PM: Mira</span><span>+</span></div>
   <div class="msgs">${game ? `<div class="sys">Match: Tsu, first to 3 · 2 spectators</div>` : `<div class="sys">Welcome to #Lobby. Weekend Fever cup Saturday!</div>`}
-    <div><b>Mira</b> anyone up for fever?</div><div><b>${who('Ollie')}</b> ranked tsu queue is fast today</div>
-    <div><b>${who('Rin')}</b> gg ありがとう · 감사합니다 · 謝謝 · <span dir="rtl">شكرا</span></div>
+    <div>${ico('Mira')}<b>Mira</b> anyone up for fever?</div><div>${ico('Ollie')}<b>${who('Ollie')}</b> ranked tsu queue is fast today</div>
+    <div>${ico('Rin')}<b>${who('Rin')}</b> gg ありがとう · 감사합니다 · 謝謝 · <span dir="rtl">شكرا</span></div>
     ${chal ? `<div class="chal"><b>Kaz</b> challenges you<br><span class="small muted">Tsu · 2 players · 4 colours · first to 3</span><br>
       <button class="btn sm ghost" ${go('challenge-rules')}>Review rules</button> <button class="btn sm" ${go('charselect')}>Accept</button> <button class="btn sm ghost">Decline</button></div>` : ''}
-    <div><b>${who('Zanganken')}</b> gg</div></div>
+    <div>${ico('Zanganken')}<b>${who('Zanganken')}</b> gg</div></div>
   <div class="users">${users ?? (game ? `In match: ${who('Zanganken')}, ${who('Kaz')} · Watching: ${who('Mira')}, ${who('Ollie')}` : `132 ${t('online')} · ${who('Mira')} · ${who('Ollie')} · ${who('Kaz')} · ${who('Rin')} · ${who('Tomo')} · …`)}</div>
   ${input || `<div class="input">${t('message')} ${title}…</div>`}</div>`;
 const shell = (on, main, opts = {}) => `<div class="B">${topBar(opts.status)}${opts.strip ? `<div class="strip">${opts.strip}</div>` : '<div></div>'}<div class="body">${rail(on)}${main}${dock(opts.dock)}</div></div>`;
@@ -400,7 +428,7 @@ const S = {
     <p><button class="btn ghost">Add folder…</button> <a href="#" style="color:#7fb8ff">Get characters and skins ↗</a></p></div>`),
   'set-characters': () => shell('', `<div class="main">${settingsTabs('characters')}
     <div class="small muted" style="margin-bottom:10px">Which character Bundle draws each Character Slot. Slots with no skin show a placeholder.</div>
-    <div class="chargrid">${SLOTS_EN.map((_,i) => i<3 ? `<div class="ch"><div class="sil" style="background:linear-gradient(160deg,#f08a3c,#d2452f);border-radius:5px"></div><div>${slotName(i)}</div><div class="small muted">${['Accord','Amitie','Arle'][i]} ▾</div></div>` : placeholder(i)).join('')}</div>
+    <div class="chargrid">${SLOTS_EN.map((_,i) => useArt() ? `<div class="ch">${portrait(i)}<div>${slotName(i)}</div><div class="small muted">[PP20] ${BUNDLES[i].slice(16,-1)} ▾</div></div>` : i<3 ? `<div class="ch"><div class="sil" style="background:linear-gradient(160deg,#f08a3c,#d2452f);border-radius:5px"></div><div>${slotName(i)}</div><div class="small muted">${['Accord','Amitie','Arle'][i]} ▾</div></div>` : placeholder(i)).join('')}</div>
     <p class="form"><span>Default character</span>${sel(SLOTS_EN,'Arle')}</p></div>`),
   'set-music': () => shell('', `<div class="main">${settingsTabs('music')}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:760px">${['Normal','Fever'].map(k=>`<div><h2>${k} playlist</h2>
@@ -415,14 +443,15 @@ function setLang(name) { lang = name === "日本語" ? "ja" : "en"; setState(scr
 function setState(s) {
   screen = s;
   if (s === 'lobby-ja') lang = 'ja';
-  const p = new URLSearchParams({ screen: s }); if (lang !== 'en') p.set('lang', lang); 
+  const p = new URLSearchParams({ screen: s }); if (lang !== 'en') p.set('lang', lang); if (!art) p.set('art', 0); if (q.get('user')) p.set('user', q.get('user')); 
   history.replaceState(null, '', '?' + p);
   document.documentElement.lang = lang;
   document.getElementById('app').innerHTML = S[s]();
-  psc.value = s; plang.value = lang;
+  psc.value = s; plang.value = lang; part.checked = art; partl.hidden = !haveUser;
   fitArenas();
 }
-const psc = document.getElementById('psc'), plang = document.getElementById('plang');
+const psc = document.getElementById('psc'), plang = document.getElementById('plang'), part = document.getElementById('part'), partl = document.getElementById('partl');
+part.onchange = () => { art = part.checked; setState(screen); };
 psc.innerHTML = SK.map(s => `<option value="${s}">${SCREENS[s]}</option>`).join('');
 psc.onchange = () => setState(psc.value);
 plang.onchange = () => { lang = plang.value; setState(screen === 'lobby-ja' && lang === 'en' ? 'lobby' : screen); };
@@ -437,6 +466,7 @@ addEventListener('keydown', e => {
 });
 addEventListener('resize', fitArenas);
 setState(screen);
+{ const probe = new Image(); probe.onload = () => { haveUser = true; setState(screen); }; probe.src = enc('Puyo/Default.png'); }
 </script>
 </body>
 </html>
