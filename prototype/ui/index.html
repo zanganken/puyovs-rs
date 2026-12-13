@@ -48,7 +48,8 @@
   - Friendly rooms offer the choice: Spectate (watch without a Seat) or Join (take a Seat). A room in a match, or full,
     offers Spectate only.
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
-  - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
+  - Responsive: character grids, chatroom/room lists and room buttons under their content (ranked queues keep
+    Find match on their line, which fits at the 640px minimum),
     replays stacking on narrow panels, 12px panel padding under 760px.
 
   Spec notes (requirements agreed during the desktop check that the prototype can't show):
@@ -150,6 +151,7 @@
   .B .top .sp { flex: 1; }
   .B .top { height: 44px; box-sizing: border-box; } .B .top > * { flex: none; } .B .top .srv { white-space: nowrap; }
   .B .top > .gtabs { flex: 1 1 0; min-width: 0; display: flex; gap: 4px; align-self: stretch; align-items: flex-end; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding-top: 6px; }
+  #app .gtabs { scrollbar-width: none; } /* beats the thin-scrollbar rule on #app * */
   .B .gtabs::-webkit-scrollbar { display: none; }
   .B .gtabs.fl { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px); mask-image: linear-gradient(90deg, transparent, #000 28px); }
   .B .gtabs.fr { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
@@ -201,7 +203,9 @@
     .B .rplayer { top: -12px; }
     .B .main .sticky-actions { bottom: -12px; margin: 0 -12px -12px; padding: 12px; }
   }
-  .B .queue { background: #252b33; border: 1px solid #323a45; border-radius: 8px; padding: 14px; display: flex; align-items: center; justify-content: space-between; }
+  /* Find match stays on the queue's line: at the 640px minimum window the panel still fits both */
+  .B .queue { background: #252b33; border: 1px solid #323a45; border-radius: 8px; padding: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .B .queue .btn { flex: none; white-space: nowrap; }
   .B .queue b { font-size: 18px; } .B .btn { background: #3a7bd5; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; }
   .B .btn.ghost { background: #323a45; } .B .btn.sm { padding: 3px 9px; font-size: 12px; }
   .B .btn:disabled { opacity: .5; cursor: default; }
@@ -228,9 +232,6 @@
     .B .room .rgrid > :nth-child(6) { grid-area: b; justify-self: end; margin-top: 4px; }
     .B .room .plist { grid-area: p; margin: 2px 0 0; max-width: none; }
     .B .prow { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
-    /* ranked queues too: Find match under the queue count, bottom right */
-    .B .queue { flex-direction: column; align-items: stretch; gap: 8px; }
-    .B .queue .btn { align-self: flex-end; }
   }
   .B .prow > :first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .B .prow.more { display: block; color: #7fb8ff; cursor: pointer; }
