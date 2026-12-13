@@ -86,9 +86,11 @@
   @keyframes pulse { 50% { opacity: .3; } }
   .B .strip { background: #4a3a14; color: #ffd98a; padding: 7px 14px; border-bottom: 1px solid #6a5320; display: flex; gap: 12px; align-items: center; }
   .B .body { display: grid; grid-template-columns: 64px minmax(0, 1fr) clamp(240px, 24vw, 340px); grid-template-rows: minmax(0, 1fr); min-height: 0; }
-  .B .rail { overflow-y: auto; background: #15181d; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 10px; border-right: 1px solid #2c323b; }
+  .B .rail { overflow: hidden; background: #15181d; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 10px; border-right: 1px solid #2c323b; }
   .B .rail div { width: 56px; padding: 8px 0; text-align: center; font-size: 10px; border-radius: 8px; opacity: .6; cursor: pointer; }
   .B .rail div i { display: block; font-style: normal; font-size: 20px; }
+  /* short windows: icons only (the label stays as a tooltip), so the rail fits without a scrollbar */
+  @media (max-height: 560px) { .B .rail { padding-top: 6px; gap: 2px; } .B .rail div { font-size: 0; padding: 7px 0; } .B .rail div i { font-size: 18px; } }
   .B .rail div.on { background: #2b3440; opacity: 1; color: #7fb8ff; }
   .B .main { padding: 16px 20px 70px; overflow: auto; min-width: 0; position: relative; }
   .B h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #8a94a3; margin: 18px 0 8px; }
@@ -390,7 +392,7 @@ const topBar = (status = 'ok') => `<div class="top"><span class="brand">PuyoVS</
   <span title="Server from Build 31's list (puyovs.net/files/servers.txt)"><span class="dot ${status === 'warn' ? 'warn' : ''}"></span>bayoen.fr${status === 'warn' ? ' · reconnecting…' : ''}</span>
   <span class="sp"></span><span>Zanganken · 1612</span><span style="opacity:.6;cursor:pointer" ${go('set-general')}>⚙</span></div>`;
 const rail = on => `<div class="rail">${[['▶','play','lobby'],['💬','rooms','rooms'],['⟲','replays','replays'],['☖','offline','offline'],['⚙','settings','set-general']]
-  .map(([i,l,s]) => `<div class="${s===on?'on':''}" ${go(s)}><i>${i}</i>${t(l)}</div>`).join('')}</div>`;
+  .map(([i,l,s]) => `<div class="${s===on?'on':''}" title="${t(l)}" ${go(s)}><i>${i}</i>${t(l)}</div>`).join('')}</div>`;
 const chatShown = () => chatOpen && !screen.endsWith('chat-collapsed');
 function toggleChat() {
   if (screen.endsWith('chat-collapsed')) { chatOpen = true; return setState(screen === 'game-chat-collapsed' ? 'game' : 'lobby'); }
