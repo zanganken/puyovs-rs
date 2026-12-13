@@ -34,8 +34,10 @@
   .field.p1 { left: 48px; } .field.p2 { left: 400px; }
   .puyo { position: absolute; width: 32px; height: 32px; border-radius: 50%; box-shadow: inset -3px -4px 0 #0004; }
   .c0 { background: #e33; } .c1 { background: #3c4; } .c2 { background: #36e; } .c3 { background: #ec3; } .c4 { background: #a4d; }
-  .next { position: absolute; top: 84px; width: 40px; height: 120px; background: #0006; border-radius: 4px; }
-  .next.p1 { left: 250px; } .next.p2 { left: 340px; }
+  .next { position: absolute; top: 84px; width: 65px; height: 124px; background: #0006; border-radius: 4px; }
+  .next.p1 { left: 250px; } .next.p2 { left: 325px; }
+  .cross { position: absolute; width: 32px; height: 32px; color: #e33; font: bold 30px/32px sans-serif; text-align: center; }
+  .digit { position: absolute; width: 20px; height: 34px; }
   .score { position: absolute; top: 430px; width: 192px; text-align: right; font: bold 22px monospace; color: #fff; letter-spacing: 2px; }
   .score.p1 { left: 48px; } .score.p2 { left: 400px; }
   .nuis { position: absolute; top: 60px; height: 18px; display: flex; gap: 2px; }
@@ -221,15 +223,29 @@ const BOARD1 = [[0,11,0],[1,11,0],[2,11,1],[3,11,2],[4,11,2],[5,11,3],[0,10,1],[
 const BOARD2 = [[0,11,2],[1,11,2],[2,11,3],[3,11,0],[4,11,1],[5,11,1],[0,10,3],[1,10,2],[5,10,1],[4,10,0],[0,9,0],[2,10,3],[3,10,0]];
 // Legacy grid: 32x28 cells, 32x32 sprites, 12 rows filling the 336 px field (Player.cpp).
 // Legacy puyo sheet: a lone puyo is the 32x32 tile at (0, 32*colour) (NextPuyo.cpp)
-const puyoStyle = c => useArt() ? `;background:url('${enc('Puyo/Default.png')}') 0 ${-32*c}px` : '';
-const field = (cls, board, ch) => `<div class="field ${cls}">${useArt() ? `<img class="bimg" src="${charImg(ch, 'field.png')}" style="left:0;top:0">` : ''}${board.map(([x,y,c]) => `<div class="puyo c${c}" style="left:${x*32}px;top:${y*28-4}px${puyoStyle(c)}"></div>`).join('')}</div>`;
+// one puyo, top-left at (l, t), size z (the next-next pair is scaled 33/48, NextPuyo.cpp)
+const puyoAt = (l, t, c, z = 32) => `<div class="puyo c${c}" style="left:${l}px;top:${t}px;width:${z}px;height:${z}px${useArt()
+  ? `;background:url('${enc('Puyo/Default.png')}') 0 ${-z*c}px / ${512*z/32}px` : ''}"></div>`;
+// death-spot cross: sprite tile (7*32, 12*32), column 3, top row (Player.cpp)
+const cross = () => useArt() ? `<div class="cross" style="left:64px;top:0;background:url('${enc('Puyo/Default.png')}') -224px -384px"></div>` : `<div class="cross" style="left:64px;top:0">✕</div>`;
+const field = (cls, board, ch, falling) => `<div class="field ${cls}">${useArt() ? `<img class="bimg" src="${charImg(ch, 'field.png')}" style="left:0;top:0">` : ''}${cross()}
+  ${falling ? puyoAt(64, 51, falling[0]) + puyoAt(64, 79, falling[1]) : ''}${board.map(([x,y,c]) => puyoAt(x*32, y*28-4, c)).join('')}</div>`;
+// next pair (full size) and next-next pair (33/48), centres measured from Build 31 and NextPuyo.cpp offsets
+const nextPairs = (side, [a, b, c2, d]) => { const s = 22, bx = side === 'p1' ? 25 : 40, sx = side === 'p1' ? 47 : 18;
+  return puyoAt(bx-16, 10, a) + puyoAt(bx-16, 42, b) + puyoAt(sx-s/2, 86-s/2, c2, s) + puyoAt(sx-s/2, 108-s/2, d, s); };
+// score: 10 glyphs from the background's score.png (20x34 each). The Legacy Source spaces them 20 px from x = field + 6,
+// y = 428 (OtherObjects.cpp); Build 31 draws them at about 0.9 scale, 18 px apart (measured from a Build 31 screenshot).
+const score = (side, n) => { const x0 = side === 'p1' ? 48 : 400, str = String(n).padStart(10, '0');
+  return useArt() ? [...str].map((d, i) => `<div class="digit" style="left:${x0+6+18*i}px;top:428px;width:18px;height:31px;background:url('${BG('score.png')}') ${-18*d}px 0 / 198px 31px"></div>`).join('')
+    : `<div class="score ${side}">${str}</div>`; };
 const arena = (extra = '', b1 = BOARD1, b2 = BOARD2) => `<div class="arena-fit" style="width:100%;height:100%"><div class="arena ${useArt()?'art':''}">
     ${useArt() ? `<img class="bg" src="${BG('back.png')}"><img class="bimg" src="${BG('border1.png')}" style="left:35px;top:65px"><img class="bimg" src="${BG('border2.png')}" style="left:387px;top:65px">` : ''}
-    <span class="tag">ARENA 640x480 · User Content · Legacy layout</span>
-    ${field('p1', b1, 2)}${field('p2', b2, 1)}
-    <div class="next p1">${useArt() ? `<img class="bimg" src="${BG('nextL.png')}">` : ''}</div><div class="next p2">${useArt() ? `<img class="bimg" src="${BG('nextR.png')}">` : ''}</div>
+    ${useArt() ? '' : '<span class="tag">ARENA 640x480 · User Content · Legacy layout</span>'}
+    ${field('p1', b1, 2, [0, 3])}${field('p2', b2, 1)}
+    <div class="next p1">${useArt() ? `<img class="bimg" src="${BG('nextL.png')}">` : ''}${nextPairs('p1', [1, 1, 1, 0])}</div>
+    <div class="next p2">${useArt() ? `<img class="bimg" src="${BG('nextR.png')}">` : ''}${nextPairs('p2', [0, 2, 0, 3])}</div>
     <div class="nuis p2"><i></i><i></i><i></i><i></i></div>
-    <div class="score p1">00048210</div><div class="score p2">00031560</div>${extra}
+    ${score('p1', 48210)}${score('p2', 31560)}${extra}
   </div></div>`;
 function fitArenas() {
   document.querySelectorAll('.arena-fit').forEach(el => {
