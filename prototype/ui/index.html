@@ -13,6 +13,15 @@
   Keys: Up/Down cycle screens (prototype bar, not part of the design).
   The 640x480 arena is a placeholder at Legacy geometry (fields 192x336 at x=48 and x=400, y=84),
   scaled as one block. Its contents come from User Content and are not being redesigned.
+  Adjustments made during the desktop check (each one the user asked for; they replace earlier decisions where they conflict):
+  - Chat dock is collapsible (» / «, Tab in a match), replacing "the dock stays visible everywhere" from the
+    Rust Client UI design ticket. Collapsed: a 40px strip with an unread badge; a pending challenge shows "!".
+  - Names and the Series score are always on screen in matches and replays, with a Settings › General toggle;
+    the 48px match banner doesn't repeat them unless the toggle is off.
+  - The arena matches Build 31: next holders, score digits, death cross, garbage tray from sheet sprites,
+    landed puyos use their linked sprites, opponents' field.png mirrored to face the player.
+  - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
+    replays stacking on narrow panels, 12px panel padding under 760px.
 -->
 <html lang="en">
 <head>
