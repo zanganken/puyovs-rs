@@ -45,6 +45,8 @@
   - Open games as top-bar tabs: every game you play or watch (several at once) gets a tab (▶ playing / 👁 spectating,
     a dot when it waits for you, × to leave or stop watching). The strip scrolls sideways when it overflows (wheel or drag,
     no scrollbar, edge fades), so the top bar keeps its 44px height.
+  - Friendly rooms offer the choice: Spectate (watch without a Seat) or Join (take a Seat). A room in a match, or full,
+    offers Spectate only.
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
@@ -207,7 +209,8 @@
   .B th { text-align: left; color: #8a94a3; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid #323a45; }
   .B td { padding: 7px 8px; border-bottom: 1px solid #262c34; }
   .B tr.sel td { background: #2b3440; }
-  .B .rgrid { display: grid; grid-template-columns: 40px 130px minmax(0, 1fr) 70px 90px 100px; align-items: center; gap: 8px; }
+  .B .rgrid { display: grid; grid-template-columns: 40px 130px minmax(0, 1fr) 70px 90px 180px; align-items: center; gap: 8px; }
+  .B .rbtns { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
   .B .rhead { color: #8a94a3; font-weight: 600; padding: 0 12px 6px; }
   .B .room { background: #232830; border: 1px solid #2c323b; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
   .B .room.sel { border-color: #3a7bd5; }
@@ -221,7 +224,7 @@
     .B .room .rgrid { display: contents; }
     .B .room .rgrid > :nth-child(1) { grid-area: i; align-self: start; } .B .room .rgrid > :nth-child(2) { grid-area: r; }
     .B .room .rgrid > :nth-child(3) { grid-area: c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .B .room .rgrid > :nth-child(4) { grid-area: s; text-align: right; }
-    .B .room .rgrid > :nth-child(5) { display: none; } /* the button already says it: Spectate = playing, Join = waiting */
+    .B .room .rgrid > :nth-child(5) { display: none; } /* the buttons already say it: Join only shows while a room waits */
     .B .room .rgrid > :nth-child(6) { grid-area: b; justify-self: end; margin-top: 4px; }
     .B .room .plist { grid-area: p; margin: 2px 0 0; max-width: none; }
     .B .prow { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
@@ -653,7 +656,7 @@ const lobbyMain = (card = '', inner = '') => `<div class="main">${card}
     return `<div class="room ${r.id===12?'sel':''}">
       <div class="rgrid"><span class="muted">${r.id}</span><b>${r.rules}</b><span>${r.chips.map(c=>`<span class="chip">${c}</span>`).join(' ')}</span>
         <span>${r.players.length} / ${r.seats}</span><span>${t(r.state)}</span>
-        <span style="text-align:right"><button class="btn ${r.state==='playing'?'ghost':''}" ${go(r.state==='playing'?'catchup':'charselect')}>${t(r.state==='playing'?'spectate':'join')}</button></span></div>
+        <span class="rbtns">${/* Join takes a Seat; Spectate only watches. A room in a match, or with every Seat taken, offers Spectate alone. */''}<button class="btn ghost" ${go(r.state==='playing'?'catchup':'charselect')} title="${t('spectate')}: watch without taking a Seat">${t('spectate')}</button>${r.state==='playing' || r.players.length >= r.seats ? '' : ` <button class="btn" ${go('charselect')} title="${t('join')}: take a Seat (${r.players.length} / ${r.seats})">${t('join')}</button>`}</span></div>
       <div class="plist">${shown.map(([n,w,rt]) => `<div class="prow"><span>${who(n)}</span><span>${w} ${w===1?t('win'):t('wins')}</span><span class="muted">${rt}</span></div>`).join('')}
         ${more > 0 ? `<div class="prow more" ${tog}>${o ? '▴ '+t('less') : `▾ ${more} ${t('more')}`}</div>` : ''}</div></div>`; }).join('')}
   ${inner}</div>`;
