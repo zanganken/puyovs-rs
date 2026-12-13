@@ -20,6 +20,9 @@
     with ready state, then spectators; match: in match / watching; lobby: everyone online) and a filter that only narrows the list.
   - Replays playlist holds spectated matches too (spectators' replays are saved): they name both sides ("Mira vs Rin"),
     show a grey score and a Watched tag; rows you played in have a blue edge and a green Won / red Lost.
+  - Replay filters above the playlist, narrowing it in place: player names (several names = matches with all of them,
+    so a head-to-head), All / Played / Won / Lost / Watched, mode, and Any time / Today / 7 / 30 days / Custom (from-to dates);
+    "n of N replays" with Clear filters. Sticky at the top of the playlist column on wide panels.
   - Names and the Series score are always on screen in matches and replays, with a Settings › General toggle;
     the 48px match banner doesn't repeat them unless the toggle is off.
   - The arena matches Build 31: next holders, score digits, death cross, garbage tray from sheet sprites,
@@ -265,17 +268,31 @@
   .B .list > .rrow.mine { box-shadow: inset 3px 0 0 #3a7bd5; } /* you played in it: blue edge, coloured result */
   .B .rrow .rr.won { color: #6fcf8a; } .B .rrow .rr.lost { color: #e07a6a; }
   .B .rrow .rv, .B .rrow .rm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* replay filters: player names, kind (played / won / lost / watched), mode, date range; they narrow the list in place.
+     Sticky at the top of the playlist column on a wide panel, so they stay reachable in a long list. */
+  .B .rfilter { display: grid; gap: 6px; margin-bottom: 8px; padding: 2px 0 8px; background: #1b1f25; position: sticky; top: -16px; z-index: 1; }
+  .B .rfilter .field-in { width: 100%; box-sizing: border-box; min-width: 0; padding: 5px 7px; font-size: 12px; color-scheme: dark; }
+  .B .rfilter .rf-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .B .rfilter .rf-range { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; font-size: 12px; color: #8a94a3; }
+  .B .rfilter .rf-range[hidden], .B .rfilter .rf-clear[hidden] { display: none; }
+  .B .rfilter .rf-sum { font-size: 12px; color: #8a94a3; display: flex; justify-content: space-between; gap: 8px; }
+  .B .rfilter .rf-clear { color: #7fb8ff; cursor: pointer; }
+  .B .rfilter .field-in.set { border-color: #3a7bd5; }
+  .B .list .rnone { color: #8a94a3; padding: 10px; }
+  .B .list > [hidden] { display: none; }
   .B .rplayer .arena-fit { height: auto !important; aspect-ratio: 4 / 3; min-height: 0; flex: 0 1 auto; }
   .B .rplayer .pcontrols { flex: none; }
   @container (max-width: 700px) {
     .B .rwrap { grid-template-columns: minmax(0, 1fr); }
     .B .rplayer { order: -1; max-height: max(50dvh, 240px); }
+    .B .rfilter { position: static; }
     .B .pcontrols { flex-wrap: wrap; } .B .pcontrols input[type=range] { order: 1; flex-basis: 100%; }
   }
   /* narrow playlist: opponents + result on the first line, mode + date under them */
   @container (max-width: 480px) {
     .B .list > .rrow { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "v r" "m d"; }
     .B .rrow .rd { text-align: right; white-space: nowrap; }
+    .B .rfilter .rf-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .B .rfilter .rf-row > :last-child { grid-column: 1 / -1; }
   }
   .B .pcontrols { display: flex; gap: 6px; align-items: center; background: #15181d; padding: 8px 12px; border-top: 1px solid #2c323b; }
 </style>
@@ -317,6 +334,7 @@ const SCREENS = {
   rejoined: 'Rejoined as Spectator, wins restored',
   post: 'Post-match',
   replays: 'Replays playlist + player',
+  'replays-filtered': 'Replays › filtered (player + custom date range)',
   'set-general': 'Settings › General (Language)',
   'set-rules': 'Settings › Rules',
   'set-controls': 'Settings › Controls',
@@ -515,6 +533,55 @@ const lobbyMain = (card = '', inner = '') => `<div class="main">${card}
 
 const settingsTabs = on => `<div class="stabs">${[['general','General'],['rules','Rules'],['controls','Controls'],['skins','Skins'],['characters','Characters'],['music','Music']]
   .map(([k,l]) => `<span class="${k===on?'on':''}" ${go('set-'+k)}>${l}</span>`).join('')}</div>`;
+// ---------------------------------------------------------------- replays: data + filters
+const TODAY = '2026-12-13';
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const daysAgo = iso => Math.round((Date.parse(TODAY) - Date.parse(iso)) / 864e5);
+const dayLabel = (iso, t) => { const n = daysAgo(iso); return n === 0 ? `Today ${t}` : n === 1 ? 'Yesterday' : `${+iso.slice(8)} ${MON[+iso.slice(5,7)-1]}${iso.slice(0,4) === TODAY.slice(0,4) ? '' : ' ' + iso.slice(0,4)}`; };
+// [date, time, label, result, mode, selected, watched, every player in it (the player filter searches these)]
+const REPLAYS = [
+  ['2026-12-13','21:04','vs Kaz','Won 3–1','Ranked Tsu',1,'','Zanganken,Kaz'],
+  ['2026-12-13','20:41','vs Mira','Lost 1–3','Tsu FT5','','','Zanganken,Mira'],
+  ['2026-12-13','19:58','Mira vs Rin','3–2','Tsu FT5','','w','Mira,Rin'],
+  ['2026-12-12','22:10','vs Rin, Ollie, +2','—','Tsu 4P','','','Zanganken,Rin,Ollie,Lin,Tomo'],
+  ['2026-12-12','18:30','Endless Fever','62 410','Offline','','','Zanganken'],
+  ['2026-12-11','23:02','vs Tomo','Won 2–0','Fever 15th','','','Zanganken,Tomo'],
+  ['2026-12-11','21:15','Ollie vs Kaz','1–3','Ranked Tsu','','w','Ollie,Kaz'],
+  ['2026-12-10','20:00','vs Ollie','Won 3–2','Ranked Tsu','','','Zanganken,Ollie'],
+  ['2026-12-10','19:12','vs Kaz','Lost 0–3','Ranked Fever','','','Zanganken,Kaz'],
+  ['2026-12-09','22:47','Lin vs Tomo vs Rika','—','Tsu 3P','','w','Lin,Tomo,Rika'],
+  ['2026-12-08','17:05','Endless','128 900','Offline','','','Zanganken'],
+  ['2026-12-07','21:30','vs Lin','Won 5–4','Tsu FT5','','','Zanganken,Lin'],
+  ['2026-11-29','20:20','vs Kaz','Won 3–2','Ranked Tsu','','','Zanganken,Kaz'],
+  ['2026-11-22','19:40','Kaz vs Mira','3–0','Ranked Fever','','w','Kaz,Mira'],
+  ['2026-11-15','22:05','vs Rika','Lost 2–3','Fever 15th','','','Zanganken,Rika'],
+  ['2026-10-30','21:00','vs Kaz, Mira','—','Tsu 3P','','','Zanganken,Kaz,Mira'],
+  ['2026-10-02','18:45','vs Ollie','Won 3–0','Ranked Tsu','','','Zanganken,Ollie'],
+  ['2025-12-24','20:10','vs Rin','Lost 1–3','Tsu FT5','','','Zanganken,Rin'],
+];
+const RF0 = { q: '', kind: 'all', mode: 'any', when: 'any', from: '', to: '' };
+let rf = { ...RF0 };
+const rfSel = (k, opts) => `<select class="field-in" data-k="${k}" onchange="setRF('${k}',this.value)">${opts.map(([v,l]) => `<option value="${v}" ${rf[k]===v?'selected':''}>${l}</option>`).join('')}</select>`;
+const setRF = (k, v) => { rf[k] = v; applyRF(); };
+const clearRF = () => { rf = { ...RF0 }; setState(screen === 'replays-filtered' ? 'replays' : screen); };
+function applyRF() { // filters the playlist in place (no re-render, so the inputs keep focus)
+  const box = document.querySelector('.rfilter'); if (!box) return;
+  const names = rf.q.toLowerCase().split(/[\s,]+/).filter(Boolean), rows = document.querySelectorAll('.rrow'); let shown = 0;
+  rows.forEach(el => {
+    const p = el.dataset.p.split(','), iso = el.dataset.iso, m = el.dataset.m;
+    const hit = names.every(q => p.some(x => x.includes(q)))
+      && (rf.kind === 'all' || (rf.kind === 'watched' ? el.classList.contains('watched') : el.classList.contains('mine') && (rf.kind === 'mine' || el.dataset.res === rf.kind)))
+      && (rf.mode === 'any' || (rf.mode.startsWith('Ranked') || rf.mode === 'Offline' ? m === rf.mode : m.startsWith(rf.mode)))
+      && (rf.when === 'any' || (rf.when === 'custom' ? (!rf.from || iso >= rf.from) && (!rf.to || iso <= rf.to) : daysAgo(iso) <= +rf.when));
+    el.hidden = !hit; shown += hit;
+  });
+  box.querySelector('.rf-range').hidden = rf.when !== 'custom';
+  box.querySelectorAll('[data-k]').forEach(el => el.classList.toggle('set', rf[el.dataset.k] !== RF0[el.dataset.k]));
+  const active = Object.keys(RF0).some(k => rf[k] !== RF0[k]);
+  box.querySelector('.rf-n').textContent = active ? `${shown} of ${rows.length} replays` : `${rows.length} replays`;
+  box.querySelector('.rf-clear').hidden = !active;
+  document.querySelector('.list .rnone').hidden = shown > 0;
+}
 const sel = (opts, v, attrs = '') => `<select class="field-in" ${attrs}>${opts.map(o => `<option ${o==v?'selected':''}>${o}</option>`).join('')}</select>`;
 const tog = on => `<span class="toggle ${on?'on':''}"></span>`;
 const LANGS = [['en','English'],['fr','Français'],['es','Español'],['cs','Čeština'],['ja','日本語'],['ko','한국어'],['zh-Hant','繁體中文']];
@@ -630,13 +697,19 @@ const S = {
   'catchup-legacy': () => S.game('catchup-legacy'),
   rejoined: () => S.game('rejoined'),
   post: () => S.game('post'),
+  'replays-filtered': () => S.replays(),
   replays: () => shell('replays', `<div class="main replays"><div class="rwrap">
     <div><h2>Replays <span class="muted small" style="text-transform:none;letter-spacing:0">· saved automatically</span></h2>
-      <div class="list small">${[['Today 21:04','vs Kaz','Won 3–1','Ranked Tsu',1],['Today 20:41','vs Mira','Lost 1–3','Tsu FT5'],['Today 19:58','Mira vs Rin','3–2','Tsu FT5','','w'],['Yesterday','vs Rin, Ollie, +2','—','Tsu 4P'],['Yesterday','Endless Fever','62 410','Offline'],
-          ['12 Dec','vs Tomo','Won 2–0','Fever 15th'],['12 Dec','Ollie vs Kaz','1–3','Ranked Tsu','','w'],['11 Dec','vs Ollie','Won 3–2','Ranked Tsu'],['11 Dec','vs Kaz','Lost 0–3','Ranked Fever'],['10 Dec','Lin vs Tomo vs Rika','—','Tsu 3P','','w'],['9 Dec','Endless','128 900','Offline'],['8 Dec','vs Lin','Won 5–4','Tsu FT5']]
-        // Spectators' replays are saved too: those rows name both sides, show a neutral grey score and a Watched tag;
-        // rows you played in read "vs X", carry a blue edge and a green Won / red Lost.
-        .map(([d,v,r,m,on,w]) => `<div class="rrow ${on?'on':''} ${w?'watched':'mine'}" title="${v} · ${m}${w?' · watched':''} · ${d}"><span class="rd muted">${d}</span><span class="rv">${v}</span><span class="rm muted">${w?'<span class="wtag">Watched</span> ':''}${m}</span><span class="rr ${/^Won/.test(r)?'won':/^Lost/.test(r)?'lost':''}">${r}</span></div>`).join('')}</div>
+      <div class="rfilter">
+        <input class="field-in" data-k="q" placeholder="Player… (several names: matches with all of them)" value="${rf.q}" oninput="setRF('q',this.value)">
+        <div class="rf-row">${rfSel('kind',[['all','All replays'],['mine','Played'],['won','Won'],['lost','Lost'],['watched','Watched']])}${rfSel('mode',[['any','Any mode'],['Ranked Tsu','Ranked Tsu'],['Ranked Fever','Ranked Fever'],['Tsu','Tsu'],['Fever','Fever'],['Offline','Offline']])}${rfSel('when',[['any','Any time'],['0','Today'],['7','Last 7 days'],['30','Last 30 days'],['custom','Custom…']])}</div>
+        <div class="rf-range" ${rf.when==='custom'?'':'hidden'}>From<input type="date" class="field-in" data-k="from" value="${rf.from}" max="${TODAY}" onchange="setRF('from',this.value)">to<input type="date" class="field-in" data-k="to" value="${rf.to}" max="${TODAY}" onchange="setRF('to',this.value)"></div>
+        <div class="rf-sum"><span class="rf-n"></span><a class="rf-clear" onclick="clearRF()">Clear filters</a></div>
+      </div>
+      <div class="list small">${REPLAYS.map(([iso,t,v,r,m,on,w,pl]) => { const d = dayLabel(iso, t), res = /^Won/.test(r)?'won':/^Lost/.test(r)?'lost':'';
+          // Spectators' replays are saved too: those rows name both sides, show a neutral grey score and a Watched tag;
+          // rows you played in read "vs X", carry a blue edge and a green Won / red Lost.
+          return `<div class="rrow ${on?'on':''} ${w?'watched':'mine'}" data-iso="${iso}" data-m="${m}" data-p="${pl.toLowerCase()}" data-res="${res}" title="${pl.replace(/,/g,', ')} · ${m}${w?' · watched':''} · ${d}"><span class="rd muted">${d}</span><span class="rv">${v}</span><span class="rm muted">${w?'<span class="wtag">Watched</span> ':''}${m}</span><span class="rr ${res}">${r}</span></div>`; }).join('')}<div class="rnone" hidden>No replay matches these filters.</div></div>
       <p class="small"><a href="#" style="color:#7fb8ff">Open replays folder</a> · <a href="#" style="color:#7fb8ff">Add .rvs files…</a></p></div>
     <div class="rplayer">${arena(showHud ? hud('Zanganken','Kaz',2,1,3) : '')}
       <div class="pcontrols"><button class="btn sm ghost">⏮</button><button class="btn sm ghost">⏪</button><button class="btn sm">⏸</button><button class="btn sm ghost">⏩</button><button class="btn sm ghost">⏭</button>
@@ -679,6 +752,8 @@ const S = {
 // ---------------------------------------------------------------- state switcher
 function setLang(name) { lang = name === "日本語" ? "ja" : "en"; setState(screen); }
 function setState(s) {
+  if (s === 'replays-filtered' && (screen !== s || !document.querySelector('.rfilter'))) rf = { ...RF0, q: 'kaz', when: 'custom', from: '2026-11-01', to: TODAY };
+  if (s === 'replays' && screen === 'replays-filtered') rf = { ...RF0 };
   screen = s;
   if (s === 'lobby-ja') lang = 'ja';
   const p = new URLSearchParams({ screen: s }); if (lang !== 'en') p.set('lang', lang); if (!art) p.set('art', 0); if (q.get('user')) p.set('user', q.get('user')); 
@@ -688,6 +763,7 @@ function setState(s) {
   psc.value = s; plang.value = lang; part.checked = art; partl.hidden = !haveUser;
   fitArenas();
   if (userFilter && document.querySelector('.members')) filterUsers(userFilter);
+  applyRF();
 }
 const psc = document.getElementById('psc'), plang = document.getElementById('plang'), part = document.getElementById('part'), partl = document.getElementById('partl');
 part.onchange = () => { art = part.checked; setState(screen); };
