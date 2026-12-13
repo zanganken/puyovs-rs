@@ -161,7 +161,7 @@
   .B .prow.more { display: block; color: #7fb8ff; cursor: pointer; }
   .B .chip { display: inline-block; padding: 1px 7px; border-radius: 4px; background: #323a45; font-size: 12px; }
   .B .rsb { display: inline-block; font-size: 9px; font-weight: 800; color: #ffb37f; border: 1px solid #ffb37f88; border-radius: 3px; padding: 0 3px; margin-left: 5px; vertical-align: 1px; }
-  .B .dock { background: #181b20; border-left: 1px solid #2c323b; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-height: 0; }
+  .B .dock { background: #181b20; border-left: 1px solid #2c323b; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; min-height: 0; }
   .B .dock .tabs { display: flex; align-items: center; border-bottom: 1px solid #2c323b; }
   /* collapsible chat dock: » hides it to a slim strip, « (or Tab in a match) brings it back */
   .B .dtog { margin-left: auto; background: none; border: 0; color: #8a94a3; font-size: 16px; padding: 6px 12px; cursor: pointer; }
@@ -175,10 +175,13 @@
   .B .msgs { padding: 10px 12px; overflow: auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
   .B .msgs b { color: #7fb8ff; } .B .msgs .sys { color: #e0b050; }
   .B .chal { background: #2b3440; border: 1px solid #3a7bd5; border-radius: 6px; padding: 8px; color: #dfe3ea; }
-  /* member list: 👥 in the tab bar (or a click on the footer) swaps the messages for the channel's members */
+  /* the Users tab (or a click on the footer) swaps the messages for the channel's members */
   .B .users { cursor: pointer; } .B .users:hover { color: #c3c9d3; }
-  .B .dmem { margin-left: auto; background: none; border: 0; color: #8a94a3; font-size: 12px; padding: 6px 4px 6px 10px; cursor: pointer; white-space: nowrap; }
-  .B .dmem.on, .B .dmem:hover { color: #7fb8ff; } .B .dmem + .dtog { margin-left: 0; }
+  /* Messages | Users: the second tab row, for the channel picked above */
+  .B .vtabs { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid #2c323b; }
+  .B .vtabs span { flex: 1; text-align: center; padding: 4px 0; border-radius: 5px; font-size: 12px; color: #8a94a3; cursor: pointer; }
+  .B .vtabs span:hover { color: #dfe3ea; } .B .vtabs span.on { background: #2b3440; color: #dfe3ea; }
+  .B .vtabs .n { margin-left: 5px; font-size: 11px; opacity: .7; }
   .B .members { overflow: auto; padding: 6px 0; font-size: 13px; }
   .B .members .mh { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px 4px; color: #8a94a3; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
   .B .members .mh button { background: none; border: 0; color: #8a94a3; cursor: pointer; font-size: 14px; } .B .members .mh button:hover { color: #dfe3ea; }
@@ -292,7 +295,7 @@ const SCREENS = {
   'challenge-rules': 'Challenge › Review rules',
   'challenge-send': 'Challenge › sending one',
   charselect: 'Character select (online room)',
-  'room-users': 'Room members (👥 in the chat dock)',
+  'room-users': 'Room users (chat dock › Users tab)',
   offline: 'Offline setup',
   game: 'In match',
   'game-hud-off': 'In match, names and score hidden (setting off)',
@@ -320,7 +323,7 @@ const USER = (q.get('user') || 'user').replace(/\/?$/, '/');
 let haveUser = false, art = q.get('art') !== '0';
 // Settings › General › "Show names and score in matches" (on by default)
 let showHud = true;
-let usersOpen = false; // the dock's member list (👥)
+let usersOpen = false; // the dock's Users tab (Messages | Users)
 let chatOpen = true; // the chat dock's » / « button; Tab toggles it in a match
 const useArt = () => haveUser && art && screen !== 'firstrun';
 const enc = path => USER + path.split('/').map(encodeURIComponent).join('/');
@@ -438,7 +441,6 @@ const membersOf = ({ title = '#Lobby', game = false } = {}) => {
   return { count: 132, find: true, groups: [['Online · 132', ['Mira','Ollie','Kaz','Rin','Tomo','Lin','Ringo_fan','Rika'].map(n => m(n, n === 'Rin' || n === 'Mira' ? 'in a room' : ''))]] };
 };
 const membersPanel = o => { const M = membersOf(o); return `<div class="members">
-  <div class="mh"><span>Members</span><button onclick="usersOpen=false;setState(screen)" title="Back to chat">×</button></div>
   ${M.find ? '<div class="mfind">Find in channel…</div>' : ''}
   ${M.groups.map(([h, list]) => `<div class="mh">${h}</div>${list.map(({ n, st, cls }) => `<div class="mem" title="${n}">${ico(n) || '<span></span>'}<span class="mn">${who(n)}${n === 'Zanganken' ? ' <span class="muted">(you)</span>' : ''}</span>
     <span class="ms ${cls}">${st}</span><span class="mr">${RATING[n] ?? ''}</span>${n === 'Zanganken' ? '' : '<span class="act"><button class="btn sm ghost">PM</button></span>'}</div>`).join('')}`).join('')}
@@ -446,7 +448,8 @@ const membersPanel = o => { const M = membersOf(o); return `<div class="members"
 const usersShown = () => usersOpen || screen === 'room-users';
 const toggleUsers = () => { if (screen === 'room-users') { usersOpen = false; return setState('charselect'); } usersOpen = !usersOpen; setState(screen); };
 const dockFull = (o = {}) => { const { title = '#Lobby', game = false, chal = false, input = '', users } = o, M = membersOf(o); return `<div class="dock">
-  <div class="tabs"><span class="on">${title}</span><span>PM: Mira</span><span>+</span><button class="dmem ${usersShown() ? 'on' : ''}" onclick="toggleUsers()" title="${usersShown() ? 'Back to chat' : 'Members'}">👥 ${M.count}</button><button class="dtog" onclick="toggleChat()" title="Hide chat${dockTip()}">»</button></div>
+  <div class="tabs"><span class="on">${title}</span><span>PM: Mira</span><span>+</span><button class="dtog" onclick="toggleChat()" title="Hide chat${dockTip()}">»</button></div>
+  <div class="vtabs"><span class="${usersShown() ? '' : 'on'}" onclick="usersShown()&&toggleUsers()">Messages</span><span class="${usersShown() ? 'on' : ''}" onclick="usersShown()||toggleUsers()">Users<span class="n">${M.count}</span></span></div>
   ${usersShown() ? membersPanel(o) : `<div class="msgs">${game ? `<div class="sys">Match: Tsu, first to 3 · 2 spectators</div>` : /^Room/.test(title) ? `<div class="sys">You joined ${title} · Tsu · 4 / 6 seats</div>` : `<div class="sys">Welcome to #Lobby. Weekend Fever cup Saturday!</div>`}
     <div>${ico('Mira')}<b>Mira</b> anyone up for fever?</div><div>${ico('Ollie')}<b>${who('Ollie')}</b> ranked tsu queue is fast today</div>
     <div>${ico('Rin')}<b>${who('Rin')}</b> gg ありがとう · 감사합니다 · 謝謝 · <span dir="rtl">شكرا</span></div>
