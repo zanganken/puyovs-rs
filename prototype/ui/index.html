@@ -215,12 +215,14 @@
   .B .list > div { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid #262c34; }
   /* replays: playlist beside the player; on a narrow panel the player goes on top, kept at 4:3, and the playlist under it */
   .B .main.replays { padding-bottom: 16px; }
-  .B .rwrap { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 14px; align-items: start; } /* the grid lives inside .main: a container query can't restyle its own container */
-  .B .rplayer { display: grid; grid-template-rows: 1fr auto; background: #000; min-height: 380px; }
+  /* the player takes the column's full width at 4:3, and shrinks (letterboxed) when that would overflow the panel's height */
+  .B .rwrap { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; align-items: start; height: 100%; } /* the grid lives inside .main: a container query can't restyle its own container */
+  .B .rplayer { display: flex; flex-direction: column; max-height: 100%; background: #000; }
+  .B .rplayer .arena-fit { height: auto !important; aspect-ratio: 4 / 3; min-height: 0; flex: 0 1 auto; }
+  .B .rplayer .pcontrols { flex: none; }
   @container (max-width: 700px) {
-    .B .rwrap { grid-template-columns: minmax(0, 1fr); }
-    .B .rplayer { order: -1; min-height: 0; grid-template-rows: auto auto; }
-    .B .rplayer .arena-fit { height: auto !important; aspect-ratio: 4 / 3; }
+    .B .rwrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; }
+    .B .rplayer { order: -1; max-height: calc(100vh - 120px); }
     .B .pcontrols { flex-wrap: wrap; } .B .pcontrols input[type=range] { order: 1; flex-basis: 100%; }
   }
   .B .pcontrols { display: flex; gap: 6px; align-items: center; background: #15181d; padding: 8px 12px; border-top: 1px solid #2c323b; }
