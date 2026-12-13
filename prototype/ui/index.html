@@ -49,6 +49,13 @@
   .art .field { background: none; outline: none; }
   .art .next { background: none; }
   .art .puyo { border-radius: 0; box-shadow: none; }
+  /* names-and-score overlay: client UI drawn over the arena, scaled with it (not User Content) */
+  .hud { position: absolute; top: 6px; height: 24px; display: flex; align-items: center; justify-content: center; gap: 4px;
+    background: #000a; color: #fff; border-radius: 12px; font: 600 14px system-ui, "Segoe UI", sans-serif; z-index: 3; }
+  .hud.name { width: 192px; } .hud.name.p1 { left: 48px; } .hud.name.p2 { left: 400px; }
+  .hud.series { left: 270px; width: 100px; height: 40px; flex-direction: column; gap: 0; border-radius: 8px; font-size: 20px; line-height: 1; }
+  .hud.series small { font-size: 10px; font-weight: 400; opacity: .75; margin-top: 2px; }
+  .hud .rsb { display: inline-block; font-size: 9px; font-weight: 800; color: #ffb37f; border: 1px solid #ffb37f88; border-radius: 3px; padding: 0 3px; }
   .bar { width: 260px; height: 8px; background: #fff3; border-radius: 4px; margin: 10px auto 0; overflow: hidden; }
   .bar i { display: block; height: 100%; background: #7fb8ff; }
 
@@ -165,6 +172,7 @@ const SCREENS = {
   charselect: 'Character select (online room)',
   offline: 'Offline setup',
   game: 'In match',
+  'game-hud-off': 'In match, names and score hidden (setting off)',
   catchup: 'Spectator catching up (Join Log)',
   'catchup-legacy': 'Spectator joins, no Rust player in room',
   rejoined: 'Rejoined as Spectator, wins restored',
@@ -186,6 +194,8 @@ let lang = q.get('lang') === 'ja' ? 'ja' : 'en';
 // ---------------------------------------------------------------- User Content (local only)
 const USER = (q.get('user') || 'user').replace(/\/?$/, '/');
 let haveUser = false, art = q.get('art') !== '0';
+// Settings › General › "Show names and score in matches" (on by default)
+let showHud = true;
 const useArt = () => haveUser && art && screen !== 'firstrun';
 const enc = path => USER + path.split('/').map(encodeURIComponent).join('/');
 // Character Slot -> Bundle folder in User/Characters (the PP20 set)
@@ -233,6 +243,10 @@ const field = (cls, board, ch, falling) => `<div class="field ${cls}">${useArt()
 // next pair (full size) and next-next pair (33/48), centres measured from Build 31 and NextPuyo.cpp offsets
 const nextPairs = (side, [a, b, c2, d]) => { const s = 22, bx = side === 'p1' ? 25 : 40, sx = side === 'p1' ? 47 : 18;
   return puyoAt(bx-16, 10, a) + puyoAt(bx-16, 42, b) + puyoAt(sx-s/2, 86-s/2, c2, s) + puyoAt(sx-s/2, 108-s/2, d, s); };
+// names-and-score overlay (hidden with Settings › General › "Show names and score in matches")
+const hud = (n1, n2, w1, w2, ft) => {
+  const plate = (side, n) => `<div class="hud name ${side}">${n}${RUST.has(n) ? '<span class="rsb">RS</span>' : ''}</div>`;
+  return plate('p1', n1) + plate('p2', n2) + `<div class="hud series">${w1} – ${w2}<small>first to ${ft}</small></div>`; };
 // garbage tray: 6 sprites centred at (field x + 16 + 32i, field y - 32), the incoming garbage split greedily
 // into 720/360/180/30/6/1, sheet tiles (10,11) (11,11) (12,11) (12,12) (13,12) (14,12) (OtherObjects.cpp, Player.cpp)
 const TRAY = [[720,10,11,30],[360,11,11,28],[180,12,11,26],[30,12,12,22],[6,13,12,16],[1,14,12,10]];
@@ -399,6 +413,8 @@ const S = {
       <p><button class="btn" ${cur<n?'disabled':go('game')}>Play</button></p></div>`);
   },
   game: (mode) => {
+    const hudData = { post: ['Zanganken','Kaz',3,1,3], rejoined: ['Mira','Rin',2,1,5], catchup: ['Mira','Rin',2,1,5], 'catchup-legacy': ['Mira','Rin',2,1,5] }[mode] || ['Zanganken','Kaz',2,1,3];
+    const hudOn = showHud && mode !== 'hud-off';
     const ov = {
       catchup: `<div class="ov"><div><b>Catching up…</b>Re-simulating the match from ${who('Ollie')}'s Join Log<div class="bar"><i style="width:62%"></i></div><div style="font-size:12px;opacity:.7;margin-top:6px">Tick 3 112 of 5 020</div></div></div>`,
       'catchup-legacy': `<div class="ov"><div><b>Match in progress</b>No Rust Client player in this room to sync from.<br><span title="Build 31 peers send no Join Log">You'll watch from the next match.</span></div></div>`,
@@ -412,8 +428,9 @@ const S = {
       : `<div class="banner plain"><b style="font-weight:400">Ranked Tsu · Zanganken 2 – 1 Kaz · first to 3</b><span style="opacity:.6">F11 fullscreen · Tab hide chat</span></div>`;
     const users = mode === 'rejoined' ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')} (rejoined), ${who('Ollie')}`
       : mode && mode.startsWith('catchup') ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')}, ${who('Ollie')}` : undefined;
-    return shell('lobby', `<div class="main gamemain" style="padding:0">${arena(ov)}${banner}</div>`, { dock: { title: 'Match chat', game: true, users } });
+    return shell('lobby', `<div class="main gamemain" style="padding:0">${arena((hudOn ? hud(...hudData) : '') + ov)}${banner}</div>`, { dock: { title: 'Match chat', game: true, users } });
   },
+  'game-hud-off': () => S.game('hud-off'),
   catchup: () => S.game('catchup'),
   'catchup-legacy': () => S.game('catchup-legacy'),
   rejoined: () => S.game('rejoined'),
@@ -423,12 +440,12 @@ const S = {
       <div class="list small">${[['Today 21:04','vs Kaz','Won 3–1','Ranked Tsu',1],['Today 20:41','vs Mira','Lost 1–3','Tsu FT5'],['Yesterday','vs Rin, Ollie, +2','—','Tsu 4P'],['Yesterday','Endless Fever','62 410','Offline'],['12 Dec','vs Tomo','Won 2–0','Fever 15th']]
         .map(([d,v,r,m,on]) => `<div style="${on?'background:#2b3440':''}"><span style="width:76px" class="muted">${d}</span><span style="flex:1">${v}<br><span class="muted">${m}</span></span><span>${r}</span></div>`).join('')}</div>
       <p class="small"><a href="#" style="color:#7fb8ff">Open replays folder</a> · <a href="#" style="color:#7fb8ff">Add .rvs files…</a></p></div>
-    <div style="display:grid;grid-template-rows:1fr auto;background:#000;min-height:380px">${arena()}
+    <div style="display:grid;grid-template-rows:1fr auto;background:#000;min-height:380px">${arena(showHud ? hud('Zanganken','Kaz',2,1,3) : '')}
       <div class="pcontrols"><button class="btn sm ghost">⏮</button><button class="btn sm ghost">⏪</button><button class="btn sm">⏸</button><button class="btn sm ghost">⏩</button><button class="btn sm ghost">⏭</button>
         <span class="small muted">1×</span><input type="range" style="flex:1" value="40"><span class="small muted">1:42 / 4:12</span></div></div></div>`),
   'set-general': () => shell('', `<div class="main">${settingsTabs('general')}
     <div class="form"><span>Language</span><select class="field-in" onchange="setLang(this.value)">${LANGS.map(([c,n])=>`<option ${c===lang?'selected':''}>${n}</option>`).join('')}</select>
-      <span>Sign in automatically</span>${tog(true)}<span>Alert when my name is mentioned</span>${tog(true)}
+      <span>Sign in automatically</span>${tog(true)}<span>Show names and score in matches</span><span onclick="showHud=!showHud;setState(screen)" style="cursor:pointer">${tog(showHud)}</span><span>Alert when my name is mentioned</span>${tog(true)}
       <span>Save chat logs</span>${tog(false)}<span>Decline challenges while playing</span>${tog(true)}
       <span>Music volume</span><input type="range" value="70"><span>Sound volume</span><input type="range" value="85"></div>
     <h2>About</h2><div class="small muted">PuyoVS Rust Client 0.1 · GPL-3.0 · <span title="Claims PVSVERSION 31 (PVSL0031 channels, new|31|)">plays with PuyoVS Build 31</span></div></div>`),
