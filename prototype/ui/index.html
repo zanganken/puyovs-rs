@@ -60,10 +60,10 @@
   .bar i { display: block; height: 100%; background: #7fb8ff; }
 
   /* ---------- prototype bar and markers (not part of the design) ---------- */
-  #proto-bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 9999;
-    display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
+  #proto-bar { position: fixed; left: 50%; top: 4px; transform: translateX(-50%); z-index: 9999;
+    display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 999px;
     background: #ff0; color: #000; font: 13px/1 monospace; box-shadow: 0 4px 18px #0008; border: 2px solid #000; }
-  #proto-bar button { border: 0; background: #000; color: #ff0; border-radius: 999px; width: 26px; height: 26px; }
+  #proto-bar button { border: 0; background: #000; color: #ff0; border-radius: 999px; width: 24px; height: 24px; }
   #proto-bar select, #proto-bar label { font: inherit; }
   .q { background: #ff0; color: #000; font: 11px monospace; padding: 2px 6px; border-radius: 4px; }
 
@@ -126,8 +126,9 @@
   .B .sil { width: 100%; aspect-ratio: 1; display: block; }
   .B img.sil { object-fit: cover; border-radius: 5px; background: #1b1f25; }
   .B .ico { height: 15px; vertical-align: -3px; margin-right: 4px; border-radius: 2px; }
-  .B .gamemain { padding: 0; background: #000; display: grid; grid-template-rows: 1fr auto; }
-  .B .banner { background: #253a25; border-top: 1px solid #3c6a3c; padding: 10px 16px; display: flex; gap: 12px; align-items: center; }
+  .B .gamemain { padding: 0; background: #000; display: grid; grid-template-rows: minmax(0, 1fr) 48px; }
+  .B .banner { height: 48px; box-sizing: border-box; flex: none; white-space: nowrap; overflow: hidden; background: #253a25; border-top: 1px solid #3c6a3c; padding: 0 16px; display: flex; gap: 12px; align-items: center; }
+  .B .banner b { overflow: hidden; text-overflow: ellipsis; }
   .B .banner.plain { background: #20252c; border-color: #323a45; }
   .B .banner b { font-size: 16px; flex: 1; }
   .B .stabs { display: flex; gap: 2px; border-bottom: 1px solid #323a45; margin-bottom: 14px; }
@@ -423,13 +424,16 @@ const S = {
       catchup: `<div class="ov"><div><b>Catching up…</b>Re-simulating the match from ${who('Ollie')}'s Join Log<div class="bar"><i style="width:62%"></i></div><div style="font-size:12px;opacity:.7;margin-top:6px">Tick 3 112 of 5 020</div></div></div>`,
       'catchup-legacy': `<div class="ov"><div><b>Match in progress</b>No Rust Client player in this room to sync from.<br><span title="Build 31 peers send no Join Log">You'll watch from the next match.</span></div></div>`,
     }[mode] || '';
+    // Fixed-height banner. With the names-and-score overlay on, it doesn't repeat names or the Series score;
+    // with it off, the banner carries them instead.
+    const [n1, n2, w1, w2, ft] = hudData, vs = hudOn ? '' : ` · ${n1} ${w1} – ${w2} ${n2} · first to ${ft}`;
     const banner = mode === 'post'
-      ? `<div class="banner"><b>You win 3 – 1 against Kaz</b><button class="btn">Rematch</button><span style="opacity:.6">Replay saved</span><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
+      ? `<div class="banner"><b>${hudOn ? 'You win' : `You win ${w1} – ${w2} against ${n2}`}</b><button class="btn">Rematch</button><span style="opacity:.6">Replay saved</span><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
       : mode === 'rejoined'
-      ? `<div class="banner" style="background:#20304a;border-color:#3a5a8a"><b style="font-weight:400">Rejoined Room 12 · watching this match · <b>Series: you 2 – 1 Mira</b> · you take your Seat at the rematch</b></div>`
+      ? `<div class="banner" style="background:#20304a;border-color:#3a5a8a"><b style="font-weight:400">Rejoined Room 12 · watching this match${hudOn ? '' : ` · <b>Series: you ${w1} – ${w2} ${n1}</b>`} · you take your Seat at the rematch</b></div>`
       : mode && mode.startsWith('catchup')
-      ? `<div class="banner plain"><b style="font-weight:400">Spectating Room 12 · Tsu · Mira 2 – 1 Rin · first to 5</b><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
-      : `<div class="banner plain"><b style="font-weight:400">Ranked Tsu · Zanganken 2 – 1 Kaz · first to 3</b><span style="opacity:.6">F11 fullscreen · Tab hide chat</span></div>`;
+      ? `<div class="banner plain"><b style="font-weight:400">Spectating Room 12 · Tsu${vs}</b><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
+      : `<div class="banner plain"><b style="font-weight:400">Ranked Tsu${vs}</b><span style="opacity:.6">F11 fullscreen · Tab hide chat</span></div>`;
     const users = mode === 'rejoined' ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')} (rejoined), ${who('Ollie')}`
       : mode && mode.startsWith('catchup') ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')}, ${who('Ollie')}` : undefined;
     return shell('lobby', `<div class="main gamemain" style="padding:0">${arena((hudOn ? hud(...hudData) : '') + ov)}${banner}</div>`, { dock: { title: 'Match chat', game: true, users } });
