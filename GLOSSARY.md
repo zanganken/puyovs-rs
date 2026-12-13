@@ -5,8 +5,12 @@ A Rust rewrite of PuyoVS, a GPL-3.0 falling-block puzzle game, for Windows, Linu
 ## Language
 
 **Legacy Client**:
-The existing C++/Qt PuyoVS client from the puyonexus/puyovs repository.
-_Avoid_: old client, original, C++ client
+The closed-source PuyoVS Build 31 client that players run on the live server today.
+_Avoid_: old client, original, C++ client, v31
+
+**Legacy Source**:
+The open-source PuyoVS code in the puyonexus/puyovs repository (version 32), read and run to learn how the **Legacy Client** behaves, and trusted wherever the two were found to match.
+_Avoid_: v32 client, upstream, the original
 
 **Rust Client**:
 The new client this repository builds; a faithful port of the **Legacy Client**.
