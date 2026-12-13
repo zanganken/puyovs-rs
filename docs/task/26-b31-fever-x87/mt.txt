@@ -1,0 +1,11 @@
+n=1 y=4294967295 f64=1 x87=0 x87(stored real1)=1
+n=2 y=4294967295 f64=2 x87=1 x87(stored real1)=2
+n=3 y=1431655765 f64=1 x87=0 x87(stored real1)=0
+n=3 y=2863311530 f64=2 x87=1 x87(stored real1)=1
+n=3 y=4294967295 f64=3 x87=2 x87(stored real1)=3
+n=4 y=4294967295 f64=4 x87=3 x87(stored real1)=4
+n=5 y=858993459 f64=1 x87=0 x87(stored real1)=1
+n=5 y=1717986918 f64=2 x87=1 x87(stored real1)=2
+n=5 y=2576980377 f64=3 x87=2 x87(stored real1)=2
+n=5 y=3435973836 f64=4 x87=3 x87(stored real1)=4
+total differing (n,y) pairs for n<=64: 265

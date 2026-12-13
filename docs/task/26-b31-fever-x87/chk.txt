@@ -1,0 +1,11 @@
+P double-rounding mismatches=0  pc53!=pc64=0  f32!=x87 cases=97710 over 482 pct values  x87 lower=97710 higher=0
+pct=100 diffs=0
+pct=200 diffs=0
+pct=300 diffs=0
+pct=400 diffs=0
+pct=500 diffs=0
+pct=600 diffs=0
+pct=700 diffs=0
+pct=800 diffs=0
+pct=900 diffs=0
+pct=1000 diffs=0

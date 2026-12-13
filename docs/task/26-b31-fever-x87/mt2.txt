@@ -1,0 +1,2 @@
+f64 off: n=51 y=2610666395 f64=30 floor=31
+checked=210144  f64!=exact_floor:1  x87(pc64)!=floor-minus-1-on-exact:0
