@@ -33,6 +33,9 @@
   html, body { margin: 0; height: 100%; font-family: system-ui, "Segoe UI", "Noto Sans", "Noto Sans CJK JP", "Noto Sans Arabic", sans-serif; }
   body { overflow: hidden; }
   #app { position: fixed; inset: 0; overflow: auto; }
+  /* thin scrollbars in the UI's colours: a slate thumb on the panel, no track, brighter while hovered */
+  #app, #app * { scrollbar-width: thin; scrollbar-color: #3a4250 transparent; }
+  #app *:hover { scrollbar-color: #566074 transparent; }
   /* Minimum window size: the Rust Client sets it on its window (Bevy resize_constraints, 640x480 logical px, the
      Legacy game window's size), so nothing is laid out below it. In the browser the page scrolls instead, standing in for the OS refusing to shrink further. */
   .B { min-width: 640px; min-height: 480px; }
