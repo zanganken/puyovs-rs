@@ -29,6 +29,10 @@
     the 48px match banner doesn't repeat them unless the toggle is off.
   - The arena matches Build 31: next holders, score digits, death cross, garbage tray from sheet sprites,
     landed puyos use their linked sprites, opponents' field.png mirrored to face the player.
+  - Settings carry every Legacy setting except telemetry and Default character (on Characters): General is grouped into
+    Lobby / Game / Sound and adds Room password, Save replays automatically, Play music, Play sound effects (volume sliders
+    disable with their toggle); Rules adds "Use the rule set's defaults" (on: the value fields are disabled) and Colours ›
+    "Players choose"; Skins adds "Draw the character on the field" (field.png).
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
@@ -247,6 +251,9 @@
   .B .stabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid #323a45; margin-bottom: 14px; }
   .B .stabs span { padding: 8px 14px; color: #8a94a3; cursor: pointer; } .B .stabs span.on { color: #dfe3ea; border-bottom: 2px solid #7fb8ff; }
   .B .form { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 260px); gap: 9px 14px; align-items: center; }
+  .B .field-in:disabled, .B input[type=range]:disabled, .B .tdis .toggle { opacity: .45; }
+  .B .form.rdis > span { color: #6b7380; }
+  .B .rcol { display: flex; align-items: center; gap: 8px; } .B .rcol select { width: 64px; }
   .B .form > .field-in, .B .fit-in .field-in { width: 100%; box-sizing: border-box; min-width: 0; }
   .B .kbd { display: inline-block; min-width: 90px; padding: 4px 10px; border-radius: 5px; background: #15181d; border: 1px solid #323a45; cursor: pointer; }
   .B .kbd.wait { border-color: #7fb8ff; color: #7fb8ff; animation: pulse 1s infinite; }
@@ -412,7 +419,7 @@ const puyoAt = (l, t, c, z = 32, link = 0) => `<div class="puyo c${c}" style="le
 // death-spot cross: sprite tile (7*32, 12*32), column 3, top row (Player.cpp)
 const cross = () => useArt() ? `<div class="cross" style="left:64px;top:0;background:url('${enc('Puyo/Default.png')}') -224px -384px"></div>` : `<div class="cross" style="left:64px;top:0">✕</div>`;
 /* the local player's field.png as drawn; every opponent's is mirrored so their character faces the player */
-const field = (cls, board, ch, falling) => `<div class="field ${cls}">${useArt() ? `<img class="bimg" src="${charImg(ch, 'field.png')}" style="left:0;top:0${cls==='p1'?'':';transform:scaleX(-1)'}">` : ''}${cross()}
+const field = (cls, board, ch, falling) => `<div class="field ${cls}">${useArt() && SET.fieldArt ? `<img class="bimg" src="${charImg(ch, 'field.png')}" style="left:0;top:0${cls==='p1'?'':';transform:scaleX(-1)'}">` : ''}${cross()}
   ${falling ? puyoAt(64, 51, falling[0]) + puyoAt(64, 79, falling[1]) : ''}${board.map(([x,y,c]) => puyoAt(x*32, y*28-4, c, 32, links(board, x, y, c))).join('')}</div>`;
 // next pair (full size) and next-next pair (33/48), centres measured from Build 31 and NextPuyo.cpp offsets
 const nextPairs = (side, [a, b, c2, d]) => { const s = 22, bx = side === 'p1' ? 25 : 40, sx = side === 'p1' ? 47 : 18;
@@ -601,6 +608,10 @@ function applyRF() { // filters the playlist in place (no re-render, so the inpu
 }
 const sel = (opts, v, attrs = '') => `<select class="field-in" ${attrs}>${opts.map(o => `<option ${o==v?'selected':''}>${o}</option>`).join('')}</select>`;
 const tog = on => `<span class="toggle ${on?'on':''}"></span>`;
+// Settings the prototype reacts to (Legacy settings.json keys in comments)
+const SET = { music: true, sfx: true, autosave: true, rulesDefault: true, colourPick: false, quickDrop: false, fieldArt: true };
+// music: enablemusic · sfx: enablesound · autosave: savereplays · rulesDefault: rules.default · colourPick: rules.colorselect · fieldArt: custom.characterfield
+const stog = (k, dis = false) => `<span class="${dis?'tdis':''}" ${dis?'':`onclick="SET.${k}=!SET.${k};setState(screen)"`} style="cursor:${dis?'default':'pointer'}">${tog(SET[k])}</span>`;
 const LANGS = [['en','English'],['fr','Français'],['es','Español'],['cs','Čeština'],['ja','日本語'],['ko','한국어'],['zh-Hant','繁體中文']];
 
 const BUTTONS = [['Up','↑','D-pad up / left stick'],['Down','↓','D-pad down / left stick'],['Left','←','D-pad left / left stick'],['Right','→','D-pad right / left stick'],['A','X','East face'],['B','Z','South face'],['Start','Enter','Start']];
@@ -716,7 +727,7 @@ const S = {
   post: () => S.game('post'),
   'replays-filtered': () => S.replays(),
   replays: () => shell('replays', `<div class="main replays"><div class="rwrap">
-    <div><h2>Replays <span class="muted small" style="text-transform:none;letter-spacing:0">· saved automatically</span></h2>
+    <div><h2>Replays <span class="muted small" style="text-transform:none;letter-spacing:0">· ${SET.autosave ? 'saved automatically' : 'autosave off'}</span></h2>
       <div class="rfilter">
         <input class="field-in" data-k="q" placeholder="Player… (several names: matches with all of them)" value="${rf.q}" oninput="setRF('q',this.value)">
         <div class="rf-row">${rfSel('kind',[['all','All replays'],['mine','Played'],['won','Won'],['lost','Lost'],['watched','Watched']])}${rfSel('mode',[['any','Any mode'],['Ranked Tsu','Ranked Tsu'],['Ranked Fever','Ranked Fever'],['Tsu','Tsu'],['Fever','Fever'],['Offline','Offline']])}${rfSel('when',[['any','Any time'],['0','Today'],['7','Last 7 days'],['30','Last 30 days'],['custom','Custom…']])}</div>
@@ -734,23 +745,34 @@ const S = {
         <span class="small muted">1×</span><input type="range" style="flex:1" value="40"><span class="small muted">1:42 / 4:12</span></div></div></div></div>`),
   'set-general': () => shell('', `<div class="main">${settingsTabs('general')}
     <div class="form"><span>Language</span><select class="field-in" onchange="setLang(this.value)">${LANGS.map(([c,n])=>`<option ${c===lang?'selected':''}>${n}</option>`).join('')}</select>
-      <span>Sign in automatically</span>${tog(true)}<span>Show names and score in matches</span><span onclick="showHud=!showHud;setState(screen)" style="cursor:pointer">${tog(showHud)}</span><span>Alert when my name is mentioned</span>${tog(true)}
-      <span>Save chat logs</span>${tog(false)}<span>Decline challenges while playing</span>${tog(true)}
-      <span>Music volume</span><input type="range" value="70"><span>Sound volume</span><input type="range" value="85"></div>
+      <span>Sign in automatically</span>${tog(true)}</div>
+    <h2>Lobby</h2><div class="form"><span>Alert when my name is mentioned</span>${tog(true)}<span>Save chat logs</span>${tog(false)}
+      <span>Decline challenges while playing</span>${tog(true)}</div>
+    <h2>Game</h2><div class="form"><span>Room password</span><input class="field-in" type="password" placeholder="None: open rooms">
+      <span></span><span class="small muted">Rooms you create and challenges you send ask for it.</span>
+      <span>Save replays automatically</span><span>${stog('autosave')} <span class="small muted">matches you watch too</span></span>
+      <span>Show names and score in matches</span><span onclick="showHud=!showHud;setState(screen)" style="cursor:pointer">${tog(showHud)}</span></div>
+    <h2>Sound</h2><div class="form"><span>Play music</span>${stog('music')}<span>Music volume</span><input type="range" value="70" ${SET.music?'':'disabled'}>
+      <span>Play sound effects</span>${stog('sfx')}<span>Sound volume</span><input type="range" value="85" ${SET.sfx?'':'disabled'}></div>
     <h2>About</h2><div class="small muted">PuyoVS Rust Client 0.1 · GPL-3.0 · <span title="Claims PVSVERSION 31 (PVSL0031 channels, new|31|)">plays with PuyoVS Build 31</span></div></div>`),
   'set-rules': () => shell('', `<div class="main">${settingsTabs('rules')}
     <div class="small muted" style="margin-bottom:10px">Defaults for rooms you create and challenges you send.</div>
     <div class="form"><span>Base rules</span>${sel(['Tsu','Fever','Fever (15th)','Endless Fever VS'],'Tsu')}
-      <span>Margin time</span><input class="field-in" value="96"><span>Target points</span><input class="field-in" value="70">
-      <span>Required chain</span><input class="field-in" value="0"><span>Puyo to clear</span><input class="field-in" value="4">
-      <span>Initial Fever count</span><input class="field-in" value="0"><span>Fever power</span><input class="field-in" value="100">
-      <span>Colours</span>${sel([3,4,5],4)}<span>Number of players</span>${sel([2,3,4,5,6,7,8],2)}<span>Quick drop</span>${tog(false)}</div>
-    <p><button class="btn ghost">Default</button></p></div>`),
+      <span>Use the rule set's defaults</span>${stog('rulesDefault')}
+      <span></span><span class="small muted">${SET.rulesDefault ? 'Turn off to set the values below.' : 'The values below replace the rule set\'s defaults.'}</span></div>
+    ${(d => `<div class="form ${SET.rulesDefault?'rdis':''}" style="margin-top:9px">
+      <span>Margin time</span><input class="field-in" value="96" ${d}><span>Target points</span><input class="field-in" value="70" ${d}>
+      <span>Required chain</span><input class="field-in" value="0" ${d}><span>Puyo to clear</span><input class="field-in" value="4" ${d}>
+      <span>Initial Fever count</span><input class="field-in" value="0" ${d}><span>Fever power</span><input class="field-in" value="100" ${d}>
+      <span>Colours</span><span class="rcol">${sel([3,4,5],4, d || (SET.colourPick ? 'disabled' : ''))}${stog('colourPick', !!d)}<span class="small">Players choose</span></span>
+      <span>Number of players</span>${sel([2,3,4,5,6,7,8],2,d)}<span>Quick drop</span>${stog('quickDrop', !!d)}</div>
+    <p><button class="btn ghost" ${d}>Default</button></p>`)(SET.rulesDefault ? 'disabled' : '')}</div>`),
   'set-controls': () => shell('', `<div class="main">${controls()}</div>`),
   'set-controls-wait': () => shell('', `<div class="main">${controls('wait')}</div>`),
   'set-controls-moved': () => shell('', `<div class="main">${controls('moved')}</div>`),
   'set-skins': () => shell('', `<div class="main">${settingsTabs('skins')}
-    <div class="form"><span>Puyo skin</span>${sel(['Default','Aqua (C:\\Games\\PuyoVS)'],'Default')}<span>Background</span>${sel(['Forest','Ocean (C:\\Games\\PuyoVS)'],'Forest')}<span>Sounds</span>${sel(['Default'],'Default')}</div>
+    <div class="form"><span>Puyo skin</span>${sel(['Default','Aqua (C:\\Games\\PuyoVS)'],'Default')}<span>Background</span>${sel(['Forest','Ocean (C:\\Games\\PuyoVS)'],'Forest')}<span>Sounds</span>${sel(['Default'],'Default')}
+      <span>Draw the character on the field</span><span>${stog('fieldArt')} <span class="small muted">field.png behind each board</span></span></div>
     <h2>Content Folders</h2><div class="small muted" style="margin-bottom:6px">Read in place, in this order. Earlier folders win.</div>
     <div class="list" style="max-width:620px">${[['User (built in)','~/.local/share/puyovs/User',true],['PuyoVS install','C:\\Games\\PuyoVS\\User'],['Mods','D:\\puyo-mods']]
       .map(([n,p,fixed],i)=>`<div class="frow"><span class="muted fi">${i+1}</span><b class="fn">${n}</b><span class="muted small fp" title="${p}">${p}</span><span class="fb">${fixed?'':'<button class="btn sm ghost" title="Move up">↑</button> <button class="btn sm ghost" title="Move down">↓</button> <button class="btn sm ghost">Remove</button>'}</span></div>`).join('')}</div>
