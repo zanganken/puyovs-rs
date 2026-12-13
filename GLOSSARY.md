@@ -100,6 +100,10 @@ _Avoid_: set, best-of, session
 A **Rust Client** player's record of a **Match** in progress (its setup and every message applied so far), sent to a joining **Rust Client** so it can re-simulate the **Match** exactly.
 _Avoid_: snapshot, catch-up data
 
+**Rust Advertisement**:
+A **Rust Client** telling one peer that it is a **Rust Client**, and which version of the Rust-only features it supports. Rust-only messages go only to peers that have sent one.
+_Avoid_: hello, handshake, rs flag
+
 **Rejoin**:
 A disconnected player's return to the same **Room**, keeping their **Series** wins; the **Match** in progress at the disconnect is still lost.
 _Avoid_: reconnect, resume
