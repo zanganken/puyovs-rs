@@ -1,0 +1,67 @@
+Created new user database.
+error: XDG_RUNTIME_DIR is invalid or not set in the environment.
+Enter admin username: 
+Enter admin password: 
+Host Created at (null).
+***Network initialized***
+1 - connected from 172.17.0.1:33559
+1 () - attempts to log in.
+1 () - registered.
+1 () - attempts to log in.
+1 set name to (t23same1).
+2 - connected from 172.17.0.1:47629
+2 () - attempts to log in.
+007c:err:vulkan:vulkan_init_once Failed to load libvulkan.so.1
+007c:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.
+007c:err:winediag:nodrv_CreateWindow L"The explorer process failed to start."
+007c:err:systray:initialize_systray Could not create tray window
+00b0:err:ntoskrnl:ZwLoadDriver failed to create driver L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\winebth": c00000e5
+2 () - registered.
+2 () - attempts to log in.
+2 set name to (t23same2).
+1 (t23same1) - disconnected
+2 (t23same2) - disconnected
+3 - connected from 172.17.0.1:52103
+3 () - attempts to log in.
+3 set name to (t23same1).
+4 - connected from 172.17.0.1:46138
+4 () - attempts to log in.
+4 set name to (t23same2).
+3 (t23same1) - disconnected
+4 (t23same2) - disconnected
+5 - connected from 172.17.0.1:45431
+5 () - attempts to log in.
+5 () - registered.
+5 () - attempts to log in.
+5 set name to (t23x3132_1).
+6 - connected from 172.17.0.1:60061
+6 () - attempts to log in.
+6 () - registered.
+6 () - attempts to log in.
+6 set name to (t23x3132_2).
+5 (t23x3132_1) - disconnected
+6 (t23x3132_2) - disconnected
+7 - connected from 172.17.0.1:40641
+7 () - attempts to log in.
+7 () - registered.
+7 () - attempts to log in.
+7 set name to (t23x3231_1).
+8 - connected from 172.17.0.1:44084
+8 () - attempts to log in.
+9 - connected from 172.17.0.1:46605
+9 () - attempts to log in.
+9 set name to (t23x3132_1).
+10 - connected from 172.17.0.1:39499
+10 () - attempts to log in.
+10 set name to (t23x3132_2).
+9 (t23x3132_1) - disconnected
+10 (t23x3132_2) - disconnected
+11 - connected from 172.17.0.1:44747
+11 () - attempts to log in.
+11 set name to (t23same1).
+12 - connected from 172.17.0.1:40583
+12 () - attempts to log in.
+12 set name to (t23same2).
+11 (t23same1) - disconnected
+12 (t23same2) - disconnected
+8 () - disconnected

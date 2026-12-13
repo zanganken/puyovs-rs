@@ -1,0 +1,37 @@
+[   0.014] argv: ranked --versions 32 32 --prefix t23same --wait 5 --find-every 3 --log /tmp/t23/ranked-32-32.log
+[   0.016] bot1(v32) connected
+[   0.017] bot1(v32) << CONNECT id=184549376
+[   0.017] bot1(v32) >> MESSERVER id=184549376 sub=2 't23same1|2183f4c28cf1df53dfa74879849b4e56'
+[   0.019] bot1(v32) << CHANNELLIST b'\x00\x00\x00\x00'
+[   0.020] bot1(v32) << MESSERVER sub=2 'ok:0'
+[   0.020] bot1(v32) >> NAME id=184549376 't23same1'
+[   0.022] bot1(v32) << NAME ok=1 't23same1' old=''
+[   0.022] bot1(v32) >> MESSERVER id=184549376 sub=11 'getrankedcount|32'
+[   0.024] bot1(v32) << MESSERVER sub=11 'rankedcount|0|0'
+[   0.025] bot2(v32) connected
+[   0.027] bot2(v32) << CONNECT id=201326592
+[   0.027] bot2(v32) >> MESSERVER id=201326592 sub=2 't23same2|2183f4c28cf1df53dfa74879849b4e56'
+[   0.029] bot2(v32) << CHANNELLIST b'\x00\x00\x00\x00'
+[   0.031] bot2(v32) << MESSERVER sub=2 'ok:0'
+[   0.031] bot2(v32) >> NAME id=201326592 't23same2'
+[   0.032] bot2(v32) << NAME ok=1 't23same2' old=''
+[   0.032] bot2(v32) >> MESSERVER id=201326592 sub=11 'getrankedcount|32'
+[   0.033] bot2(v32) << MESSERVER sub=11 'rankedcount|0|0'
+[   0.033] bot1(v32) >> MESSERVER id=184549376 sub=9 'new|32|0'
+[   0.035] bot1(v32) << MESSERVER sub=9 'empty'
+[   0.216] bot2(v32) >> MESSERVER id=201326592 sub=9 'new|32|0'
+[   0.218] bot2(v32) << MESSERVER sub=9 'empty'
+[   3.409] bot1(v32) >> MESSERVER id=184549376 sub=9 'find|0'
+[   3.409] bot2(v32) >> MESSERVER id=201326592 sub=9 'find|0'
+[   3.411] bot1(v32) << MESSERVER sub=9 'match|PVST32_0|t23same2|1500|350|0|0|2'
+[   3.412] bot2(v32) << MESSERVER sub=9 'match|PVST32_0|t23same1|1500|350|0|1|2'
+[   5.401] bot1(v32) >> MESSERVER id=184549376 sub=11 'getrankedcount|32'
+[   5.403] bot1(v32) << MESSERVER sub=11 'rankedcount|0|0'
+[   5.403] bot2(v32) >> MESSERVER id=201326592 sub=11 'getrankedcount|32'
+[   5.405] bot2(v32) << MESSERVER sub=11 'rankedcount|0|0'
+[   5.405] bot1(v32) >> MESSERVER id=184549376 sub=9 'quit'
+[   5.451] bot1(v32) << MESSERVER sub=9 'result|1500|350'
+[   5.452] bot2(v32) >> MESSERVER id=201326592 sub=9 'quit'
+[   5.452] bot2(v32) << MESSERVER sub=9 'end'
+[   5.453] bot1(v32) disconnected
+[   7.473] bot2(v32) disconnected
