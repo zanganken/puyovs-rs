@@ -23,6 +23,8 @@
   - Replay filters above the playlist, narrowing it in place: player names (several names = matches with all of them,
     so a head-to-head), All / Played / Won / Lost / Watched, mode, and Any time / Today / 7 / 30 days / Custom (from-to dates);
     "n of N replays" with Clear filters. Sticky at the top of the playlist column on wide panels.
+  - Replay playlist grouped under date headings (Today, Yesterday, This week, then one per month); a heading hides when the
+    filters leave its group empty. Rows under Today / Yesterday show the time, the others the day.
   - Names and the Series score are always on screen in matches and replays, with a Settings › General toggle;
     the 48px match banner doesn't repeat them unless the toggle is off.
   - The arena matches Build 31: next holders, score digits, death cross, garbage tray from sheet sprites,
@@ -278,6 +280,8 @@
   .B .rfilter .rf-sum { font-size: 12px; color: #8a94a3; display: flex; justify-content: space-between; gap: 8px; }
   .B .rfilter .rf-clear { color: #7fb8ff; cursor: pointer; }
   .B .rfilter .field-in.set { border-color: #3a7bd5; }
+  .B .list > .rhead { display: block; padding: 10px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #8a94a3; border-bottom: 1px solid #2c323b; }
+  .B .list > .rhead:first-child { padding-top: 2px; }
   .B .list .rnone { color: #8a94a3; padding: 10px; }
   .B .list > [hidden] { display: none; }
   .B .rplayer .arena-fit { height: auto !important; aspect-ratio: 4 / 3; min-height: 0; flex: 0 1 auto; }
@@ -538,6 +542,11 @@ const TODAY = '2026-12-13';
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const daysAgo = iso => Math.round((Date.parse(TODAY) - Date.parse(iso)) / 864e5);
 const dayLabel = (iso, t) => { const n = daysAgo(iso); return n === 0 ? `Today ${t}` : n === 1 ? 'Yesterday' : `${+iso.slice(8)} ${MON[+iso.slice(5,7)-1]}${iso.slice(0,4) === TODAY.slice(0,4) ? '' : ' ' + iso.slice(0,4)}`; };
+// Date headings: Today, Yesterday, This week (2-6 days ago), then one per month ("November", "December 2025" in another year).
+// Under Today / Yesterday a row shows its time; elsewhere its day.
+const dayGroup = iso => { const n = daysAgo(iso); return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : n < 7 ? 'This week'
+  : new Date(iso).toLocaleString('en', { month: 'long', timeZone: 'UTC' }) + (iso.slice(0,4) === TODAY.slice(0,4) ? '' : ' ' + iso.slice(0,4)); };
+const rowDate = (iso, t) => daysAgo(iso) < 2 ? t : dayLabel(iso, t);
 // [date, time, label, result, mode, selected, watched, every player in it (the player filter searches these)]
 const REPLAYS = [
   ['2026-12-13','21:04','vs Kaz','Won 3–1','Ranked Tsu',1,'','Zanganken,Kaz'],
@@ -575,6 +584,8 @@ function applyRF() { // filters the playlist in place (no re-render, so the inpu
       && (rf.when === 'any' || (rf.when === 'custom' ? (!rf.from || iso >= rf.from) && (!rf.to || iso <= rf.to) : daysAgo(iso) <= +rf.when));
     el.hidden = !hit; shown += hit;
   });
+  document.querySelectorAll('.list .rhead').forEach(h => { let el = h.nextElementSibling, any = false;
+    while (el && el.classList.contains('rrow')) { any ||= !el.hidden; el = el.nextElementSibling; } h.hidden = !any; });
   box.querySelector('.rf-range').hidden = rf.when !== 'custom';
   box.querySelectorAll('[data-k]').forEach(el => el.classList.toggle('set', rf[el.dataset.k] !== RF0[el.dataset.k]));
   const active = Object.keys(RF0).some(k => rf[k] !== RF0[k]);
@@ -706,10 +717,11 @@ const S = {
         <div class="rf-range" ${rf.when==='custom'?'':'hidden'}>From<input type="date" class="field-in" data-k="from" value="${rf.from}" max="${TODAY}" onchange="setRF('from',this.value)">to<input type="date" class="field-in" data-k="to" value="${rf.to}" max="${TODAY}" onchange="setRF('to',this.value)"></div>
         <div class="rf-sum"><span class="rf-n"></span><a class="rf-clear" onclick="clearRF()">Clear filters</a></div>
       </div>
-      <div class="list small">${REPLAYS.map(([iso,t,v,r,m,on,w,pl]) => { const d = dayLabel(iso, t), res = /^Won/.test(r)?'won':/^Lost/.test(r)?'lost':'';
+      <div class="list small">${REPLAYS.map(([iso,t,v,r,m,on,w,pl], i) => { const d = dayLabel(iso, t), res = /^Won/.test(r)?'won':/^Lost/.test(r)?'lost':'', g = dayGroup(iso);
+          const head = i === 0 || dayGroup(REPLAYS[i-1][0]) !== g ? `<div class="rhead">${g}</div>` : '';
           // Spectators' replays are saved too: those rows name both sides, show a neutral grey score and a Watched tag;
           // rows you played in read "vs X", carry a blue edge and a green Won / red Lost.
-          return `<div class="rrow ${on?'on':''} ${w?'watched':'mine'}" data-iso="${iso}" data-m="${m}" data-p="${pl.toLowerCase()}" data-res="${res}" title="${pl.replace(/,/g,', ')} · ${m}${w?' · watched':''} · ${d}"><span class="rd muted">${d}</span><span class="rv">${v}</span><span class="rm muted">${w?'<span class="wtag">Watched</span> ':''}${m}</span><span class="rr ${res}">${r}</span></div>`; }).join('')}<div class="rnone" hidden>No replay matches these filters.</div></div>
+          return head + `<div class="rrow ${on?'on':''} ${w?'watched':'mine'}" data-iso="${iso}" data-m="${m}" data-p="${pl.toLowerCase()}" data-res="${res}" title="${pl.replace(/,/g,', ')} · ${m}${w?' · watched':''} · ${d}"><span class="rd muted">${rowDate(iso, t)}</span><span class="rv">${v}</span><span class="rm muted">${w?'<span class="wtag">Watched</span> ':''}${m}</span><span class="rr ${res}">${r}</span></div>`; }).join('')}<div class="rnone" hidden>No replay matches these filters.</div></div>
       <p class="small"><a href="#" style="color:#7fb8ff">Open replays folder</a> · <a href="#" style="color:#7fb8ff">Add .rvs files…</a></p></div>
     <div class="rplayer">${arena(showHud ? hud('Zanganken','Kaz',2,1,3) : '')}
       <div class="pcontrols"><button class="btn sm ghost">⏮</button><button class="btn sm ghost">⏪</button><button class="btn sm">⏸</button><button class="btn sm ghost">⏩</button><button class="btn sm ghost">⏭</button>
