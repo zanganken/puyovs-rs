@@ -185,8 +185,11 @@
   .B .members { overflow: auto; padding: 6px 0; font-size: 13px; }
   .B .members .mh { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px 4px; color: #8a94a3; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
   .B .members .mh button { background: none; border: 0; color: #8a94a3; cursor: pointer; font-size: 14px; } .B .members .mh button:hover { color: #dfe3ea; }
-  .B .members .mfind { margin: 4px 12px 6px; padding: 5px 8px; border-radius: 5px; background: #252b33; color: #8a94a3; font-size: 12px; }
-  .B .mem { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 4px 12px; cursor: pointer; }
+  .B .members .mfind { display: block; width: calc(100% - 24px); box-sizing: border-box; margin: 4px 12px 6px; padding: 5px 8px; border-radius: 5px; border: 1px solid transparent; background: #252b33; color: #dfe3ea; font: inherit; font-size: 12px; }
+  .B .members .mfind:focus { outline: none; border-color: #3a7bd5; }
+  .B .members .mnone { padding: 8px 12px; color: #8a94a3; font-size: 12px; }
+  .B .mem { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; height: 28px; padding: 0 12px; cursor: pointer; }
+  .B .mem .act .btn { padding: 0 8px; line-height: 20px; font-size: 11px; } /* fits the 28px row: hovering never changes the height */
   .B .mem:hover { background: #232830; }
   .B .mem .ico { width: 22px; } .B .mem .mn { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .B .mem .ms { font-size: 11px; color: #8a94a3; } .B .mem .ms.ok { color: #6fcf8a; } .B .mem .mr { font-size: 11px; color: #8a94a3; min-width: 30px; text-align: right; }
@@ -296,6 +299,7 @@ const SCREENS = {
   'challenge-send': 'Challenge › sending one',
   charselect: 'Character select (online room)',
   'room-users': 'Room users (chat dock › Users tab)',
+  'lobby-users': 'Lobby users: all online, filterable',
   offline: 'Offline setup',
   game: 'In match',
   'game-hud-off': 'In match, names and score hidden (setting off)',
@@ -430,23 +434,37 @@ function toggleChat() {
 const dockTip = () => isMatch() ? ' (Tab)' : '';
 const dock = (o = {}) => chatShown() ? dockFull(o) : `<div class="dock mini" onclick="toggleChat()" title="Show chat${dockTip()}">
   <button class="dtog">«</button><span>💬</span>${o.chal ? '<span class="unread hot" title="Kaz challenges you">!</span>' : '<span class="unread" title="Unread messages">3</span>'}</div>`;
-// Members of the dock's current channel, by context: a friendly room (Seats + Spectators), a match, or the lobby.
 const RATING = { Zanganken: 1612, Mira: 1702, Ollie: 1610, Rin: 1655, Kaz: 1588, Tomo: 1540, Lin: 1499, Ringo_fan: 1420, Rika: 1588 };
+// 132 online users (prototype data: the named ones, then generated handles), each with a rating.
+const ONLINE = (() => {
+  const a = ['Zanganken','Mira','Ollie','Kaz','Rin','Tomo','Lin','Ringo_fan','Rika'], A = ['to','ka','mi','ri','su','yo','na','ha','ze','ku','po','ra','fe','lu','ni','sa'], B = ['n','ru','ko','ya','mo','chi','ta','ro','ne','ki'];
+  let x = 7; const r = k => (x = x * 48271 % 2147483647) % k; // Park–Miller: exact in doubles
+  while (a.length < 132) { const n = A[r(16)][0].toUpperCase() + A[r(16)].slice(1) + A[r(16)] + B[r(10)] + (r(3) ? '' : '_' + (r(90) + 10)); if (!a.includes(n)) a.push(n); }
+  a.slice(9).forEach(n => RATING[n] = 1300 + r(500)); return a; })();
+let userFilter = '';
+function filterUsers(v) { // filters the rows in place (no re-render, so the box keeps focus)
+  userFilter = v; const q = v.trim().toLowerCase(), panel = document.querySelector('.members'); let shown = 0;
+  panel.querySelectorAll('.mem').forEach(el => { const hit = !q || el.dataset.n.toLowerCase().includes(q); el.hidden = !hit; shown += hit; });
+  panel.querySelectorAll('.mgroup').forEach(g => g.hidden = ![...g.querySelectorAll('.mem')].some(el => !el.hidden));
+  panel.querySelector('.mnone').hidden = shown > 0;
+}
+// Members of the dock's current channel, by context: a friendly room (Seats + Spectators), a match, or the lobby.
 const membersOf = ({ title = '#Lobby', game = false } = {}) => {
   const m = (n, st = '', cls = '') => ({ n, st, cls });
   if (/^Room/.test(title)) return { count: 6, groups: [
     ['Players · 4 / 6 seats', [m('Zanganken', 'choosing'), m('Ollie', 'ready', 'ok'), m('Kaz', 'ready', 'ok'), m('Lin', 'ready', 'ok')]],
     ['Spectators', [m('Rin'), m('Mira')]]] };
   if (game) return { count: 4, groups: [['In match', [m('Zanganken', '2 wins'), m('Kaz', '1 win')]], ['Watching', [m('Mira'), m('Ollie')]]] };
-  return { count: 132, find: true, groups: [['Online · 132', ['Mira','Ollie','Kaz','Rin','Tomo','Lin','Ringo_fan','Rika'].map(n => m(n, n === 'Rin' || n === 'Mira' ? 'in a room' : ''))]] };
+  const inRoom = new Set(['Mira', 'Rin', 'Ollie', 'Kaz', 'Lin']);
+  return { count: ONLINE.length, groups: [['Online · ' + ONLINE.length, ONLINE.map(n => m(n, inRoom.has(n) ? 'in a room' : ''))]] };
 };
 const membersPanel = o => { const M = membersOf(o); return `<div class="members">
-  ${M.find ? '<div class="mfind">Find in channel…</div>' : ''}
-  ${M.groups.map(([h, list]) => `<div class="mh">${h}</div>${list.map(({ n, st, cls }) => `<div class="mem" title="${n}">${ico(n) || '<span></span>'}<span class="mn">${who(n)}${n === 'Zanganken' ? ' <span class="muted">(you)</span>' : ''}</span>
-    <span class="ms ${cls}">${st}</span><span class="mr">${RATING[n] ?? ''}</span>${n === 'Zanganken' ? '' : '<span class="act"><button class="btn sm ghost">PM</button></span>'}</div>`).join('')}`).join('')}
-  ${M.find ? '<div class="mh" style="text-transform:none;letter-spacing:0;font-weight:400">…and 124 more</div>' : ''}</div>`; };
-const usersShown = () => usersOpen || screen === 'room-users';
-const toggleUsers = () => { if (screen === 'room-users') { usersOpen = false; return setState('charselect'); } usersOpen = !usersOpen; setState(screen); };
+  <input class="mfind" placeholder="Filter users…" value="${userFilter}" oninput="filterUsers(this.value)">
+  ${M.groups.map(([h, list]) => `<div class="mgroup"><div class="mh">${h}</div>${list.map(({ n, st, cls }) => `<div class="mem" data-n="${n}" title="${n}">${ico(n) || '<span></span>'}<span class="mn">${who(n)}${n === 'Zanganken' ? ' <span class="muted">(you)</span>' : ''}</span>
+    <span class="ms ${cls}">${st}</span><span class="mr">${RATING[n] ?? ''}</span>${n === 'Zanganken' ? '' : '<span class="act"><button class="btn sm ghost">PM</button></span>'}</div>`).join('')}</div>`).join('')}
+  <div class="mnone" hidden>No user matches.</div></div>`; };
+const usersShown = () => usersOpen || screen === 'room-users' || screen === 'lobby-users';
+const toggleUsers = () => { if (screen === 'room-users' || screen === 'lobby-users') { usersOpen = false; return setState(screen === 'room-users' ? 'charselect' : 'lobby'); } usersOpen = !usersOpen; setState(screen); };
 const dockFull = (o = {}) => { const { title = '#Lobby', game = false, chal = false, input = '', users } = o, M = membersOf(o); return `<div class="dock">
   <div class="tabs"><span class="on">${title}</span><span>PM: Mira</span><span>+</span><button class="dtog" onclick="toggleChat()" title="Hide chat${dockTip()}">»</button></div>
   <div class="vtabs"><span class="${usersShown() ? '' : 'on'}" onclick="usersShown()&&toggleUsers()">Messages</span><span class="${usersShown() ? 'on' : ''}" onclick="usersShown()||toggleUsers()">Users<span class="n">${M.count}</span></span></div>
@@ -557,6 +575,7 @@ const S = {
     <div class="small muted">Waiting for Rin to answer…</div>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('search')}>Cancel</button><button class="btn" disabled>Sent</button></div></div></div>`)),
   'room-users': () => S.charselect(),
+  'lobby-users': () => S.lobby(),
   charselect: () => shell('lobby', `<div class="main"><h2>Room 17 · Tsu · choose your character</h2>
     <div class="small muted" style="margin-bottom:10px">Others see the character their own skins map to this Character Slot. 3 of 4 players ready.</div>
     <div class="chargrid">${SLOTS_EN.map((_,i) => placeholder(i, i===2?'on':i===16||i===20?'taken':'')).join('')}</div>
@@ -658,6 +677,7 @@ function setState(s) {
   document.getElementById('app').innerHTML = S[s]();
   psc.value = s; plang.value = lang; part.checked = art; partl.hidden = !haveUser;
   fitArenas();
+  if (userFilter && document.querySelector('.members')) filterUsers(userFilter);
 }
 const psc = document.getElementById('psc'), plang = document.getElementById('plang'), part = document.getElementById('part'), partl = document.getElementById('partl');
 part.onchange = () => { art = part.checked; setState(screen); };
