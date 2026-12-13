@@ -1,11 +1,11 @@
 <!doctype html>
 <!--
-  PROTOTYPE, throwaway. Ticket: zanganken/puyovs-3#22
-  "Prototype: a first draft of the reference Rust Client UI, assuming Build 31".
-  Built on prototype/7-ui-design (variant B "Lobby client" chosen; A and C removed).
+  PROTOTYPE, throwaway. Ticket: zanganken/puyovs-3#14
+  "Prototype: the reference Rust Client UI for the Rust Client spec".
+  Built on prototype/22-build31-draft (variant B "Lobby client" only; Build 31 confirmed as the target).
   Every state is reachable with ?screen=<key> (see SCREENS below) or the yellow prototype bar.
-  Extra prototype params: ?lang=en|ja  ?b31=1 (outline every place the Build 31 assumption shows)
-  RS badge: players running the Rust Client (rs:N on update|) carry a small "RS" badge.
+  Extra prototype param: ?lang=en|ja
+  RS badge: players running the Rust Client (a Rust Advertisement rs|N on subchannel 82) carry a small "RS" badge.
   Open the file in a browser (double-click), or: python3 -m http.server -d prototype/ui 8000
   Keys: Up/Down cycle screens (prototype bar, not part of the design).
   The 640x480 arena is a placeholder at Legacy geometry (fields 192x336 at x=48 and x=400, y=84),
@@ -14,7 +14,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>PROTOTYPE - Rust Client UI (Build 31 draft)</title>
+<title>PROTOTYPE - reference Rust Client UI</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; font-family: system-ui, "Segoe UI", "Noto Sans", "Noto Sans CJK JP", "Noto Sans Arabic", sans-serif; }
@@ -48,9 +48,6 @@
     background: #ff0; color: #000; font: 13px/1 monospace; box-shadow: 0 4px 18px #0008; border: 2px solid #000; }
   #proto-bar button { border: 0; background: #000; color: #ff0; border-radius: 999px; width: 26px; height: 26px; }
   #proto-bar select, #proto-bar label { font: inherit; }
-  body.b31 .b31 { outline: 2px dashed #ff0 !important; outline-offset: 2px; position: relative; }
-  body.b31 .b31::after { content: "B31"; position: absolute; top: -9px; right: -6px; background: #ff0; color: #000;
-    font: bold 9px monospace; padding: 1px 3px; border-radius: 3px; z-index: 5; }
   .q { background: #ff0; color: #000; font: 11px monospace; padding: 2px 6px; border-radius: 4px; }
 
   /* ======================= Lobby client ======================= */
@@ -136,7 +133,6 @@
   <select id="psc" title="screen (Up/Down)"></select>
   <button id="ns" title="next screen (Down)">&#8250;</button>
   <select id="plang" title="UI language"><option value="en">en</option><option value="ja">ja</option></select>
-  <label title="outline every place the Build 31 assumption shows"><input type="checkbox" id="pb31"> B31</label>
 </div>
 <script>
 // ---------------------------------------------------------------- states
@@ -174,7 +170,6 @@ const SK = Object.keys(SCREENS);
 const q = new URLSearchParams(location.search);
 let screen = SK.includes(q.get('screen')) ? q.get('screen') : 'login';
 let lang = q.get('lang') === 'ja' ? 'ja' : 'en';
-let showB31 = q.get('b31') === '1';
 
 // ---------------------------------------------------------------- strings (Fluent in the real client)
 const L = {
@@ -219,11 +214,11 @@ function fitArenas() {
 const go = s => `onclick="setState('${s}')"`;
 
 // ---------------------------------------------------------------- shell
-// RS badge (chosen in #22): Rust Client peers advertise rs:N on update|, Build 31 peers don't.
+// RS badge (chosen in #22): Rust Client peers send a Rust Advertisement (rs|N, subchannel 82); Build 31 peers don't.
 const RUST = new Set(['Zanganken', 'Ollie']);
-const who = n => `${n}${RUST.has(n) ? '<span class="rsb" title="Runs the Rust Client (advertises rs:N)">RS</span>' : ''}`;
+const who = n => `${n}${RUST.has(n) ? '<span class="rsb" title="Runs the Rust Client (sent a Rust Advertisement)">RS</span>' : ''}`;
 const topBar = (status = 'ok') => `<div class="top"><span class="brand">PuyoVS</span>
-  <span class="b31" title="Server from Build 31's list (puyovs.net/files/servers.txt)"><span class="dot ${status === 'warn' ? 'warn' : ''}"></span>bayoen.fr${status === 'warn' ? ' · reconnecting…' : ''}</span>
+  <span title="Server from Build 31's list (puyovs.net/files/servers.txt)"><span class="dot ${status === 'warn' ? 'warn' : ''}"></span>bayoen.fr${status === 'warn' ? ' · reconnecting…' : ''}</span>
   <span class="sp"></span><span>Zanganken · 1612</span><span style="opacity:.6;cursor:pointer" ${go('set-general')}>⚙</span></div>`;
 const rail = on => `<div class="rail">${[['▶','play','lobby'],['💬','rooms','rooms'],['⟲','replays','replays'],['☖','offline','offline'],['⚙','settings','set-general']]
   .map(([i,l,s]) => `<div class="${s===on?'on':''}" ${go(s)}><i>${i}</i>${t(l)}</div>`).join('')}</div>`;
@@ -250,8 +245,8 @@ const off = { rules: 'Tsu', players: 1, colours: 4, picks: [] };
 
 const lobbyMain = (card = '') => `<div class="main">${card}
   <h2>${t('ranked')}</h2><div class="queues">
-    <div class="queue"><div><b>Tsu</b><br><span class="muted b31" title="getrankedcount|31: Build 31 queue">14 ${t('inq')}</span></div><button class="btn" ${go('game')}>${t('find')}</button></div>
-    <div class="queue"><div><b>Fever</b><br><span class="muted b31" title="getrankedcount|31: Build 31 queue">6 ${t('inq')}</span></div><button class="btn">${t('find')}</button></div></div>
+    <div class="queue"><div><b>Tsu</b><br><span class="muted" title="getrankedcount|31: Build 31 queue">14 ${t('inq')}</span></div><button class="btn" ${go('game')}>${t('find')}</button></div>
+    <div class="queue"><div><b>Fever</b><br><span class="muted" title="getrankedcount|31: Build 31 queue">6 ${t('inq')}</span></div><button class="btn">${t('find')}</button></div></div>
   <h2>${t('friendly')} <button class="btn ghost" style="float:right;margin-top:-8px">${t('create')}</button></h2>
   <div class="rgrid rhead"><span>#</span><span>${t('rules')}</span><span>${t('settingsCol')}</span><span>${t('seats')}</span><span>${t('state')}</span><span></span></div>
   ${rooms.map(r => {
@@ -292,12 +287,12 @@ const controls = mode => {
 const S = {
   login: (rejoin) => `<div class="B" style="display:block"><div class="login"><div class="card">
     <div style="font-size:22px;font-weight:800;color:#7fb8ff">PuyoVS</div>
-    <span class="b31" title="Filled from Build 31's server list: http://www.puyovs.net/files/servers.txt">${sel(['bayoen.fr','Custom server…'],'bayoen.fr','style="width:100%"')}</span>
+    <span title="Filled from Build 31's server list: http://www.puyovs.net/files/servers.txt">${sel(['bayoen.fr','ds-net.jp','sinotan.ddo.jp','Custom server…'],'bayoen.fr','style="width:100%"')}</span>
     <div class="field-in">Zanganken</div><div class="field-in">••••••••</div>
     <label><input type="checkbox" checked> ${t('auto')}</label>
     <button class="btn" ${go('lobby')}>${t('connect')}</button>
     <button class="btn ghost" ${go('offline')}>${t('offlineInstead')}</button>
-    <div class="small muted b31" style="text-align:center" title="Claims version 31 on the wire (PVSL0031 channels)">Plays with PuyoVS Build 31</div></div>
+    <div class="small muted" style="text-align:center" title="Claims version 31 on the wire (PVSL0031 channels)">Plays with PuyoVS Build 31</div></div>
     ${rejoin ? `<div class="modal"><div class="card"><b style="font-size:16px">Rejoin match?</b>
       <div>You left <b>Room 12 · Tsu FT 5</b> when the client closed.</div>
       <div class="muted">Series: you 2 – 1 Mira. You'll watch the current match and take your Seat at the next rematch.</div>
@@ -355,7 +350,7 @@ const S = {
   game: (mode) => {
     const ov = {
       catchup: `<div class="ov"><div><b>Catching up…</b>Re-simulating the match from ${who('Ollie')}'s Join Log<div class="bar"><i style="width:62%"></i></div><div style="font-size:12px;opacity:.7;margin-top:6px">Tick 3 112 of 5 020</div></div></div>`,
-      'catchup-legacy': `<div class="ov"><div><b>Match in progress</b>No Rust Client player in this room to sync from.<br><span class="b31" title="Build 31 peers send no Join Log">You'll watch from the next match.</span></div></div>`,
+      'catchup-legacy': `<div class="ov"><div><b>Match in progress</b>No Rust Client player in this room to sync from.<br><span title="Build 31 peers send no Join Log">You'll watch from the next match.</span></div></div>`,
     }[mode] || '';
     const banner = mode === 'post'
       ? `<div class="banner"><b>You win 3 – 1 against Kaz</b><button class="btn">Rematch</button><span style="opacity:.6">Replay saved</span><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
@@ -385,7 +380,7 @@ const S = {
       <span>Sign in automatically</span>${tog(true)}<span>Alert when my name is mentioned</span>${tog(true)}
       <span>Save chat logs</span>${tog(false)}<span>Decline challenges while playing</span>${tog(true)}
       <span>Music volume</span><input type="range" value="70"><span>Sound volume</span><input type="range" value="85"></div>
-    <h2>About</h2><div class="small muted">PuyoVS Rust Client 0.1 · GPL-3.0 · <span class="b31" title="Claims PVSVERSION 31 (PVSL0031 channels, new|31|)">plays with PuyoVS Build 31</span></div></div>`),
+    <h2>About</h2><div class="small muted">PuyoVS Rust Client 0.1 · GPL-3.0 · <span title="Claims PVSVERSION 31 (PVSL0031 channels, new|31|)">plays with PuyoVS Build 31</span></div></div>`),
   'set-rules': () => shell('', `<div class="main">${settingsTabs('rules')}
     <div class="small muted" style="margin-bottom:10px">Defaults for rooms you create and challenges you send.</div>
     <div class="form"><span>Base rules</span>${sel(['Tsu','Fever','Fever (15th)','Endless Fever VS'],'Tsu')}
@@ -420,19 +415,17 @@ function setLang(name) { lang = name === "日本語" ? "ja" : "en"; setState(scr
 function setState(s) {
   screen = s;
   if (s === 'lobby-ja') lang = 'ja';
-  const p = new URLSearchParams({ screen: s }); if (lang !== 'en') p.set('lang', lang); if (showB31) p.set('b31', 1);
+  const p = new URLSearchParams({ screen: s }); if (lang !== 'en') p.set('lang', lang); 
   history.replaceState(null, '', '?' + p);
   document.documentElement.lang = lang;
-  document.body.classList.toggle('b31', showB31);
   document.getElementById('app').innerHTML = S[s]();
-  psc.value = s; plang.value = lang; pb31.checked = showB31;
+  psc.value = s; plang.value = lang;
   fitArenas();
 }
-const psc = document.getElementById('psc'), plang = document.getElementById('plang'), pb31 = document.getElementById('pb31');
+const psc = document.getElementById('psc'), plang = document.getElementById('plang');
 psc.innerHTML = SK.map(s => `<option value="${s}">${SCREENS[s]}</option>`).join('');
 psc.onchange = () => setState(psc.value);
 plang.onchange = () => { lang = plang.value; setState(screen === 'lobby-ja' && lang === 'en' ? 'lobby' : screen); };
-pb31.onchange = () => { showB31 = pb31.checked; setState(screen); };
 const cyc = d => SK[(SK.indexOf(screen) + d + SK.length) % SK.length];
 const step = d => { if (screen === 'lobby-ja') lang = 'en'; setState(cyc(d)); };
 document.getElementById('ps').onclick = () => step(-1);
