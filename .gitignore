@@ -9,3 +9,8 @@ puyovs-rs.code-workspace
 
 # local replay corpus (player names; never committed)
 /corpus/
+
+# prototype: local User Content (never committed; Legacy art is not ours to ship)
+/prototype/ui/user
+/prototype/ui/Data
+/prototype/ui/screens-user/
