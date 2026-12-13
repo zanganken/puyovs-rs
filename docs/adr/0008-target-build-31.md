@@ -13,4 +13,6 @@ The version is one constant. If the community moves to a newer build, switching 
 
 ## Consequences
 
-- Build 31 is a 32-bit x87 build, so its Fever attack formula may round differently from SSE maths for some `feverPower` values (192 was found). This isn't emulated unless a test shows the Divergence.
+- Build 31 is a 32-bit x87 build that keeps intermediates in 80-bit registers ([Test whether Build 31's Fever attack diverges from SSE maths for feverPower 192](https://github.com/zanganken/puyovs-3/issues/26)). Two Legacy Rules emulate this, and the v32 oracle disagrees with both:
+  - **Fever attack**: `m_eq` is computed in `f64`, not as the Legacy Source's `f32` chain. For `feverPower` values that aren't a multiple of 100, it sometimes comes out 1 lower. Multiples of 100, including every corpus replay, are unaffected.
+  - **Mersenne Twister draw**: `getRandom(n)` is `floor(y·n / (2³²−1))`, minus 1 when `y > 0` and the division is exact. This happens about once in a billion draws, and it also keeps `y = 2³²−1` in range.
