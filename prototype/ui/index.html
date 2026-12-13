@@ -136,6 +136,9 @@
     .B .room .rgrid > :nth-child(6) { grid-area: b; justify-self: end; margin-top: 4px; }
     .B .room .plist { grid-area: p; margin: 2px 0 0; max-width: none; }
     .B .prow { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; }
+    /* ranked queues too: Find match under the queue count, bottom right */
+    .B .queue { flex-direction: column; align-items: stretch; gap: 8px; }
+    .B .queue .btn { align-self: flex-end; }
   }
   .B .prow > :first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .B .prow.more { display: block; color: #7fb8ff; cursor: pointer; }
