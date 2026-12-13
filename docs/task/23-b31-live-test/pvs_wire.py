@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Throwaway PVS_ENet harness for the issue-23 live test.
+"""Throwaway PVS_ENet harness (u32 fields are big-endian, as PVS_Packet uses htonl) for the issue-23 live test.
 
 Talks the Legacy PuyoVS wire protocol (ENet 1.3.6, 10 channels, all traffic
 reliable on channel 0, PVS_ENet packet layout from puyonexus/puyovs
@@ -119,7 +119,7 @@ class Reader:
         v = self.b[self.i]; self.i += 1; return v
 
     def u32(self):
-        v = struct.unpack_from("<I", self.b, self.i)[0]; self.i += 4; return v
+        v = struct.unpack_from(">I", self.b, self.i)[0]; self.i += 4; return v
 
     def s(self):
         j = self.b.index(b"\0", self.i)
@@ -134,11 +134,11 @@ def cstr(s):
 
 
 def c2s_messerver(my_id, sub, msg):
-    return struct.pack("<BIB", 2, my_id, sub) + cstr(msg)
+    return struct.pack(">BIB", 2, my_id, sub) + cstr(msg)
 
 
 def c2s_name(my_id, name):
-    return struct.pack("<BI", 7, my_id) + cstr(name)
+    return struct.pack(">BI", 7, my_id) + cstr(name)
 
 
 def decode(b, upstream):
@@ -183,7 +183,7 @@ def inject_rs(b, tag):
     if not msg.startswith("update|"):
         return None
     msg = msg + "|" + tag
-    head = struct.pack("<BIB", t, my_id, sub) + (struct.pack("<I", target) if t == 4 else b"")
+    head = struct.pack(">BIB", t, my_id, sub) + (struct.pack(">I", target) if t == 4 else b"")
     return head + cstr(ch) + cstr(msg)
 
 
