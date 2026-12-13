@@ -145,7 +145,15 @@
   .B .chip { display: inline-block; padding: 1px 7px; border-radius: 4px; background: #323a45; font-size: 12px; }
   .B .rsb { display: inline-block; font-size: 9px; font-weight: 800; color: #ffb37f; border: 1px solid #ffb37f88; border-radius: 3px; padding: 0 3px; margin-left: 5px; vertical-align: 1px; }
   .B .dock { background: #181b20; border-left: 1px solid #2c323b; display: grid; grid-template-rows: auto 1fr auto auto; min-height: 0; }
-  .B .dock .tabs { display: flex; border-bottom: 1px solid #2c323b; }
+  .B .dock .tabs { display: flex; align-items: center; border-bottom: 1px solid #2c323b; }
+  /* collapsible chat dock: » hides it to a slim strip, « (or Tab in a match) brings it back */
+  .B .dtog { margin-left: auto; background: none; border: 0; color: #8a94a3; font-size: 16px; padding: 6px 12px; cursor: pointer; }
+  .B .dtog:hover { color: #dfe3ea; }
+  .B.chat-off .body { grid-template-columns: 64px minmax(0, 1fr) 40px; }
+  .B .dock.mini { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 4px; cursor: pointer; }
+  .B .dock.mini .dtog { margin: 0; padding: 6px 0; }
+  .B .dock.mini .unread { background: #3a7bd5; color: #fff; font-size: 11px; font-weight: 700; border-radius: 9px; min-width: 18px; padding: 1px 5px; text-align: center; }
+  .B .dock.mini .unread.hot { background: #e0b050; color: #222; }
   .B .dock .tabs span { padding: 9px 12px; font-size: 12px; opacity: .6; } .B .dock .tabs span.on { opacity: 1; border-bottom: 2px solid #7fb8ff; }
   .B .msgs { padding: 10px 12px; overflow: auto; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
   .B .msgs b { color: #7fb8ff; } .B .msgs .sys { color: #e0b050; }
@@ -196,6 +204,16 @@
   .B .toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #8a94a3; }
   .B .toggle.on { background: #3a7bd5; } .B .toggle.on::after { left: 18px; background: #fff; }
   .B .list > div { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid #262c34; }
+  /* replays: playlist beside the player; on a narrow panel the player goes on top, kept at 4:3, and the playlist under it */
+  .B .main.replays { padding-bottom: 16px; }
+  .B .rwrap { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 14px; align-items: start; } /* the grid lives inside .main: a container query can't restyle its own container */
+  .B .rplayer { display: grid; grid-template-rows: 1fr auto; background: #000; min-height: 380px; }
+  @container (max-width: 700px) {
+    .B .rwrap { grid-template-columns: minmax(0, 1fr); }
+    .B .rplayer { order: -1; min-height: 0; grid-template-rows: auto auto; }
+    .B .rplayer .arena-fit { height: auto !important; aspect-ratio: 4 / 3; }
+    .B .pcontrols { flex-wrap: wrap; } .B .pcontrols input[type=range] { order: 1; flex-basis: 100%; }
+  }
   .B .pcontrols { display: flex; gap: 6px; align-items: center; background: #15181d; padding: 8px 12px; border-top: 1px solid #2c323b; }
 </style>
 </head>
@@ -217,6 +235,7 @@ const SCREENS = {
   lobby: 'Lobby (Play)',
   'lobby-ja': 'Lobby, whole UI in Japanese',
   'chat-ime': 'Chat: mixed scripts + IME composition',
+  'lobby-chat-collapsed': 'Lobby, chat collapsed (» on the dock)',
   reconnecting: 'Reconnecting…',
   rooms: 'Rooms / chatroom list',
   search: 'Player search',
@@ -227,6 +246,7 @@ const SCREENS = {
   offline: 'Offline setup',
   game: 'In match',
   'game-hud-off': 'In match, names and score hidden (setting off)',
+  'game-chat-collapsed': 'In match, chat collapsed (» or Tab)',
   catchup: 'Spectator catching up (Join Log)',
   'catchup-legacy': 'Spectator joins, no Rust player in room',
   rejoined: 'Rejoined as Spectator, wins restored',
@@ -250,6 +270,7 @@ const USER = (q.get('user') || 'user').replace(/\/?$/, '/');
 let haveUser = false, art = q.get('art') !== '0';
 // Settings › General › "Show names and score in matches" (on by default)
 let showHud = true;
+let chatOpen = true; // the chat dock's » / « button; Tab toggles it in a match
 const useArt = () => haveUser && art && screen !== 'firstrun';
 const enc = path => USER + path.split('/').map(encodeURIComponent).join('/');
 // Character Slot -> Bundle folder in User/Characters (the PP20 set)
@@ -334,6 +355,7 @@ function fitArenas() {
   });
 }
 const go = s => `onclick="setState('${s}')"`;
+const isMatch = () => /^(game|catchup|rejoined|post)/.test(screen);
 
 // ---------------------------------------------------------------- shell
 // RS badge (chosen in #22): Rust Client peers send a Rust Advertisement (rs|N, subchannel 82); Build 31 peers don't.
@@ -346,8 +368,16 @@ const topBar = (status = 'ok') => `<div class="top"><span class="brand">PuyoVS</
   <span class="sp"></span><span>Zanganken · 1612</span><span style="opacity:.6;cursor:pointer" ${go('set-general')}>⚙</span></div>`;
 const rail = on => `<div class="rail">${[['▶','play','lobby'],['💬','rooms','rooms'],['⟲','replays','replays'],['☖','offline','offline'],['⚙','settings','set-general']]
   .map(([i,l,s]) => `<div class="${s===on?'on':''}" ${go(s)}><i>${i}</i>${t(l)}</div>`).join('')}</div>`;
-const dock = ({ title = '#Lobby', game = false, chal = false, input = '', users } = {}) => `<div class="dock">
-  <div class="tabs"><span class="on">${title}</span><span>PM: Mira</span><span>+</span></div>
+const chatShown = () => chatOpen && !screen.endsWith('chat-collapsed');
+function toggleChat() {
+  if (screen.endsWith('chat-collapsed')) { chatOpen = true; return setState(screen === 'game-chat-collapsed' ? 'game' : 'lobby'); }
+  chatOpen = !chatOpen; setState(screen);
+}
+const dockTip = () => isMatch() ? ' (Tab)' : '';
+const dock = (o = {}) => chatShown() ? dockFull(o) : `<div class="dock mini" onclick="toggleChat()" title="Show chat${dockTip()}">
+  <button class="dtog">«</button><span>💬</span>${o.chal ? '<span class="unread hot" title="Kaz challenges you">!</span>' : '<span class="unread" title="Unread messages">3</span>'}</div>`;
+const dockFull = ({ title = '#Lobby', game = false, chal = false, input = '', users } = {}) => `<div class="dock">
+  <div class="tabs"><span class="on">${title}</span><span>PM: Mira</span><span>+</span><button class="dtog" onclick="toggleChat()" title="Hide chat${dockTip()}">»</button></div>
   <div class="msgs">${game ? `<div class="sys">Match: Tsu, first to 3 · 2 spectators</div>` : `<div class="sys">Welcome to #Lobby. Weekend Fever cup Saturday!</div>`}
     <div>${ico('Mira')}<b>Mira</b> anyone up for fever?</div><div>${ico('Ollie')}<b>${who('Ollie')}</b> ranked tsu queue is fast today</div>
     <div>${ico('Rin')}<b>${who('Rin')}</b> gg ありがとう · 감사합니다 · 謝謝 · <span dir="rtl">شكرا</span></div>
@@ -356,7 +386,7 @@ const dock = ({ title = '#Lobby', game = false, chal = false, input = '', users 
     <div>${ico('Zanganken')}<b>${who('Zanganken')}</b> gg</div></div>
   <div class="users">${users ?? (game ? `In match: ${who('Zanganken')}, ${who('Kaz')} · Watching: ${who('Mira')}, ${who('Ollie')}` : `132 ${t('online')} · ${who('Mira')} · ${who('Ollie')} · ${who('Kaz')} · ${who('Rin')} · ${who('Tomo')} · …`)}</div>
   ${input || `<div class="input">${t('message')} ${title}…</div>`}</div>`;
-const shell = (on, main, opts = {}) => `<div class="B">${topBar(opts.status)}${opts.strip ? `<div class="strip">${opts.strip}</div>` : '<div></div>'}<div class="body">${rail(on)}${main}${dock(opts.dock)}</div></div>`;
+const shell = (on, main, opts = {}) => `<div class="B ${chatShown() ? '' : 'chat-off'}">${topBar(opts.status)}${opts.strip ? `<div class="strip">${opts.strip}</div>` : '<div></div>'}<div class="body">${rail(on)}${main}${dock(opts.dock)}</div></div>`;
 
 // ---------------------------------------------------------------- screens
 const rooms = [
@@ -493,18 +523,20 @@ const S = {
     return shell('lobby', `<div class="main gamemain" style="padding:0">${arena((hudOn ? hud(...hudData) : '') + ov)}${banner}</div>`, { dock: { title: 'Match chat', game: true, users } });
   },
   'game-hud-off': () => S.game('hud-off'),
+  'game-chat-collapsed': () => S.game(),
+  'lobby-chat-collapsed': () => S.lobby(),
   catchup: () => S.game('catchup'),
   'catchup-legacy': () => S.game('catchup-legacy'),
   rejoined: () => S.game('rejoined'),
   post: () => S.game('post'),
-  replays: () => shell('replays', `<div class="main" style="display:grid;grid-template-columns:320px 1fr;gap:14px;padding-bottom:16px">
+  replays: () => shell('replays', `<div class="main replays"><div class="rwrap">
     <div><h2>Replays <span class="muted small" style="text-transform:none;letter-spacing:0">· saved automatically</span></h2>
       <div class="list small">${[['Today 21:04','vs Kaz','Won 3–1','Ranked Tsu',1],['Today 20:41','vs Mira','Lost 1–3','Tsu FT5'],['Yesterday','vs Rin, Ollie, +2','—','Tsu 4P'],['Yesterday','Endless Fever','62 410','Offline'],['12 Dec','vs Tomo','Won 2–0','Fever 15th']]
         .map(([d,v,r,m,on]) => `<div style="${on?'background:#2b3440':''}"><span style="width:76px" class="muted">${d}</span><span style="flex:1">${v}<br><span class="muted">${m}</span></span><span>${r}</span></div>`).join('')}</div>
       <p class="small"><a href="#" style="color:#7fb8ff">Open replays folder</a> · <a href="#" style="color:#7fb8ff">Add .rvs files…</a></p></div>
-    <div style="display:grid;grid-template-rows:1fr auto;background:#000;min-height:380px">${arena(showHud ? hud('Zanganken','Kaz',2,1,3) : '')}
+    <div class="rplayer">${arena(showHud ? hud('Zanganken','Kaz',2,1,3) : '')}
       <div class="pcontrols"><button class="btn sm ghost">⏮</button><button class="btn sm ghost">⏪</button><button class="btn sm">⏸</button><button class="btn sm ghost">⏩</button><button class="btn sm ghost">⏭</button>
-        <span class="small muted">1×</span><input type="range" style="flex:1" value="40"><span class="small muted">1:42 / 4:12</span></div></div></div>`),
+        <span class="small muted">1×</span><input type="range" style="flex:1" value="40"><span class="small muted">1:42 / 4:12</span></div></div></div></div>`),
   'set-general': () => shell('', `<div class="main">${settingsTabs('general')}
     <div class="form"><span>Language</span><select class="field-in" onchange="setLang(this.value)">${LANGS.map(([c,n])=>`<option ${c===lang?'selected':''}>${n}</option>`).join('')}</select>
       <span>Sign in automatically</span>${tog(true)}<span>Show names and score in matches</span><span onclick="showHud=!showHud;setState(screen)" style="cursor:pointer">${tog(showHud)}</span><span>Alert when my name is mentioned</span>${tog(true)}
@@ -565,6 +597,7 @@ addEventListener('keydown', e => {
   if (e.target.closest('input,textarea,select,[contenteditable]')) return;
   if (e.key === 'ArrowUp') step(-1);
   if (e.key === 'ArrowDown') step(1);
+  if (e.key === 'Tab' && isMatch()) { e.preventDefault(); toggleChat(); }
 });
 addEventListener('resize', fitArenas);
 setState(screen);
