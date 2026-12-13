@@ -313,7 +313,7 @@ const rooms = [
 const openRooms = new Set();
 const off = { rules: 'Tsu', players: 1, colours: 4, picks: [] };
 
-const lobbyMain = (card = '') => `<div class="main">${card}
+const lobbyMain = (card = '', inner = '') => `<div class="main">${card}
   <h2>${t('ranked')}</h2><div class="queues">
     <div class="queue"><div><b>Tsu</b><br><span class="muted" title="getrankedcount|31: Build 31 queue">14 ${t('inq')}</span></div><button class="btn" ${go('game')}>${t('find')}</button></div>
     <div class="queue"><div><b>Fever</b><br><span class="muted" title="getrankedcount|31: Build 31 queue">6 ${t('inq')}</span></div><button class="btn">${t('find')}</button></div></div>
@@ -328,7 +328,7 @@ const lobbyMain = (card = '') => `<div class="main">${card}
         <span style="text-align:right"><button class="btn ${r.state==='playing'?'ghost':''}" ${go(r.state==='playing'?'catchup':'charselect')}>${t(r.state==='playing'?'spectate':'join')}</button></span></div>
       <div class="plist">${shown.map(([n,w,rt]) => `<div class="prow"><span>${who(n)}</span><span>${w} ${w===1?t('win'):t('wins')}</span><span class="muted">${rt}</span></div>`).join('')}
         ${more > 0 ? `<div class="prow more" ${tog}>${o ? '▴ '+t('less') : `▾ ${more} ${t('more')}`}</div>` : ''}</div></div>`; }).join('')}
-  </div>`;
+  ${inner}</div>`;
 
 const settingsTabs = on => `<div class="stabs">${[['general','General'],['rules','Rules'],['controls','Controls'],['skins','Skins'],['characters','Characters'],['music','Music']]
   .map(([k,l]) => `<span class="${k===on?'on':''}" ${go('set-'+k)}>${l}</span>`).join('')}</div>`;
@@ -389,16 +389,16 @@ const S = {
       .map(([n,r,s]) => `<div><b style="width:120px">${who(n)}</b><span class="muted" style="width:60px">${r}</span><span style="flex:1" class="muted">${s}</span>
         <button class="btn sm ghost">Message</button><button class="btn sm" ${s!=='Offline'?go('challenge-send'):'disabled'}>Challenge</button></div>`).join('')}</div></div>`),
   challenge: () => shell('lobby', lobbyMain(), { dock: { chal: true } }),
-  'challenge-rules': () => shell('lobby', `<div class="main">${lobbyMain().slice(18)}<div class="modal"><div class="card">
+  'challenge-rules': () => shell('lobby', lobbyMain('', `<div class="modal"><div class="card">
     <b style="font-size:16px">Kaz's challenge</b>
     <div class="form" style="grid-template-columns:150px 1fr"><span class="muted">Rules</span><span>Tsu</span><span class="muted">Players</span><span>2</span>
       <span class="muted">Colours</span><span>4</span><span class="muted">First to</span><span>3</span><span class="muted">Margin time</span><span>96 s</span><span class="muted">Target points</span><span>70</span></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('lobby')}>Decline</button><button class="btn" ${go('charselect')}>Accept</button></div></div></div></div>`, { dock: { chal: true } }),
-  'challenge-send': () => shell('lobby', `<div class="main">${lobbyMain().slice(18)}<div class="modal"><div class="card">
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('lobby')}>Decline</button><button class="btn" ${go('charselect')}>Accept</button></div></div></div>`), { dock: { chal: true } }),
+  'challenge-send': () => shell('lobby', lobbyMain('', `<div class="modal"><div class="card">
     <b style="font-size:16px">Challenge Rin</b>
     <div class="form" style="grid-template-columns:120px 1fr"><span>Rules</span>${sel(['Tsu','Fever','Fever 15th','Endless Fever VS'],'Tsu')}<span>Colours</span>${sel([3,4,5],4)}<span>First to</span>${sel([1,2,3,5,7],3)}</div>
     <div class="small muted">Waiting for Rin to answer…</div>
-    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('search')}>Cancel</button><button class="btn" disabled>Sent</button></div></div></div></div>`),
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('search')}>Cancel</button><button class="btn" disabled>Sent</button></div></div></div>`)),
   charselect: () => shell('lobby', `<div class="main"><h2>Room 17 · Tsu · choose your character</h2>
     <div class="small muted" style="margin-bottom:10px">Others see the character their own skins map to this Character Slot. 3 of 4 players ready.</div>
     <div class="chargrid">${SLOTS_EN.map((_,i) => placeholder(i, i===2?'on':i===16||i===20?'taken':'')).join('')}</div>
