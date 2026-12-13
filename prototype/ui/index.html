@@ -20,6 +20,7 @@
     the 48px match banner doesn't repeat them unless the toggle is off.
   - The arena matches Build 31: next holders, score digits, death cross, garbage tray from sheet sprites,
     landed puyos use their linked sprites, opponents' field.png mirrored to face the player.
+  - Minimum window size 520x480 (logical px); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
 -->
@@ -31,7 +32,10 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; font-family: system-ui, "Segoe UI", "Noto Sans", "Noto Sans CJK JP", "Noto Sans Arabic", sans-serif; }
   body { overflow: hidden; }
-  #app { position: fixed; inset: 0; }
+  #app { position: fixed; inset: 0; overflow: auto; }
+  /* Minimum window size: the Rust Client sets it on its window (Bevy resize_constraints, 520x480 logical px; 480 is the
+     Legacy arena's height), so nothing is laid out below it. In the browser the page scrolls instead, standing in for the OS refusing to shrink further. */
+  .B { min-width: 520px; min-height: 480px; }
   button { font: inherit; cursor: pointer; }
 
   /* ---------- the Legacy arena (User Content, fixed geometry) ---------- */
@@ -89,8 +93,6 @@
   .B .rail { overflow: hidden; background: #15181d; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 10px; border-right: 1px solid #2c323b; }
   .B .rail div { width: 56px; padding: 8px 0; text-align: center; font-size: 10px; border-radius: 8px; opacity: .6; cursor: pointer; }
   .B .rail div i { display: block; font-style: normal; font-size: 20px; }
-  /* short windows: icons only (the label stays as a tooltip), so the rail fits without a scrollbar */
-  @media (max-height: 560px) { .B .rail { padding-top: 6px; gap: 2px; } .B .rail div { font-size: 0; padding: 7px 0; } .B .rail div i { font-size: 18px; } }
   .B .rail div.on { background: #2b3440; opacity: 1; color: #7fb8ff; }
   .B .main { padding: 16px 20px 70px; overflow: auto; min-width: 0; position: relative; }
   .B h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #8a94a3; margin: 18px 0 8px; }
@@ -199,6 +201,7 @@
   .B .sil { width: 100%; aspect-ratio: 1; display: block; }
   .B img.sil { object-fit: cover; border-radius: 5px; background: #1b1f25; }
   .B .ico { height: 15px; vertical-align: -3px; margin-right: 4px; border-radius: 2px; }
+  @container (max-width: 460px) { .B .banner .hint { display: none; } } /* the title matters more than the key hint */
   .B .gamemain { padding: 0; background: #000; display: grid; grid-template-rows: minmax(0, 1fr) 48px; }
   .B .banner { height: 48px; box-sizing: border-box; flex: none; white-space: nowrap; overflow: hidden; background: #253a25; border-top: 1px solid #3c6a3c; padding: 0 16px; display: flex; gap: 12px; align-items: center; }
   .B .banner b { overflow: hidden; text-overflow: ellipsis; }
@@ -222,7 +225,7 @@
   .B .rwrap { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 14px; align-items: start; } /* the grid lives inside .main: a container query can't restyle its own container */
   /* stays in view while the playlist scrolls. Sticky counts .main's padding, so top is minus that padding: the player sticks
      to the panel's very edge and nothing shows above it. Its height never exceeds the visible panel (window - top bar - paddings). */
-  .B .rplayer { display: flex; flex-direction: column; max-height: calc(100dvh - 76px); background: #000; position: sticky; top: -16px; z-index: 1; }
+  .B .rplayer { display: flex; flex-direction: column; max-height: calc(max(100dvh, 480px) - 76px); background: #000; position: sticky; top: -16px; z-index: 1; }
   .B .list > .rrow { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; grid-template-areas: "d v r" "d m r"; gap: 0 10px; }
   .B .list > .rrow.on { background: #2b3440; }
   .B .rrow .rd { grid-area: d; } .B .rrow .rv { grid-area: v; } .B .rrow .rm { grid-area: m; } .B .rrow .rr { grid-area: r; text-align: right; }
@@ -231,7 +234,7 @@
   .B .rplayer .pcontrols { flex: none; }
   @container (max-width: 700px) {
     .B .rwrap { grid-template-columns: minmax(0, 1fr); }
-    .B .rplayer { order: -1; max-height: 50dvh; }
+    .B .rplayer { order: -1; max-height: max(50dvh, 240px); }
     .B .pcontrols { flex-wrap: wrap; } .B .pcontrols input[type=range] { order: 1; flex-basis: 100%; }
   }
   /* narrow playlist: opponents + result on the first line, mode + date under them */
@@ -542,7 +545,7 @@ const S = {
       ? `<div class="banner" style="background:#20304a;border-color:#3a5a8a"><b style="font-weight:400">Rejoined Room 12 · watching this match${hudOn ? '' : ` · <b>Series: you ${w1} – ${w2} ${n1}</b>`} · you take your Seat at the rematch</b></div>`
       : mode && mode.startsWith('catchup')
       ? `<div class="banner plain"><b style="font-weight:400">Spectating Room 12 · Tsu${vs}</b><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
-      : `<div class="banner plain"><b style="font-weight:400">Ranked Tsu${vs}</b><span style="opacity:.6">F11 fullscreen · Tab hide chat</span></div>`;
+      : `<div class="banner plain"><b style="font-weight:400">Ranked Tsu${vs}</b><span class="hint" style="opacity:.6">F11 fullscreen · Tab hide chat</span></div>`;
     const users = mode === 'rejoined' ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')} (rejoined), ${who('Ollie')}`
       : mode && mode.startsWith('catchup') ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')}, ${who('Ollie')}` : undefined;
     return shell('lobby', `<div class="main gamemain" style="padding:0">${arena((hudOn ? hud(...hudData) : '') + ov)}${banner}</div>`, { dock: { title: 'Match chat', game: true, users } });
