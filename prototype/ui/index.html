@@ -42,6 +42,9 @@
   - Offline too: setup keeps rules, players and colours; characters are then chosen in the same in-arena select, you first,
     then each CPU in turn (B undoes). More than 4 players: name banners only, in a grid, as in Legacy.
   - Each name banner carries the character's drop pattern (DropPattern.cpp, drawn from dropset.png as in setDropset).
+  - Open games as top-bar tabs: every game you play or watch (several at once) gets a tab (▶ playing / 👁 spectating,
+    a dot when it waits for you, × to leave or stop watching). The strip scrolls sideways when it overflows (wheel or drag,
+    no scrollbar, edge fades), so the top bar keeps its 44px height.
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
@@ -128,18 +131,35 @@
   .bar i { display: block; height: 100%; background: #7fb8ff; }
 
   /* ---------- prototype bar and markers (not part of the design) ---------- */
-  #proto-bar { position: fixed; left: 50%; top: 4px; transform: translateX(-50%); z-index: 9999;
+  /* bottom-left, over the rail's empty end, folded to a handle until hovered: it would hide the top bar's game tabs */
+  #proto-bar { position: fixed; left: 6px; bottom: 6px; z-index: 9999;
     display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 999px;
     background: #ff0; color: #000; font: 13px/1 monospace; white-space: nowrap; box-shadow: 0 4px 18px #0008; border: 2px solid #000; }
   #proto-bar button { border: 0; background: #000; color: #ff0; border-radius: 999px; width: 24px; height: 24px; }
   #proto-bar select, #proto-bar label { font: inherit; }
+  #proto-bar .hd { font-weight: 700; padding: 0 2px; }
+  #proto-bar:not(:hover):not(:focus-within) > :not(.hd) { display: none; }
   .q { background: #ff0; color: #000; font: 11px monospace; padding: 2px 6px; border-radius: 4px; }
 
   /* ======================= Lobby client ======================= */
-  .B { background: #1d2127; color: #dfe3ea; height: 100%; display: grid; grid-template-rows: 44px auto minmax(0, 1fr); font-size: 14px; } /* minmax: the body never grows past the window */
+  .B { background: #1d2127; color: #dfe3ea; height: 100%; display: grid; grid-template-rows: 44px auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); font-size: 14px; } /* minmax: the body never grows past the window */
   .B .top { display: flex; align-items: center; gap: 16px; padding: 0 14px; background: #15181d; border-bottom: 1px solid #2c323b; }
   .B .top .brand { font-weight: 800; color: #7fb8ff; }
   .B .top .sp { flex: 1; }
+  .B .top { height: 44px; box-sizing: border-box; } .B .top > * { flex: none; } .B .top .srv { white-space: nowrap; }
+  .B .top > .gtabs { flex: 1 1 0; min-width: 0; display: flex; gap: 4px; align-self: stretch; align-items: flex-end; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding-top: 6px; }
+  .B .gtabs::-webkit-scrollbar { display: none; }
+  .B .gtabs.fl { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px); mask-image: linear-gradient(90deg, transparent, #000 28px); }
+  .B .gtabs.fr { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+  .B .gtabs.fl.fr { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+  .B .gtab { flex: none; max-width: 200px; height: 32px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; background: #1e232a; color: #a9b2bf; font-size: 12px; cursor: pointer; border: 1px solid #2c323b; border-bottom: 0; position: relative; top: 1px; }
+  .B .gtab:hover { background: #252b33; color: #dfe3ea; }
+  .B .gtab.on { background: #1b1f25; color: #fff; box-shadow: inset 0 2px 0 #3a7bd5; }
+  .B .gtab .gt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .B .gtab .gk { font-size: 10px; } .B .gtab .gk.play { color: #6fcf8a; } .B .gtab .gk.watch { opacity: .8; }
+  .B .gtab .gneed { width: 7px; height: 7px; border-radius: 50%; background: #f0b232; flex: none; }
+  .B .gtab .gx { width: 18px; height: 18px; line-height: 17px; text-align: center; border-radius: 4px; color: #8a94a3; flex: none; }
+  .B .gtab .gx:hover { background: #3a4250; color: #fff; }
   .B .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #4c4; margin-right: 6px; }
   .B .dot.warn { background: #e0b050; animation: pulse 1s infinite; }
   @keyframes pulse { 50% { opacity: .3; } }
@@ -349,7 +369,8 @@
 </head>
 <body>
 <div id="app"></div>
-<div id="proto-bar">
+<div id="proto-bar" title="prototype: screen, language, art (Up/Down switch screens)">
+  <span class="hd">☰</span>
   <button id="ps" title="previous screen (Up)">&#8249;</button>
   <select id="psc" title="screen (Up/Down)"></select>
   <button id="ns" title="next screen (Down)">&#8250;</button>
@@ -536,9 +557,25 @@ const RUST = new Set(['Zanganken', 'Ollie']);
 const ICON = { Zanganken: 2, Mira: 1, Ollie: 8, Rin: 16, Kaz: 20, Tomo: 19, Lin: 6 };
 const ico = n => useArt() && n in ICON ? `<img class="ico" src="${charImg(ICON[n], 'icon.png')}" alt="">` : '';
 const who = n => `${n}${RUST.has(n) ? '<span class="rsb" title="Runs the Rust Client (sent a Rust Advertisement)">RS</span>' : ''}`;
+// Open games, one top-bar tab each (playing or spectating, several at once, as Legacy opened a window per game).
+// [title, kind, screen it opens, screens that show it as active, needs you]
+const GAMES = [
+  ['Ranked Tsu · vs Kaz', 'play', 'game', ['game','game-hud-off','game-chat-collapsed'], false],
+  ['Room 17 · Tsu', 'play', 'charselect', ['charselect','room-users','post'], true],
+  ['Room 12 · Mira vs Rin', 'watch', 'catchup', ['catchup','rejoined'], false],
+  ['Offline · vs CPU', 'play', 'offline-select', ['offline-select'], false],
+  ['Room 4 · Lin vs Tomo', 'watch', 'catchup-legacy', ['catchup-legacy'], false],
+  ['Room 9 · Fever · Rika vs Ollie', 'watch', 'catchup', [], false],
+  ['Room 21 · Tsu 4P', 'watch', 'catchup', [], false],
+];
+// The strip takes the free width and scrolls sideways (wheel or drag, no scrollbar) so the bar keeps its height;
+// edge fades show there's more. The active tab is scrolled into view.
+const gameTabs = () => `<div class="gtabs" onscroll="gtFade(this)" onwheel="if(event.deltaY){this.scrollLeft+=event.deltaY;event.preventDefault()}">${GAMES.map(([t, k, to, act, need]) =>
+  `<div class="gtab ${act.includes(screen)?'on':''}" ${go(to)} title="${t} · ${k==='play'?'playing':'spectating'}${need?' · waiting for you':''}"><span class="gk ${k}">${k==='play'?'▶':'👁'}</span><span class="gt">${t}</span>${need?'<span class="gneed"></span>':''}<span class="gx" title="${k==='play'?'Leave (forfeits a match in progress)':'Stop watching'}" onclick="event.stopPropagation()">×</span></div>`).join('')}</div>`;
+function gtFade(el) { el.classList.toggle('fl', el.scrollLeft > 2); el.classList.toggle('fr', el.scrollLeft + el.clientWidth < el.scrollWidth - 2); }
 const topBar = (status = 'ok') => `<div class="top"><span class="brand">PuyoVS</span>
-  <span title="Server from Build 31's list (puyovs.net/files/servers.txt)"><span class="dot ${status === 'warn' ? 'warn' : ''}"></span>bayoen.fr${status === 'warn' ? ' · reconnecting…' : ''}</span>
-  <span class="sp"></span><span>Zanganken · 1612</span><span style="opacity:.6;cursor:pointer" ${go('set-general')}>⚙</span></div>`;
+  <span class="srv" title="Server from Build 31's list (puyovs.net/files/servers.txt)"><span class="dot ${status === 'warn' ? 'warn' : ''}"></span>bayoen.fr${status === 'warn' ? ' · reconnecting…' : ''}</span>
+  ${gameTabs()}<span>Zanganken · 1612</span><span style="opacity:.6;cursor:pointer" ${go('set-general')}>⚙</span></div>`;
 const rail = on => `<div class="rail">${[['▶','play','lobby'],['💬','rooms','rooms'],['⟲','replays','replays'],['☖','offline','offline'],['⚙','settings','set-general']]
   .map(([i,l,s]) => `<div class="${s===on?'on':''}" title="${t(l)}" ${go(s)}><i>${i}</i>${t(l)}</div>`).join('')}</div>`;
 const chatShown = () => chatOpen && !screen.endsWith('chat-collapsed');
@@ -880,6 +917,7 @@ function setState(s) {
   document.getElementById('app').innerHTML = S[s]();
   psc.value = s; plang.value = lang; part.checked = art; partl.hidden = !haveUser;
   fitArenas();
+  document.querySelectorAll('.gtabs').forEach(g => { const on = g.querySelector('.gtab.on'); if (on) g.scrollLeft = on.offsetLeft - (g.clientWidth - on.offsetWidth) / 2; gtFade(g); });
   if (userFilter && document.querySelector('.members')) filterUsers(userFilter);
   applyRF();
 }
