@@ -77,7 +77,7 @@
   .q { background: #ff0; color: #000; font: 11px monospace; padding: 2px 6px; border-radius: 4px; }
 
   /* ======================= Lobby client ======================= */
-  .B { background: #1d2127; color: #dfe3ea; height: 100%; display: grid; grid-template-rows: 44px auto 1fr; font-size: 14px; }
+  .B { background: #1d2127; color: #dfe3ea; height: 100%; display: grid; grid-template-rows: 44px auto minmax(0, 1fr); font-size: 14px; } /* minmax: the body never grows past the window */
   .B .top { display: flex; align-items: center; gap: 16px; padding: 0 14px; background: #15181d; border-bottom: 1px solid #2c323b; }
   .B .top .brand { font-weight: 800; color: #7fb8ff; }
   .B .top .sp { flex: 1; }
@@ -85,8 +85,8 @@
   .B .dot.warn { background: #e0b050; animation: pulse 1s infinite; }
   @keyframes pulse { 50% { opacity: .3; } }
   .B .strip { background: #4a3a14; color: #ffd98a; padding: 7px 14px; border-bottom: 1px solid #6a5320; display: flex; gap: 12px; align-items: center; }
-  .B .body { display: grid; grid-template-columns: 64px minmax(0, 1fr) clamp(240px, 24vw, 340px); min-height: 0; }
-  .B .rail { background: #15181d; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 10px; border-right: 1px solid #2c323b; }
+  .B .body { display: grid; grid-template-columns: 64px minmax(0, 1fr) clamp(240px, 24vw, 340px); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+  .B .rail { overflow-y: auto; background: #15181d; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 10px; border-right: 1px solid #2c323b; }
   .B .rail div { width: 56px; padding: 8px 0; text-align: center; font-size: 10px; border-radius: 8px; opacity: .6; cursor: pointer; }
   .B .rail div i { display: block; font-style: normal; font-size: 20px; }
   .B .rail div.on { background: #2b3440; opacity: 1; color: #7fb8ff; }
@@ -117,6 +117,7 @@
   /* small windows: tighter panel padding */
   @media (max-width: 760px) {
     .B .main { padding: 12px 12px 70px; }
+    .B .rplayer { top: -12px; }
     .B .sticky-actions { margin: 0 -12px -70px; padding: 12px 12px 82px; }
   }
   .B .queue { background: #252b33; border: 1px solid #323a45; border-radius: 8px; padding: 14px; display: flex; align-items: center; justify-content: space-between; }
@@ -153,7 +154,7 @@
   .B .prow.more { display: block; color: #7fb8ff; cursor: pointer; }
   .B .chip { display: inline-block; padding: 1px 7px; border-radius: 4px; background: #323a45; font-size: 12px; }
   .B .rsb { display: inline-block; font-size: 9px; font-weight: 800; color: #ffb37f; border: 1px solid #ffb37f88; border-radius: 3px; padding: 0 3px; margin-left: 5px; vertical-align: 1px; }
-  .B .dock { background: #181b20; border-left: 1px solid #2c323b; display: grid; grid-template-rows: auto 1fr auto auto; min-height: 0; }
+  .B .dock { background: #181b20; border-left: 1px solid #2c323b; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-height: 0; }
   .B .dock .tabs { display: flex; align-items: center; border-bottom: 1px solid #2c323b; }
   /* collapsible chat dock: » hides it to a slim strip, « (or Tab in a match) brings it back */
   .B .dtog { margin-left: auto; background: none; border: 0; color: #8a94a3; font-size: 16px; padding: 6px 12px; cursor: pointer; }
@@ -216,8 +217,10 @@
   /* replays: playlist beside the player; on a narrow panel the player goes on top, kept at 4:3, and the playlist under it */
   .B .main.replays { padding-bottom: 16px; }
   /* the player takes the column's full width at 4:3, and shrinks (letterboxed) when that would overflow the panel's height */
-  .B .rwrap { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; align-items: start; height: 100%; } /* the grid lives inside .main: a container query can't restyle its own container */
-  .B .rplayer { display: flex; flex-direction: column; max-height: 100%; background: #000; position: sticky; top: 0; z-index: 1; } /* stays in view while the playlist scrolls */
+  .B .rwrap { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 14px; align-items: start; } /* the grid lives inside .main: a container query can't restyle its own container */
+  /* stays in view while the playlist scrolls. Sticky counts .main's padding, so top is minus that padding: the player sticks
+     to the panel's very edge and nothing shows above it. Its height never exceeds the visible panel (window - top bar - paddings). */
+  .B .rplayer { display: flex; flex-direction: column; max-height: calc(100dvh - 76px); background: #000; position: sticky; top: -16px; z-index: 1; }
   .B .list > .rrow { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; grid-template-areas: "d v r" "d m r"; gap: 0 10px; }
   .B .list > .rrow.on { background: #2b3440; }
   .B .rrow .rd { grid-area: d; } .B .rrow .rv { grid-area: v; } .B .rrow .rm { grid-area: m; } .B .rrow .rr { grid-area: r; text-align: right; }
@@ -225,8 +228,8 @@
   .B .rplayer .arena-fit { height: auto !important; aspect-ratio: 4 / 3; min-height: 0; flex: 0 1 auto; }
   .B .rplayer .pcontrols { flex: none; }
   @container (max-width: 700px) {
-    .B .rwrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; }
-    .B .rplayer { order: -1; max-height: 50vh; }
+    .B .rwrap { grid-template-columns: minmax(0, 1fr); }
+    .B .rplayer { order: -1; max-height: 50dvh; }
     .B .pcontrols { flex-wrap: wrap; } .B .pcontrols input[type=range] { order: 1; flex-basis: 100%; }
   }
   /* narrow playlist: opponents + result on the first line, mode + date under them */
