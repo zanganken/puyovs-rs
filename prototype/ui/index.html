@@ -29,10 +29,10 @@
     the 48px match banner doesn't repeat them unless the toggle is off.
   - The arena matches Build 31: next holders, score digits, death cross, garbage tray from sheet sprites,
     landed puyos use their linked sprites, opponents' field.png mirrored to face the player.
-  - Settings carry every Legacy setting except telemetry and Default character (on Characters): General is grouped into
+  - Settings carry every Legacy setting except telemetry and Default character (top of Characters): General is grouped into
     Lobby / Game / Sound and adds Room password, Save replays automatically, Play music, Play sound effects (volume sliders
     disable with their toggle); Rules adds "Use the rule set's defaults" (on: the value fields are disabled) and Colours ›
-    "Players choose"; Skins adds "Draw the character on the field" (field.png).
+    "Players choose", Margin time and Fever power default to Legacy's 192; Skins adds "Draw the character on the field" (field.png).
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
@@ -670,7 +670,7 @@ const S = {
   'challenge-rules': () => shell('lobby', lobbyMain('', `<div class="modal"><div class="card">
     <b style="font-size:16px">Kaz's challenge</b>
     <div class="form" style="grid-template-columns:150px 1fr"><span class="muted">Rules</span><span>Tsu</span><span class="muted">Players</span><span>2</span>
-      <span class="muted">Colours</span><span>4</span><span class="muted">First to</span><span>3</span><span class="muted">Margin time</span><span>96 s</span><span class="muted">Target points</span><span>70</span></div>
+      <span class="muted">Colours</span><span>4</span><span class="muted">First to</span><span>3</span><span class="muted">Margin time</span><span>192</span><span class="muted">Target points</span><span>70</span></div>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('lobby')}>Decline</button><button class="btn" ${go('charselect')}>Accept</button></div></div></div>`), { dock: { chal: true } }),
   'challenge-send': () => shell('lobby', lobbyMain('', `<div class="modal"><div class="card">
     <b style="font-size:16px">Challenge Rin</b>
@@ -761,9 +761,9 @@ const S = {
       <span>Use the rule set's defaults</span>${stog('rulesDefault')}
       <span></span><span class="small muted">${SET.rulesDefault ? 'Turn off to set the values below.' : 'The values below replace the rule set\'s defaults.'}</span></div>
     ${(d => `<div class="form ${SET.rulesDefault?'rdis':''}" style="margin-top:9px">
-      <span>Margin time</span><input class="field-in" value="96" ${d}><span>Target points</span><input class="field-in" value="70" ${d}>
+      <span>Margin time</span><input class="field-in" value="192" ${d}><span>Target points</span><input class="field-in" value="70" ${d}>
       <span>Required chain</span><input class="field-in" value="0" ${d}><span>Puyo to clear</span><input class="field-in" value="4" ${d}>
-      <span>Initial Fever count</span><input class="field-in" value="0" ${d}><span>Fever power</span><input class="field-in" value="100" ${d}>
+      <span>Initial Fever count</span><input class="field-in" value="0" ${d}><span>Fever power</span><input class="field-in" value="192" ${d}>
       <span>Colours</span><span class="rcol">${sel([3,4,5],4, d || (SET.colourPick ? 'disabled' : ''))}${stog('colourPick', !!d)}<span class="small">Players choose</span></span>
       <span>Number of players</span>${sel([2,3,4,5,6,7,8],2,d)}<span>Quick drop</span>${stog('quickDrop', !!d)}</div>
     <p><button class="btn ghost" ${d}>Default</button></p>`)(SET.rulesDefault ? 'disabled' : '')}</div>`),
@@ -778,9 +778,10 @@ const S = {
       .map(([n,p,fixed],i)=>`<div class="frow"><span class="muted fi">${i+1}</span><b class="fn">${n}</b><span class="muted small fp" title="${p}">${p}</span><span class="fb">${fixed?'':'<button class="btn sm ghost" title="Move up">↑</button> <button class="btn sm ghost" title="Move down">↓</button> <button class="btn sm ghost">Remove</button>'}</span></div>`).join('')}</div>
     <p><button class="btn ghost">Add folder…</button> <a href="#" style="color:#7fb8ff">Get characters and skins ↗</a></p></div>`),
   'set-characters': () => shell('', `<div class="main">${settingsTabs('characters')}
+    <div class="form" style="margin-bottom:14px"><span>Default character</span>${sel(SLOTS_EN,'Arle')}</div>
     <div class="small muted" style="margin-bottom:10px">Which character Bundle draws each Character Slot. Slots with no skin show a placeholder.</div>
-    <div class="chargrid">${SLOTS_EN.map((_,i) => useArt() ? `<div class="ch">${portrait(i)}<div class="nm" title="${slotName(i)}">${slotName(i)}</div><div class="small muted">[PP20] ${BUNDLES[i].slice(16,-1)} ▾</div></div>` : i<3 ? `<div class="ch"><div class="sil" style="background:linear-gradient(160deg,#f08a3c,#d2452f);border-radius:5px"></div><div class="nm" title="${slotName(i)}">${slotName(i)}</div><div class="small muted">${['Accord','Amitie','Arle'][i]} ▾</div></div>` : placeholder(i)).join('')}</div>
-    <p class="form"><span>Default character</span>${sel(SLOTS_EN,'Arle')}</p></div>`),
+    <div class="chargrid">${SLOTS_EN.map((_,i) => useArt() ? `<div class="ch">${portrait(i)}<div class="nm" title="${slotName(i)}">${slotName(i)}</div><div class="small muted">${BUNDLES[i].slice(11,-1)} ▾</div></div>` : i<3 ? `<div class="ch"><div class="sil" style="background:linear-gradient(160deg,#f08a3c,#d2452f);border-radius:5px"></div><div class="nm" title="${slotName(i)}">${slotName(i)}</div><div class="small muted">${['Accord','Amitie','Arle'][i]} ▾</div></div>` : placeholder(i)).join('')}</div>
+</div>`),
   'set-music': () => shell('', `<div class="main">${settingsTabs('music')}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:760px">${['Normal','Fever'].map(k=>`<div><h2>${k} playlist</h2>
       <div class="list small">${(k==='Normal'?['field_01.ogg','field_02.logg','vs_theme.ogg']:['fever_a.ogg','fever_b.ogg']).map(f=>`<div>${f}</div>`).join('')}</div>
