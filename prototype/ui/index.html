@@ -41,6 +41,7 @@
     art on each field (Player::drawWin / drawLose). Replaces the post-match banner's Rematch / Leave buttons.
   - Offline too: setup keeps rules, players and colours; characters are then chosen in the same in-arena select, you first,
     then each CPU in turn (B undoes). More than 4 players: name banners only, in a grid, as in Legacy.
+  - Each name banner carries the character's drop pattern (DropPattern.cpp, drawn from dropset.png as in setDropset).
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
@@ -94,6 +95,8 @@
   .cs-sil { width: 60%; background: linear-gradient(#5a6578, #3a424e); border-radius: 50% 50% 8px 8px; }
   .cs-pl { color: #fff; font-weight: 900; -webkit-text-stroke: 3px #1c2a7a; paint-order: stroke; white-space: nowrap; margin: 2px 0; }
   .cs-side.chosen .cs-pl { color: #ffe066; }
+  .cs-drop { position: relative; width: 100%; } .cs-drop i { position: absolute; bottom: 0; }
+  .cs-drop i.ph { background: #e8ecf5; border: 1px solid #1c2a7a; border-radius: 40%; box-sizing: border-box; } .cs-drop i.ph.dD { border-radius: 8px; }
   .cs-name { width: 100%; display: flex; align-items: center; justify-content: center; background: #8d9be8 center / 100% 100% no-repeat; border-radius: 6px 6px 0 0; color: #1c2a7a; font-weight: 900; }
   .arena.art .cs-name { background-color: transparent; }
   /* between points: menu on the local field, win/lose art */
@@ -489,6 +492,14 @@ const CS_ORDER = [2,19,17,4,1,13,20,14,22,18,21,5,0,8,3,11,16,10,15,6,7,9,12,23]
 // Each player gets select.png + nameHolder + name.png centred at x = 640/(2n)·(2i+1), scale min(2/n, 1), on the bottom edge.
 // More than 4 players (offline goes up to 8): Legacy draws no portraits, only name banners in a ceil(sqrt(n))-wide grid
 // at scale 2/width, rows stacked 128·scale apart. pick: optional handler name, makes the cells clickable (offline).
+// Drop patterns (DropPattern.cpp), by Character Slot: D doublet, T triplet, R triplet (mirrored), Q quadruplet, B big.
+const DROPS = ['DTDRDTDBDRDTDRDQ','DDDTDDDBDDDRDDDQ','DDDDDDDDDDDDDDDD','DDDTDDDQDDDBDDDQ','DDDDDDDDDDTRBRTQ','DTBDQRDDDTQDBRDD','DTRTDDTRTDQBDDTD','TDBDRDQDBDTDQDRD','DDTDRDBDTDBDRDDQ','DTDBDRDDDTDQDBDR','DDTDDRDDQDDBDDDQ','DDDTDDRBDDTBDDRQ','DDDDTDDDDBDDDDDQ','DDTDDBDDDRDDTDDQ','DDDTDDBDDRDDBDDQ','DRDDDDBDDDDQDDTD','DDDTBDDDRBQDDTDT','DDDQDDDBDDDQDDDB','DDDTDDDBDDDQDDDB','DDDDTDQDRDBDTDQD','DDDTDDDQDDRDBDDQ','DDTDDRDBDTDDRDDB','RTDDRDDDQDDDBDDD','DTDBDRDBDTDQDDDQ'];
+// CharacterSelect::setDropset: 16 sprites from dropset.png along the top edge of the name banner, from its left edge;
+// doublet 16x24 (advance 10), the others 24x24 (advance 18), all scaled with the banner.
+const DSX = { D: [0, 16, 10], T: [16, 24, 18], R: [40, 24, 18], Q: [64, 24, 18], B: [88, 24, 18] };
+const dropRow = (slot, sc, A) => { let x = 0; return `<div class="cs-drop" style="height:${24*sc}px">${[...DROPS[slot]].map(k => { const [sx, w, adv] = DSX[k], l = x; x += adv;
+  return A ? `<i style="left:${l*sc}px;width:${w*sc}px;height:${24*sc}px;background:url('${DATA('CharSelect/dropset.png')}') ${-sx*sc}px 0 / ${112*sc}px ${24*sc}px"></i>`
+    : `<i class="ph d${k}" style="left:${l*sc}px;width:${(w-4)*sc}px;height:${(k==='D'?20:16)*sc}px"></i>`; }).join('')}</div>`; };
 const csArena = (players, pick = '') => { const n = players.length, wd = n > 4 ? Math.ceil(Math.sqrt(n)) : n, sc = n > 4 ? 2 / wd : Math.min(2 / n, 1), on = new Set(players.map(p => p[1])), A = useArt();
   const cells = CS_ORDER.map((slot, k) => { const x = 64 + 66 * (k % 8), y = 64 + 52 * Math.floor(k / 8), lit = on.has(slot);
     const c = pick ? `onclick="${pick}(${slot})" title="${slotName(slot)}"` : '';
@@ -501,7 +512,7 @@ const csArena = (players, pick = '') => { const n = players.length, wd = n > 4 ?
     return `<div class="cs-side ${chosen?'chosen':''}" style="left:${cx - w/2}px;width:${w}px;bottom:${row * 128 * sc}px">
       ${n > 4 ? '' : A ? `<img src="${charImg(slot, 'select.png')}" style="width:${w}px;margin-bottom:${-10*sc}px">` : `<div class="cs-sil" style="height:${200*sc}px"></div>`}
       <div class="cs-pl" style="font-size:${Math.max(11, 20*sc)}px">${i+1}P · ${nm}${chosen?' ✓':''}</div>
-      <div class="cs-name" style="height:${48*sc}px;${A?`background-image:url('${DATA('CharSelect/nameHolder.png')}')`:''}">${A ? `<img src="${charImg(slot, 'name.png')}" style="height:${40*sc}px">` : `<span style="font-size:${18*sc}px">${slotName(slot)}</span>`}</div></div>`; }).join('');
+      ${dropRow(slot, sc, A)}<div class="cs-name" style="height:${48*sc}px;${A?`background-image:url('${DATA('CharSelect/nameHolder.png')}')`:''}">${A ? `<img src="${charImg(slot, 'name.png')}" style="height:${40*sc}px">` : `<span style="font-size:${18*sc}px">${slotName(slot)}</span>`}</div></div>`; }).join('');
   return `<div class="arena-fit" style="width:100%;height:100%"><div class="arena ${A?'art':''}">${A ? `<img class="bg" src="${BG('back.png')}">` : ''}<div class="cs-dim"></div>${cells}${cursors}${sides}</div></div>`; };
 // ---- Between points: Legacy's in-arena menu on the local field (Menu.cpp) + win/lose art (Player::drawWin/drawLose) ----
 // Options centred on the field, 40 px apart; the selected one at full size, the others at 0.8. Rematch greys out
