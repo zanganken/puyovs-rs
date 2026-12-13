@@ -16,6 +16,8 @@
   Adjustments made during the desktop check (each one the user asked for; they replace earlier decisions where they conflict):
   - Chat dock is collapsible (» / «, Tab in a match), replacing "the dock stays visible everywhere" from the
     Rust Client UI design ticket. Collapsed: a 40px strip with an unread badge; a pending challenge shows "!".
+  - Chat dock has Messages | Users tabs under the channel tabs: Users lists every member of the channel (room: players
+    with ready state, then spectators; match: in match / watching; lobby: everyone online) and a filter that only narrows the list.
   - Names and the Series score are always on screen in matches and replays, with a Settings › General toggle;
     the 48px match banner doesn't repeat them unless the toggle is off.
   - The arena matches Build 31: next holders, score digits, death cross, garbage tray from sheet sprites,
