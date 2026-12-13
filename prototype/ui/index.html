@@ -34,6 +34,11 @@
     disable with their toggle); Rules adds "Use the rule set's defaults" (on: the value fields are disabled) and Colours ›
     "Players choose", Margin time and Fever power default to Legacy's 192; Skins adds "Draw the character on the field" (field.png).
   - Challenge › sending one: First to is a free numeric input, empty by default; empty means no first-to (no win limit).
+  - Character select happens in the game room, drawn in the arena like Legacy (CharacterSelect.cpp): the 8x3 icon grid,
+    a numbered cursor per player, each player's select.png + name banner along the bottom (scale min(2/n, 1)). The banner
+    under the arena carries the room, who's ready and the keys. Replaces the HTML character grid from the Rust Client UI design.
+  - Between points, Legacy's in-arena menu (Menu.cpp) on your field: Rematch / Select Character / Quit, with the win / lose
+    art on each field (Player::drawWin / drawLose). Replaces the post-match banner's Rematch / Leave buttons.
   - Minimum window size 640x480 (logical px, the Legacy game window); every layout below is designed for that size and up.
   - Responsive: character grids, chatroom/room lists, ranked queues and room buttons under their content,
     replays stacking on narrow panels, 12px panel padding under 760px.
@@ -76,6 +81,28 @@
   .digit { position: absolute; width: 20px; height: 34px; }
   .score { position: absolute; top: 430px; width: 192px; text-align: right; font: bold 22px monospace; color: #fff; letter-spacing: 2px; }
   .score.p1 { left: 48px; } .score.p2 { left: 400px; }
+  /* character select in the arena */
+  .cs-dim { position: absolute; inset: 0; background: #0008; }
+  .cs-cell { position: absolute; width: 60px; height: 46px; border-radius: 7px; background: #23408a; border: 2px solid #3d6ae0; box-sizing: border-box; color: #ffffff60; font: bold 13px/42px sans-serif; text-align: center; }
+  .cs-cell.lit { background: #4a74d8; color: #fff; }
+  .cs-cur { position: absolute; width: 67px; height: 56px; border: 3px solid #fff; border-radius: 9px; box-sizing: border-box; box-shadow: 0 0 6px #fff8; }
+  .cs-pn { position: absolute; font: 900 13px sans-serif; color: #fff; -webkit-text-stroke: 3px #1c2a7a; paint-order: stroke; }
+  .cs-side { position: absolute; bottom: 0; display: flex; flex-direction: column; align-items: center; }
+  .cs-side img { display: block; }
+  .cs-sil { width: 60%; background: linear-gradient(#5a6578, #3a424e); border-radius: 50% 50% 8px 8px; }
+  .cs-pl { color: #fff; font-weight: 900; -webkit-text-stroke: 3px #1c2a7a; paint-order: stroke; white-space: nowrap; margin: 2px 0; }
+  .cs-side.chosen .cs-pl { color: #ffe066; }
+  .cs-name { width: 100%; display: flex; align-items: center; justify-content: center; background: #8d9be8 center / 100% 100% no-repeat; border-radius: 6px 6px 0 0; color: #1c2a7a; font-weight: 900; }
+  .arena.art .cs-name { background-color: transparent; }
+  /* between points: menu on the local field, win/lose art */
+  .pm-dim { position: absolute; left: 48px; top: 84px; width: 192px; height: 336px; background: #00000080; }
+  .pm-opt { position: absolute; left: 144px; width: 200px; height: 40px; transform: translateX(-50%) scale(.8); cursor: pointer; }
+  .pm-opt.sel { transform: translateX(-50%); } .pm-opt.off { opacity: .5; cursor: default; }
+  .pm-opt img { display: block; width: 200px; height: 40px; }
+  .pm-b { display: flex; height: 40px; align-items: center; justify-content: center; border-radius: 20px; background: linear-gradient(#9aa6ff, #5a62d8); border: 3px solid #3a3fa8; box-sizing: border-box; color: #fff; font: 800 18px sans-serif; }
+  .pm-b.g { background: linear-gradient(#a8f070, #3ea51e); border-color: #2a7a12; font-size: 20px; }
+  .wl { position: absolute; transform: translate(-50%, -50%); }
+  .wl.txt { font: 900 52px sans-serif; -webkit-text-stroke: 4px #fff; paint-order: stroke; } .wl.w { color: #e8457a; } .wl.l { color: #2d5fc4; }
   .tray { position: absolute; width: 32px; height: 32px; display: grid; place-items: center; }
   .tray i { display: block; border-radius: 50%; background: #ddd; box-shadow: inset -2px -2px 0 #0003; }
   .arena .ov { position: absolute; inset: 0; background: #000b; display: grid; place-items: center; color: #fff; text-align: center; font-size: 15px; }
@@ -340,7 +367,7 @@ const SCREENS = {
   challenge: 'Challenge › incoming (dock)',
   'challenge-rules': 'Challenge › Review rules',
   'challenge-send': 'Challenge › sending one',
-  charselect: 'Character select (online room)',
+  charselect: 'Character select, in the arena (online room)',
   'room-users': 'Room users (chat dock › Users tab)',
   'lobby-users': 'Lobby users: all online, filterable',
   offline: 'Offline setup',
@@ -350,7 +377,7 @@ const SCREENS = {
   catchup: 'Spectator catching up (Join Log)',
   'catchup-legacy': 'Spectator joins, no Rust player in room',
   rejoined: 'Rejoined as Spectator, wins restored',
-  post: 'Post-match',
+  post: 'Between points: in-arena menu (Rematch / Select Character / Quit)',
   replays: 'Replays playlist + player',
   'replays-filtered': 'Replays › filtered (player + custom date range)',
   'set-general': 'Settings › General (Language)',
@@ -450,6 +477,33 @@ const arena = (extra = '', b1 = BOARD1, b2 = BOARD2) => `<div class="arena-fit" 
     ${tray('p2', 212)}
     ${score('p1', 48210)}${score('p2', 31560)}${extra}
   </div></div>`;
+// Legacy Data/ (sibling of User/: Data/CharSelect, Data/Menu), shipped with the game; local symlink prototype/ui/Data
+const DATA = f => USER + '../Data/' + f;
+// ---- Character select, drawn in the arena like Legacy (Puyolib CharacterSelect.cpp) ----
+// Grid order (CharacterSelect.h m_order), as Character Slot indices
+const CS_ORDER = [2,19,17,4,1,13,20,14,22,18,21,5,0,8,3,11,16,10,15,6,7,9,12,23];
+// players: [name, slot, chosen]. Grid cell (r, c) at (64 + 66c, 64 + 52r); icons dim unless someone is on them.
+// Each player gets select.png + nameHolder + name.png centred at x = 640/(2n)·(2i+1), scale min(2/n, 1), on the bottom edge.
+const csArena = players => { const n = players.length, sc = Math.min(2 / n, 1), on = new Set(players.map(p => p[1])), A = useArt();
+  const cells = CS_ORDER.map((slot, k) => { const x = 64 + 66 * (k % 8), y = 64 + 52 * Math.floor(k / 8), lit = on.has(slot);
+    return A ? `<img class="bimg" src="${DATA('CharSelect/charHolder.png')}" style="left:${x}px;top:${y}px"><img class="bimg" src="${charImg(slot, 'icon.png')}" style="left:${x+1}px;top:${y+1}px;${lit?'':'filter:brightness(.5)'}">`
+      : `<div class="cs-cell ${lit?'lit':''}" style="left:${x}px;top:${y}px">${slotName(slot).slice(0,3)}</div>`; }).join('');
+  const cursors = players.map(([nm, slot], i) => { const k = CS_ORDER.indexOf(slot), x = 64 + 66 * (k % 8) - 1, y = 64 + 52 * Math.floor(k / 8) - 1;
+    return (A ? `<img class="bimg" src="${DATA('CharSelect/charSelect.png')}" style="left:${x}px;top:${y}px">` : `<div class="cs-cur" style="left:${x}px;top:${y}px"></div>`)
+      + `<div class="cs-pn" style="left:${x+5}px;top:${y+1}px">${i+1}P</div>`; }).join('');
+  const sides = players.map(([nm, slot, chosen], i) => { const cx = 640 / (2 * n) * (2 * i + 1), w = 256 * sc;
+    return `<div class="cs-side ${chosen?'chosen':''}" style="left:${cx - w/2}px;width:${w}px">
+      ${A ? `<img src="${charImg(slot, 'select.png')}" style="width:${w}px;margin-bottom:${-10*sc}px">` : `<div class="cs-sil" style="height:${200*sc}px"></div>`}
+      <div class="cs-pl" style="font-size:${Math.max(11, 20*sc)}px">${i+1}P · ${nm}${chosen?' ✓':''}</div>
+      <div class="cs-name" style="height:${48*sc}px;${A?`background-image:url('${DATA('CharSelect/nameHolder.png')}')`:''}">${A ? `<img src="${charImg(slot, 'name.png')}" style="height:${40*sc}px">` : `<span style="font-size:${18*sc}px">${slotName(slot)}</span>`}</div></div>`; }).join('');
+  return `<div class="arena-fit" style="width:100%;height:100%"><div class="arena ${A?'art':''}">${A ? `<img class="bg" src="${BG('back.png')}">` : ''}<div class="cs-dim"></div>${cells}${cursors}${sides}</div></div>`; };
+// ---- Between points: Legacy's in-arena menu on the local field (Menu.cpp) + win/lose art (Player::drawWin/drawLose) ----
+// Options centred on the field, 40 px apart; the selected one at full size, the others at 0.8. Rematch greys out
+// when it can't be used (waiting, fewer than 2 players, ranked).
+const pointMenu = (sel = 0, noRematch = false) => { const A = useArt(), L = ['Rematch', 'Select Character', 'Quit'], to = ['game', 'charselect', 'lobby'];
+  return `<div class="pm-dim"></div>` + L.map((l, i) => `<div class="pm-opt ${i===sel?'sel':''} ${i===0&&noRematch?'off':''}" style="top:${192 + 40*i - 20}px" ${i===0&&noRematch?'':go(to[i])}>${A ? `<img src="${DATA(`Menu/menu${i}${i===sel?1:0}.png`)}" alt="${l}">` : `<span class="pm-b ${i===sel?'g':''}">${l}</span>`}</div>`).join(''); };
+const winLose = (side, win) => { const cx = side === 'p1' ? 144 : 496, A = useArt();
+  return A ? `<img class="wl" src="${BG(win ? 'win.png' : 'lose.png')}" style="left:${cx}px;top:168px">` : `<div class="wl txt ${win?'w':'l'}" style="left:${cx}px;top:168px">${win ? 'Yeah!' : 'Oh!!'}</div>`; };
 function fitArenas() {
   document.querySelectorAll('.arena-fit').forEach(el => {
     const s = Math.min(el.clientWidth / 640, el.clientHeight / 480);
@@ -681,10 +735,9 @@ const S = {
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" ${go('search')}>Cancel</button><button class="btn" disabled>Sent</button></div></div></div>`)),
   'room-users': () => S.charselect(),
   'lobby-users': () => S.lobby(),
-  charselect: () => shell('lobby', `<div class="main"><h2>Room 17 · Tsu · choose your character</h2>
-    <div class="small muted" style="margin-bottom:10px">Others see the character their own skins map to this Character Slot. 3 of 4 players ready.</div>
-    <div class="chargrid">${SLOTS_EN.map((_,i) => placeholder(i, i===2?'on':i===16||i===20?'taken':'')).join('')}</div>
-    <p class="sticky-actions"><button class="btn" ${go('game')}>Ready</button> <span class="muted small">A confirm · B cancel</span></p></div>`, { dock: { title: 'Room 17' } }),
+  // Like Legacy, character select happens in the game room, drawn in the arena; the banner carries the room and who's ready.
+  charselect: () => shell('lobby', `<div class="main gamemain" style="padding:0">${csArena([['Zanganken',2,false],['Ollie',8,true],['Kaz',20,true],['Lin',6,true]])}
+    <div class="banner plain"><b style="font-weight:400">Room 17 · Tsu · choose your character · 3 of 4 ready</b><span class="hint" style="opacity:.6">Arrows move · A confirm · B cancel</span><button class="btn ghost" ${go('lobby')}>Leave</button></div></div>`, { dock: { title: 'Room 17' } }),
   offline: () => {
     const o = off, n = o.players, R = ['Tsu','Fever','Endless','Endless Fever','Non-stop Fever'];
     const s = (k, opts) => `<select class="field-in" onchange="off.${k}=${k==='rules'?'this.value':'+this.value'};off.picks=off.picks.slice(0,off.players);setState('offline')">
@@ -700,7 +753,7 @@ const S = {
       <p class="sticky-actions"><button class="btn" ${cur<n?'disabled':go('game')}>Play</button></p></div>`);
   },
   game: (mode) => {
-    const hudData = { post: ['Zanganken','Kaz',3,1,3], rejoined: ['Mira','Rin',2,1,5], catchup: ['Mira','Rin',2,1,5], 'catchup-legacy': ['Mira','Rin',2,1,5] }[mode] || ['Zanganken','Kaz',2,1,3];
+    const hudData = { post: ['Zanganken','Kaz',2,1,3], rejoined: ['Mira','Rin',2,1,5], catchup: ['Mira','Rin',2,1,5], 'catchup-legacy': ['Mira','Rin',2,1,5] }[mode] || ['Zanganken','Kaz',2,1,3];
     const hudOn = showHud && mode !== 'hud-off';
     const ov = {
       catchup: `<div class="ov"><div><b>Catching up…</b>Re-simulating the match from ${who('Ollie')}'s Join Log<div class="bar"><i style="width:62%"></i></div><div style="font-size:12px;opacity:.7;margin-top:6px">Tick 3 112 of 5 020</div></div></div>`,
@@ -710,7 +763,7 @@ const S = {
     // with it off, the banner carries them instead.
     const [n1, n2, w1, w2, ft] = hudData, vs = hudOn ? '' : ` · ${n1} ${w1} – ${w2} ${n2} · first to ${ft}`;
     const banner = mode === 'post'
-      ? `<div class="banner"><b>${hudOn ? 'You win' : `You win ${w1} – ${w2} against ${n2}`}</b><button class="btn">Rematch</button><span style="opacity:.6">Replay saved</span><button class="btn ghost" ${go('lobby')}>Leave</button></div>`
+      ? `<div class="banner plain"><b style="font-weight:400">Room 17 · Tsu · point to you${hudOn ? '' : ` · ${n1} ${w1} – ${w2} ${n2} · first to ${ft}`}</b><span class="hint" style="opacity:.6">Up/Down choose · A confirm · replay saved</span></div>`
       : mode === 'rejoined'
       ? `<div class="banner" style="background:#20304a;border-color:#3a5a8a"><b style="font-weight:400">Rejoined Room 12 · watching this match${hudOn ? '' : ` · <b>Series: you ${w1} – ${w2} ${n1}</b>`} · you take your Seat at the rematch</b></div>`
       : mode && mode.startsWith('catchup')
@@ -718,7 +771,7 @@ const S = {
       : `<div class="banner plain"><b style="font-weight:400">Ranked Tsu${vs}</b><span class="hint" style="opacity:.6">F11 fullscreen · Tab hide chat</span></div>`;
     const users = mode === 'rejoined' ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')} (rejoined), ${who('Ollie')}`
       : mode && mode.startsWith('catchup') ? `In match: ${who('Mira')}, ${who('Rin')} · Watching: ${who('Zanganken')}, ${who('Ollie')}` : undefined;
-    return shell('lobby', `<div class="main gamemain" style="padding:0">${arena((hudOn ? hud(...hudData) : '') + ov)}${banner}</div>`, { dock: { title: 'Match chat', game: true, users } });
+    return shell('lobby', `<div class="main gamemain" style="padding:0">${arena((hudOn ? hud(...hudData) : '') + ov + (mode === 'post' ? winLose('p1', true) + winLose('p2', false) + pointMenu() : ''))}${banner}</div>`, { dock: { title: 'Match chat', game: true, users } });
   },
   'game-hud-off': () => S.game('hud-off'),
   'game-chat-collapsed': () => S.game(),
