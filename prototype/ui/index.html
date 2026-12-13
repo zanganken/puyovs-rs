@@ -97,7 +97,7 @@
   .B .rail div { width: 56px; padding: 8px 0; text-align: center; font-size: 10px; border-radius: 8px; opacity: .6; cursor: pointer; }
   .B .rail div i { display: block; font-style: normal; font-size: 20px; }
   .B .rail div.on { background: #2b3440; opacity: 1; color: #7fb8ff; }
-  .B .main { padding: 16px 20px 70px; overflow: auto; min-width: 0; position: relative; }
+  .B .main { padding: 16px 20px; overflow: auto; min-width: 0; position: relative; }
   .B h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #8a94a3; margin: 18px 0 8px; }
   .B h2:first-child { margin-top: 2px; }
   .B .queues { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -123,9 +123,9 @@
   }
   /* small windows: tighter panel padding */
   @media (max-width: 760px) {
-    .B .main { padding: 12px 12px 70px; }
+    .B .main { padding: 12px; }
     .B .rplayer { top: -12px; }
-    .B .main .sticky-actions { margin: 0 -12px -70px; padding: 12px 12px 82px; }
+    .B .main .sticky-actions { bottom: -12px; margin: 0 -12px -12px; padding: 12px; }
   }
   .B .queue { background: #252b33; border: 1px solid #323a45; border-radius: 8px; padding: 14px; display: flex; align-items: center; justify-content: space-between; }
   .B .queue b { font-size: 18px; } .B .btn { background: #3a7bd5; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; }
@@ -191,7 +191,7 @@
      picked from the main panel's width; tiles stay between about 90 and 150 px */
   .B .main { container-type: inline-size; }
   /* the confirm row stays reachable when the grid is taller than the window */
-  .B .sticky-actions { position: sticky; bottom: -70px; margin: 0 -20px -70px; padding: 12px 20px 82px; background: linear-gradient(#1d212700, #1d2127 18px); }
+  .B .sticky-actions { position: sticky; bottom: -16px; margin: 0 -20px -16px; padding: 12px 20px 16px; /* bottom and margin cancel .main's padding: the bar sits flush with the panel edge */ background: linear-gradient(#1d212700, #1d2127 18px); }
   .B .chargrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; max-width: 1800px; }
   @container (max-width: 320px) { .B .chargrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .B .chargrid .ch .nm { display: block; height: auto; line-height: 1.6em; white-space: nowrap; text-overflow: ellipsis; } }
