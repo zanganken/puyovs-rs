@@ -30,6 +30,7 @@ Modes:
 import argparse
 import ctypes as C
 import hashlib
+import os
 import select
 import struct
 import sys
@@ -313,11 +314,13 @@ def run_proxy(a):
         else:
             log(f"unknown command {line!r}")
 
+    inbuf = b""
     while True:
         if select.select([sys.stdin], [], [], 0)[0]:
-            line = sys.stdin.readline()
-            if line:
-                command(line.strip())
+            inbuf += os.read(sys.stdin.fileno(), 4096)
+            while b"\n" in inbuf:
+                line, inbuf = inbuf.split(b"\n", 1)
+                command(line.decode().strip())
         while enet.enet_host_service(listen, C.byref(ev), 5) > 0:
             p = ev.peer
             if ev.type == EV_CONNECT:
