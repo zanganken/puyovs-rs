@@ -36,6 +36,10 @@ _Avoid_: library, mod folder, import
 One of the 24 fixed characters a player picks for a **Match**, identified on the wire by its number and drawn with whatever character **Bundle** each client has mapped to it.
 _Avoid_: character (for the number), character skin (for the slot)
 
+**Playlist**:
+The ordered list of music tracks a player has set up for one kind of music, normal or Fever; a **Match** plays from the normal one and fades to the Fever one during Fever.
+_Avoid_: playlist (for the list of saved replays: say replay list), music folder
+
 ### Game logic
 
 **Match**:
