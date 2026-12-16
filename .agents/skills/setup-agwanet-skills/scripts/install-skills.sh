@@ -57,5 +57,43 @@ install "openclaw" "$OPENCLAW_REPO" "${OPENCLAW_SKILLS[@]}"
 # Private repo: the skills CLI authenticates via git credentials, gh, or SSH.
 install "agwanet" "$AGWANET_REPO" "${AGWANET_SKILLS[@]}"
 
+# Relative links in installed skills that don't resolve in this repo, as
+# "<skill file> -> <link>". Third-party skills can point at files that only
+# exist in their own repo. Known ones are listed here with what covers them.
+KNOWN_UNRESOLVED_LINKS=(
+  # A file the skill itself creates in the target repo.
+  "setup-ts-deep-modules/SKILL.md -> ./src/packages/README.md"
+  # openclaw-only files: test-audit-local gives their stand-ins.
+  "test-audit/SKILL.md -> ../../../docs/help/testing/writing-tests.md"
+  "test-audit/SKILL.md -> ../openclaw-testing/SKILL.md#proof-policy"
+  "test-audit/SKILL.md -> ../../../docs/reference/pull-request-review-flow.md#local-review-before-a-pr"
+  "test-audit/references/audit.md -> ../../openclaw-testing/SKILL.md#proof-policy"
+)
+
+echo
+echo "==> Checking links in installed skills"
+unresolved="$(node -e '
+  const fs = require("fs"), path = require("path");
+  const root = ".agents/skills";
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith(".md") ? [path.join(d, e.name)] : []);
+  for (const file of walk(root)) {
+    const text = fs.readFileSync(file, "utf8").replace(/```[\s\S]*?```/g, "");
+    for (const [, link] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (/^(https?:|mailto:|#)/.test(link)) continue;
+      const target = path.resolve(path.dirname(file), link.split("#")[0]);
+      if (!fs.existsSync(target)) console.log(`${path.relative(root, file)} -> ${link}`);
+    }
+  }
+')"
+unknown="$(grep -vxF -f <(printf '%s\n' "${KNOWN_UNRESOLVED_LINKS[@]}") <<<"$unresolved" || true)"
+if [[ -n "$unknown" ]]; then
+  echo "warning: these skill links point at files that don't exist in this repo:"
+  echo "$unknown" | sed 's/^/  /'
+  echo "A third-party skill may now link to files from its own repo. Give them stand-ins in an agwanet companion skill (like test-audit-local), then list them in KNOWN_UNRESOLVED_LINKS."
+else
+  echo "All links resolve, or are known."
+fi
+
 echo
 echo "Done."

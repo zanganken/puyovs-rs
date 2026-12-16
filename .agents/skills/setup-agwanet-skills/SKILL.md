@@ -21,6 +21,7 @@ bash scripts/install-skills.sh <agent>
 - `<agent>` is the `skills` CLI name of your harness (`claude-code` for Claude Code). Omit it if you can't tell; skills still land in `.agents/skills/`.
 - It installs Matt Pocock's skills, openclaw's `test-audit`, and the agwanet custom skills (from the private `agwanet/matt-pocock-workflow` repo, using the user's git or `gh` auth) into `.agents/skills/`, and symlinks them into the agent's folder (`.claude/skills/` for Claude Code).
 - Show the user the result.
+- If it warns about skill links that don't resolve, show the user the list: a third-party skill now points at files from its own repo, and those links need stand-ins in an agwanet companion skill, like `test-audit-local`. Carry on with the setup.
 - It refuses to run in the `agwanet/matt-pocock-workflow` source repo (marked by `.agwanet-skills-source`). That repo must only hold the custom skills. If you're in it, stop and tell the user to run this skill in a target repo.
 - If it fails (missing `npx`, no access to the private repo, no network), stop and report the error. Don't continue on a partial install.
 
@@ -95,6 +96,7 @@ Make sure it has exactly this block, updating an existing `## Agwanet skills` bl
 - When running `/implement-spec`, invoke the `implement-spec-fidelity` skill before the first implementer brief and follow it through to the PR.
 - When running `/wayfinder` on a map that has, or is about to get, a `wayfinder:prototype` ticket, invoke the `wayfinder-reference-prototype` skill and follow it to the hand-off.
 - When running `/setup-matt-pocock-skills`, invoke the `issue-tracker-merge-pr` skill before showing the draft of `docs/agents/issue-tracker.md`.
+- When using the `test-audit` skill, invoke the `test-audit-local` skill and use its stand-ins for test-audit's openclaw links and commands.
 ```
 
 If any instruction already appears elsewhere in the file, move it into the block so the file holds one copy. The block is committed and identical for every user.
