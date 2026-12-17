@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/spec/33-rust-client' }}
       - name: Build the font spike (debug)
         run: cargo build -p puyovs-client --example font_spike
       - name: Run, screenshot over BRP, shut down
