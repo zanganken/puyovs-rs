@@ -14,5 +14,5 @@ brp = ["dep:bevy_brp_extras", "bevy/bevy_remote"]
 
 [dependencies]
 puyovs-core = { path = "../puyovs-core" }
-bevy = { workspace = true, features = ["bevy_winit", "bevy_window", "bevy_render", "bevy_core_pipeline", "bevy_ui", "bevy_text", "bevy_log", "default_font", "png", "x11", "wayland"] }
+bevy = { workspace = true, features = ["ui", "png"] }
 bevy_brp_extras = { workspace = true, optional = true }
