@@ -37,3 +37,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+
+  enet-interop:
+    name: ENet interop (C ENet 1.3.6, Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: enet-interop
+      # Only builds puyovs-net (no Bevy) and a small C peer, so it stays quick.
+      - run: crates/puyovs-net/tests/enet-interop/run.sh
