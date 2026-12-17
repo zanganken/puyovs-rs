@@ -1,6 +1,6 @@
 # Legacy replay fixtures
 
-15 Legacy Client `.rvs` v3 replays for the replay conformance tests that run in CI. They were picked from a local corpus of 10,855 community replays to cover each kind found there. The full corpus is never committed, because it contains player names. See [Collect a corpus of legacy replays](https://github.com/zanganken/puyovs-3/issues/12).
+15 Legacy Client `.rvs` v3 replays for the replay conformance tests that run in CI. They were picked from a local corpus of 10,855 community replays to cover each kind found there. The full corpus is never committed, because it contains player names. See [Collect a corpus of legacy replays](https://github.com/zanganken/puyovs-rs/issues/12).
 
 ## What was changed
 
