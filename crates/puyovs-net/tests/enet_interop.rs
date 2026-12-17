@@ -51,7 +51,11 @@ fn exchange(transport: &mut dyn Transport, mut peer: Option<PeerId>) {
     ];
     let mut bye_sent = false;
     loop {
-        assert!(Instant::now() < deadline, "timed out; got {} packets", got.len());
+        assert!(
+            Instant::now() < deadline,
+            "timed out; got {} packets",
+            got.len()
+        );
         let Some(event) = transport.poll().expect("poll the transport") else {
             std::thread::sleep(Duration::from_millis(2));
             continue;
@@ -84,7 +88,10 @@ fn exchange(transport: &mut dyn Transport, mut peer: Option<PeerId>) {
             }
             TransportEvent::Disconnected(p) => {
                 assert_eq!(Some(p), peer);
-                assert!(bye_sent, "the C peer disconnected before the exchange finished");
+                assert!(
+                    bye_sent,
+                    "the C peer disconnected before the exchange finished"
+                );
                 return;
             }
         }
