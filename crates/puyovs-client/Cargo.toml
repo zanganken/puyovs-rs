@@ -16,3 +16,6 @@ brp = ["dep:bevy_brp_extras", "bevy/bevy_remote"]
 puyovs-core = { path = "../puyovs-core" }
 bevy = { workspace = true, features = ["ui", "png"] }
 bevy_brp_extras = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = "3"

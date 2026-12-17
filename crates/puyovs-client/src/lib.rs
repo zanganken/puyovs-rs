@@ -2,6 +2,8 @@
 
 use bevy::prelude::*;
 
+pub mod content;
+
 /// Text shown in the window: the app's own semver, from the workspace.
 pub fn version_label() -> String {
     format!("PuyoVS {}", puyovs_core::VERSION)
@@ -30,7 +32,10 @@ pub struct ClientPlugin;
 
 impl Plugin for ClientPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_version_label);
+        app.add_systems(
+            Startup,
+            (spawn_version_label, content::insert_builtin_content),
+        );
     }
 }
 
@@ -67,6 +72,18 @@ mod tests {
     #[test]
     fn label_shows_workspace_semver() {
         assert_eq!(version_label(), "PuyoVS 0.1.0");
+    }
+
+    #[test]
+    fn plugin_starts_without_the_built_in_content_folder() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(ClientPlugin);
+        app.update();
+        assert!(
+            app.world()
+                .get_resource::<content::BuiltinContentFolder>()
+                .is_some()
+        );
     }
 
     #[test]
