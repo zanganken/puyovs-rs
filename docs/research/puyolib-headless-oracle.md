@@ -1,6 +1,6 @@
 # Can Legacy Puyolib run headless as a differential test oracle?
 
-Research for [issue 13](https://github.com/zanganken/puyovs-3/issues/13). Source: `puyonexus/puyovs` (GPL-3.0), local checkout at commit `13b628cbd8b65126743c165ed37dbb26929f4f39`. All paths below are relative to that repo; `Puyolib/` is the game logic, `Client/` is the Qt frontend, `ClientNG/` is an unfinished SDL frontend. Line numbers refer to that commit.
+Research for [issue 13](https://github.com/zanganken/puyovs-rs/issues/13). Source: `puyonexus/puyovs` (GPL-3.0), local checkout at commit `13b628cbd8b65126743c165ed37dbb26929f4f39`. All paths below are relative to that repo; `Puyolib/` is the game logic, `Client/` is the Qt frontend, `ClientNG/` is an unfinished SDL frontend. Line numbers refer to that commit.
 
 ## Verdict
 
