@@ -15,3 +15,6 @@ puyovs-rs.code-workspace
 /prototype/ui/Data
 /prototype/ui/screens-user/
 target/
+
+# built-in Content Folder: Legacy default assets fetched by `cargo xtask fetch-assets` (ADR 0006; upstream's, never committed)
+/builtin-content/

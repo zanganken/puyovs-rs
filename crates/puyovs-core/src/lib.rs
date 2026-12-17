@@ -3,6 +3,10 @@
 /// The app's semver, shared by every crate through the workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Folder name of the read-only built-in Content Folder: the Legacy defaults
+/// fetched by `cargo xtask fetch-assets` (ADR 0006). Never committed.
+pub const BUILTIN_CONTENT_DIR: &str = "builtin-content";
+
 #[cfg(test)]
 mod tests {
     #[test]
