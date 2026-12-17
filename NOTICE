@@ -1,0 +1,22 @@
+PuyoVS Rust Client: third-party notice
+
+The Rust Client's own source code is licensed under GPL-3.0-only (see LICENSE.md).
+
+The Legacy default assets are NOT covered by that licence. They are the "Default"
+puyo skin (Puyo/Default.png), the "Forest" background, the "Default" sound set
+and most of "Data/" (the shared HUD, menu, Fever and character-select images and
+the lobby images and sounds). They are copied unmodified from the open-source
+PuyoVS project, https://github.com/puyonexus/puyovs, at the pinned commit
+13b628c, by `cargo xtask fetch-assets`.
+
+  - They are upstream's. That repository carries no licence, copyright or
+    provenance statement for them (its LICENSE.md covers the code).
+  - They are unlicensed as far as this project knows, and some look derived from
+    SEGA's Puyo Puyo. "Puyo Puyo" is a registered trademark of SEGA CORPORATION.
+    PuyoVS is not endorsed by or related to SEGA.
+  - They are outside GPL-3.0 and no rights to them are granted here.
+  - They are never committed to this repository. Release builds redistribute
+    them as a known and accepted risk (docs/adr/0006).
+
+Not fetched, and not part of any build: arial.ttf (Microsoft's proprietary
+font), the .ico files, Lobby/Settings.json and the Language/ translations.
