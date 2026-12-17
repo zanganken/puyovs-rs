@@ -1,6 +1,6 @@
 # Task: Build 31 with Rust Advertisements on subchannel 82
 
-Artifacts for [issue 25](https://github.com/zanganken/puyovs-3/issues/25). Throwaway branch cut from `task/23-b31-live-test`, never merged.
+Artifacts for [issue 25](https://github.com/zanganken/puyovs-rs/issues/25). Throwaway branch cut from `task/23-b31-live-test`, never merged.
 
 - `pvs_wire.py`: the task 23 harness, with an `--advertise` option added to `proxy` mode. For each named account, the proxy plays the Rust Client's side of [ADR 0007](../../adr/0007-rust-advertisement-on-a-rust-only-subchannel.md). It sends `rs|1` as `PT_MESCHANNELPEER` on subchannel 82, using that client's own id: to every other peer in a join reply, and to each peer that joins later. Typing `adv <name> [chan-substring]` on stdin re-sends to every peer in that client's channels, `who` prints the tracked channels and statuses, and `note <text>` writes a marker line to the log. The log tags each injected message `ADV[...]`, with the sender and receiver status at send time, and tags each delivery the server relays `RS-RECV`. Anything a Build 31 client sends on subchannel 82 by itself is tagged `SUB82-FROM-CLIENT`.
 
