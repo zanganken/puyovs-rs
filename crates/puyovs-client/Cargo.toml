@@ -14,5 +14,10 @@ brp = ["dep:bevy_brp_extras", "bevy/bevy_remote"]
 
 [dependencies]
 puyovs-core = { path = "../puyovs-core" }
-bevy = { workspace = true, features = ["ui", "png"] }
+bevy = { workspace = true, features = ["ui", "png", "system_font_discovery", "complex_script_segmentation"] }
 bevy_brp_extras = { workspace = true, optional = true }
+
+# Feature-unification only: makes Parley's system font discovery dlopen
+# libfontconfig at runtime, so building needs no libfontconfig-dev package.
+[target.'cfg(target_os = "linux")'.dependencies]
+fontique = { version = "0.11.1", default-features = false, features = ["fontconfig-dlopen"] }

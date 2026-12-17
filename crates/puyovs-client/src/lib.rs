@@ -2,6 +2,8 @@
 
 use bevy::prelude::*;
 
+pub mod font_spike;
+
 /// Text shown in the window: the app's own semver, from the workspace.
 pub fn version_label() -> String {
     format!("PuyoVS {}", puyovs_core::VERSION)

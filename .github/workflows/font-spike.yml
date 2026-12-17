@@ -1,0 +1,71 @@
+name: Font spike screenshots
+
+# Spike #36: render the mixed-script line on stock Windows and macOS runners and
+# upload a screenshot per OS. Independent of the test jobs in ci.yml.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  screenshot:
+    name: font screenshot (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the font spike (debug)
+        run: cargo build -p puyovs-client --example font_spike
+      - name: Run, screenshot over BRP, shut down
+        env:
+          # No GPU on the runners: Windows falls back to WARP through DX12.
+          WGPU_BACKEND: ${{ runner.os == 'Windows' && 'dx12' || '' }}
+        run: |
+          set -u
+          out="font-spike-${{ runner.os }}.png"
+          bin=target/debug/examples/font_spike
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" > client.log 2>&1 &
+          pid=$!
+          rpc() { curl -s -m 20 localhost:15702 -H 'content-type: application/json' -d "$1"; }
+          ready=0
+          for i in $(seq 1 60); do
+            if rpc '{"jsonrpc":"2.0","id":1,"method":"rpc.discover"}' | grep -q result; then ready=1; break; fi
+            kill -0 $pid 2>/dev/null || break
+            sleep 2
+          done
+          if [ $ready != 1 ]; then
+            echo "::error::FONT SPIKE: client never answered BRP (failed to start or render)"
+            cat client.log; exit 1
+          fi
+          sleep 5   # let the first frames and font fallback settle
+          res=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"brp_extras/screenshot\",\"params\":{\"path\":\"$PWD/$out\"}}")
+          echo "screenshot response: $res"
+          sleep 3
+          rpc '{"jsonrpc":"2.0","id":3,"method":"brp_extras/shutdown"}' || true
+          sleep 3
+          if [ ! -s "$out" ]; then
+            echo "::error::FONT SPIKE: no screenshot was produced"
+            cat client.log; exit 1
+          fi
+          ls -la "$out"
+      - name: Client log
+        if: always()
+        run: cat client.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: font-spike-${{ runner.os }}
+          path: font-spike-${{ runner.os }}.png
+          if-no-files-found: error
