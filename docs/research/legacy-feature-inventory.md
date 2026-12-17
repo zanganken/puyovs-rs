@@ -1,6 +1,6 @@
 # Legacy Client feature inventory
 
-Ticket: zanganken/puyovs-3#5. Source: https://github.com/puyonexus/puyovs (cloned at `master`, last commit 2026-05-17). All paths are relative to that repo. Nothing was built or run.
+Ticket: zanganken/puyovs-rs#5. Source: https://github.com/puyonexus/puyovs (cloned at `master`, last commit 2026-05-17). All paths are relative to that repo. Nothing was built or run.
 
 Scope legend: **[IN]** = in scope for the Rust Client. **[OUT]** = out of scope (legacy settings import, level editors/tools, server work). **[N/A]** = legacy plumbing the port need not copy.
 
