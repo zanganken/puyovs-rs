@@ -1,6 +1,6 @@
 # Task 26: does Build 31's Fever attack diverge from SSE maths?
 
-Ticket: [Test whether Build 31's Fever attack diverges from SSE maths for feverPower 192](https://github.com/zanganken/puyovs-3/issues/26).
+Ticket: [Test whether Build 31's Fever attack diverges from SSE maths for feverPower 192](https://github.com/zanganken/puyovs-rs/issues/26).
 
 **Answer: yes.** For every `feverPower` that isn't a multiple of 100 that was tried, Build 31 sometimes computes `m_eq` 1 lower than the Legacy Source's `f32` chain. Rust gets Build 31's result by evaluating the formula in `f64`. The live check (step 2 of the ticket) was skipped, because the static check settles it (see "Residual risk").
 

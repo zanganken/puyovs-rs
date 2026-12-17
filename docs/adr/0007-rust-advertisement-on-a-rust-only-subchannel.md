@@ -11,7 +11,7 @@ A Rust Client sends its Rust Advertisement:
 
 Each pair of peers is then covered in both directions, whoever joins first. There is no acknowledgement or retry: ENet delivers reliably. All later Rust-only messages use the same subchannel, and Rust Clients ignore keywords they don't know, so new messages can be added without breaking older Rust Clients.
 
-Build 31 is closed source, so this was tested live on a local copy of the server: Build 31 drops these messages in the lobby, between players mid-Match and between Matches, to and from a Spectator, and from a peer still at status 0, and the server relays them unchanged ([Test Build 31 with Rust Advertisements on subchannel 82](https://github.com/zanganken/puyovs-3/issues/25)).
+Build 31 is closed source, so this was tested live on a local copy of the server: Build 31 drops these messages in the lobby, between players mid-Match and between Matches, to and from a Spectator, and from a peer still at status 0, and the server relays them unchanged ([Test Build 31 with Rust Advertisements on subchannel 82](https://github.com/zanganken/puyovs-rs/issues/25)).
 
 ## Considered Options
 
