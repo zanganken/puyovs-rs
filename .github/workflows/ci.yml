@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    paths-ignore: ['**/*.md', 'docs/**', '.github/workflows/font-spike.yml']
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**', '.github/workflows/font-spike.yml']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

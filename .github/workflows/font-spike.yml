@@ -1,10 +1,15 @@
 name: Font spike screenshots
 
 # Spike #36: render the mixed-script line on stock Windows and macOS runners and
-# upload a screenshot per OS. Independent of the test jobs in ci.yml.
+# upload a screenshot. Independent of the test jobs in ci.yml.
+# macOS is deliberately absent: hosted macOS runners (macos-15, "Apple M1 (Virtual)")
+# expose no Metal adapter, so Bevy panics with "Unable to find a GPU!". Check macOS
+# by hand: cargo run -p puyovs-client --example font_spike.
 on:
   push:
+    paths: ['.github/workflows/font-spike.yml', 'crates/puyovs-client/**', 'Cargo.lock']
   pull_request:
+    paths: ['.github/workflows/font-spike.yml', 'crates/puyovs-client/**', 'Cargo.lock']
   workflow_dispatch:
 
 concurrency:
@@ -21,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-14, macos-15]
+        os: [windows-latest]
     defaults:
       run:
         shell: bash
