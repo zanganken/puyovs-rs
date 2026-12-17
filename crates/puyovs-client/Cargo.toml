@@ -1,0 +1,18 @@
+[package]
+name = "puyovs-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["brp"]
+# Bevy Remote Protocol + bevy_brp_extras. Only ever active in debug builds
+# (see `debug_tools`); release/dist builds also pass --no-default-features.
+brp = ["dep:bevy_brp_extras", "bevy/bevy_remote"]
+
+[dependencies]
+puyovs-core = { path = "../puyovs-core" }
+bevy = { workspace = true, features = ["bevy_winit", "bevy_window", "bevy_render", "bevy_core_pipeline", "bevy_ui", "bevy_text", "bevy_log", "default_font", "png", "x11", "wayland"] }
+bevy_brp_extras = { workspace = true, optional = true }

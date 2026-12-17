@@ -14,3 +14,4 @@ puyovs-rs.code-workspace
 /prototype/ui/user
 /prototype/ui/Data
 /prototype/ui/screens-user/
+target/
