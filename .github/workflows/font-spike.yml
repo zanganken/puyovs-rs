@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-14, macos-15]
     defaults:
       run:
         shell: bash
@@ -39,7 +39,7 @@ jobs:
           WGPU_BACKEND: ${{ runner.os == 'Windows' && 'dx12' || '' }}
         run: |
           set -u
-          out="font-spike-${{ runner.os }}.png"
+          out="font-spike-${{ matrix.os }}.png"
           bin=target/debug/examples/font_spike
           [ -f "$bin.exe" ] && bin="$bin.exe"
           "$bin" > client.log 2>&1 &
@@ -56,7 +56,7 @@ jobs:
             cat client.log; exit 1
           fi
           sleep 5   # let the first frames and font fallback settle
-          res=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"brp_extras/screenshot\",\"params\":{\"path\":\"$PWD/$out\"}}")
+          res=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"brp_extras/screenshot\",\"params\":{\"path\":\"$out\"}}")
           echo "screenshot response: $res"
           sleep 3
           rpc '{"jsonrpc":"2.0","id":3,"method":"brp_extras/shutdown"}' || true
@@ -72,6 +72,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: font-spike-${{ runner.os }}
-          path: font-spike-${{ runner.os }}.png
+          name: font-spike-${{ matrix.os }}
+          path: font-spike-${{ matrix.os }}.png
           if-no-files-found: error
