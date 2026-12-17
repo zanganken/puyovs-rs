@@ -29,7 +29,7 @@ One named folder of **User Content**: a puyo skin, a background, a sound set or 
 _Avoid_: pack, theme, skin (for anything but puyo skins)
 
 **Content Folder**:
-A folder the **Rust Client** reads **User Content** from in place, such as its own `User/` folder or one the player added.
+A folder the **Rust Client** reads **User Content** from in place: the read-only built-in one holding the shipped defaults, the player's own `User/` folder, or one the player added.
 _Avoid_: library, mod folder, import
 
 **Character Slot**:
