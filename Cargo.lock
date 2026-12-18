@@ -4684,6 +4684,9 @@ dependencies = [
 [[package]]
 name = "puyovs-core"
 version = "0.1.0"
+dependencies = [
+ "flate2",
+]
 
 [[package]]
 name = "puyovs-net"
