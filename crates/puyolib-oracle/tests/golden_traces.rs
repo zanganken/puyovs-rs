@@ -30,10 +30,14 @@ fn trace(name: &str) -> Trace {
     load(&path)
 }
 
-const TRACES: [&str; 5] = [
+const TRACES: [&str; 9] = [
+    "efvs-custom-options",
     "efvs-default",
+    "fever-custom-options",
     "fever-default",
+    "fever15-custom-options",
     "fever15-default",
+    "tsu-custom-colours",
     "tsu-custom-options",
     "tsu-default",
 ];
@@ -57,16 +61,20 @@ macro_rules! trace_tests {
 }
 
 trace_tests! {
+    efvs_custom_options => "efvs-custom-options",
     efvs_default => "efvs-default",
+    fever_custom_options => "fever-custom-options",
     fever_default => "fever-default",
+    fever15_custom_options => "fever15-custom-options",
     fever15_default => "fever15-default",
+    tsu_custom_colours => "tsu-custom-colours",
     tsu_custom_options => "tsu-custom-options",
     tsu_default => "tsu-default",
 }
 
 #[test]
 fn the_tsu_traces_cover_garbage_and_forgiveness() {
-    for name in ["tsu-default", "tsu-custom-options"] {
+    for name in ["tsu-default", "tsu-custom-options", "tsu-custom-colours"] {
         let t = trace(name);
         let sent = |prefix: &str| {
             t.ticks
@@ -108,6 +116,31 @@ fn the_fever_traces_cover_fevers_offsets_and_every_shape() {
             .filter(|(s, m)| *s == 0 && m.starts_with("p|"))
             .count();
         assert!(placed >= 16, "{name}: only {placed} pieces");
+    }
+}
+
+#[test]
+fn every_online_rule_set_has_a_custom_options_trace() {
+    for rule_set in ["tsu", "fever", "fever15", "efvs"] {
+        let custom = TRACES.iter().map(|n| (n, trace(n))).find(|(_, t)| {
+            let o = t.header.options;
+            t.header.rule_set == rule_set
+                && o.margin_time != 192
+                && o.required_chain > 0
+                && (rule_set == "tsu" || o.fever_power != 100)
+        });
+        assert!(custom.is_some(), "{rule_set}: no custom room options");
+    }
+    // Fixed colours other than the default 4, in each Rule Set.
+    for rule_set in ["tsu", "fever", "fever15", "efvs"] {
+        assert!(
+            TRACES
+                .iter()
+                .map(|n| trace(n))
+                .any(|t| t.header.rule_set == rule_set
+                    && t.header.seats.iter().all(|s| s.colors != 4)),
+            "{rule_set}: only 4 colours"
+        );
     }
 }
 
