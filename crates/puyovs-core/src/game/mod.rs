@@ -106,6 +106,11 @@ impl Buttons {
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
+
+    /// These Buttons with `other` released.
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
 }
 
 impl BitOr for Buttons {
@@ -123,6 +128,11 @@ pub enum Driver {
     /// Played on another client and re-simulated here from the
     /// [`GameMessage`]s that client sends, given to [`TickInput::receive`].
     Remote,
+    /// Played back from a recording made on this Seat's own client: the
+    /// recorded Buttons steer the piece, but it is placed only by the
+    /// recorded `p` given to [`TickInput::receive`]. Everything else is
+    /// simulated as for a Local Seat.
+    Replayed,
 }
 
 /// One Seat of a [`MatchSetup`].
@@ -153,6 +163,16 @@ impl SeatSetup {
         Self {
             peer_id,
             driver: Driver::Remote,
+            ..Self::local()
+        }
+    }
+
+    /// A Replayed Seat recorded by the peer `peer_id`, with Legacy's
+    /// defaults.
+    pub fn replayed(peer_id: u32) -> Self {
+        Self {
+            peer_id,
+            driver: Driver::Replayed,
             ..Self::local()
         }
     }
@@ -227,14 +247,15 @@ impl TickInput {
         self
     }
 
-    /// `message` arrived from the peer playing Remote Seat `seat`.
+    /// `message` arrived from the peer playing Remote Seat `seat`, or was
+    /// recorded for Replayed Seat `seat`.
     pub fn receive(mut self, seat: usize, message: GameMessage) -> Self {
         self.received.push((seat, Incoming::Message(message)));
         self
     }
 
     /// The game-channel text `text` arrived from the peer playing Remote
-    /// Seat `seat`. Text that does not parse is still queued and read the
+    /// Seat `seat` (or was recorded for Replayed Seat `seat`). Text that does not parse is still queued and read the
     /// way Legacy reads it, with a [`Diagnostic`].
     pub fn receive_text(mut self, seat: usize, text: &str) -> Self {
         self.received.push((seat, Incoming::Text(text.to_owned())));
@@ -424,6 +445,7 @@ impl Match {
                 &mut out,
             );
         }
+        seat::age(&mut self.seats);
         self.tick += 1;
         out
     }
