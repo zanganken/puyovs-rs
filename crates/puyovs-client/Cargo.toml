@@ -14,7 +14,21 @@ brp = ["dep:bevy_brp_extras", "bevy/bevy_remote"]
 
 [dependencies]
 puyovs-core = { path = "../puyovs-core" }
-bevy = { workspace = true, features = ["ui", "png", "system_font_discovery", "complex_script_segmentation"] }
+# Bevy's `ui` profile is deliberately not used: it also pulls in scene/world
+# serialization, gizmos, meshes, mesh and sprite picking, animation, webgl2,
+# sysinfo, bevy_audio (the client uses bevy_kira_audio), bevy_clipboard,
+# custom_cursor, default_font and bevy_ui_widgets, none of which the client uses.
+# Features are listed explicitly instead, so a ticket that needs one of those
+# (e.g. #52 for clipboard/ui_widgets) must add it here by name.
+bevy = { workspace = true, features = [
+    # app and platform
+    "std", "multi_threaded", "async_executor", "bevy_asset", "bevy_log", "bevy_state",
+    "reflect_auto_register", "bevy_window", "bevy_winit", "x11", "wayland", "bevy_gilrs",
+    # rendering and UI
+    "bevy_camera", "bevy_color", "bevy_image", "bevy_shader", "bevy_render", "bevy_core_pipeline",
+    "bevy_text", "bevy_input_focus", "bevy_ui", "bevy_ui_render", "ui_picking",
+    "png", "system_font_discovery", "complex_script_segmentation",
+] }
 bevy_brp_extras = { workspace = true, optional = true }
 
 # Feature-unification only: makes Parley's system font discovery dlopen
