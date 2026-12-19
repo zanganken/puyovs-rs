@@ -102,7 +102,8 @@ fn each_seat_catches_up_at_its_next_placement_or_garbage_message() {
     // last the other Seat's garbage is only best effort.
     for (rebuilt, exact) in [(3120, true), (3180, true), (3640, false)] {
         let mut m = rebuilt_at(&example, rebuilt);
-        let expected = [0, 1].map(|seat| Some(next_sent(&example, seat, rebuilt, &['p', 'g', 'n'])));
+        let expected =
+            [0, 1].map(|seat| Some(next_sent(&example, seat, rebuilt, &['p', 'g', 'n'])));
 
         let mut caught_up = [None, None];
         let mut snapshots = Vec::new();
@@ -137,5 +138,110 @@ fn each_seat_catches_up_at_its_next_placement_or_garbage_message() {
             .cloned()
             .collect();
         assert_eq!(snapshots, legacy, "rebuilt at {rebuilt}");
+    }
+}
+
+#[test]
+fn a_snapshot_rebuilds_only_a_remote_seat() {
+    use puyovs_core::game::{MatchSetup, RoomOptions, RuleSetKind, SeatSetup, SnapshotError};
+    let example = legacy_spectate_example();
+    let snapshot = legacy_snapshot(&example, 3120, 0);
+    let mut m = Match::new(MatchSetup {
+        rule_set: RuleSetKind::Tsu,
+        options: RoomOptions::default(),
+        seed: 5,
+        seats: vec![SeatSetup::local(), SeatSetup::remote(2)],
+    });
+    assert_eq!(m.rebuild_seat(0, &snapshot), Err(SnapshotError::NotRemote));
+    assert_eq!(m.rebuild_seat(2, &snapshot), Err(SnapshotError::NoSuchSeat));
+    assert!(!m.view().seat(0).catching_up());
+    assert_eq!(m.rebuild_seat(1, &snapshot), Ok(()));
+    assert!(m.view().seat(1).catching_up());
+}
+
+#[test]
+fn malformed_snapshots_never_panic() {
+    let example = legacy_spectate_example();
+    let base = legacy_snapshot(&example, 3120, 0);
+    let fields = [
+        String::new(),
+        "9".repeat(600),
+        "6".repeat(600),
+        "1é2\u{0}x-3".repeat(40),
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000555555".into(),
+    ];
+    let numbers = [i32::MIN, -1, 0, 1, 7, 1000, i32::MAX];
+    let mut snapshots = Vec::new();
+    for phase in (-3..=70).chain([i32::MIN, i32::MAX]) {
+        for &v in &numbers {
+            snapshots.push(SpectateState {
+                phase,
+                field: fields[(phase.unsigned_abs() as usize) % fields.len()].clone(),
+                fever_mode: v,
+                fever_field: fields[0].clone(),
+                fever_count: v,
+                seed: v,
+                fever_rng_called: v,
+                turns: v,
+                colors: v,
+                margin_timer: v,
+                chain: v,
+                current_fever_chain: v,
+                normal_garbage_queue: v,
+                predicted_chain: v,
+                all_clear: v,
+            });
+        }
+    }
+    snapshots.push(base);
+    for snapshot in &snapshots {
+        let mut m = seed5_match_with_seed(0);
+        m.rebuild_seat(0, snapshot).expect("Remote Seat");
+        m.rebuild_seat(1, snapshot).expect("Remote Seat");
+        // Play on: the Seats get pieces, garbage and a loss, sense or not.
+        for t in 0..400 {
+            let mut input = TickInput::new();
+            if t % 40 == 0 {
+                for seat in 0..2 {
+                    input = input
+                        .receive_text(seat, "p|0|1|0|2|11|2|12|-10|-10|-10|-10|10|0|99|2|0")
+                        .receive_text(seat, "g|40")
+                        .receive_text(seat, "n");
+                }
+            }
+            if t == 300 {
+                input = input.receive_text(1, "l");
+            }
+            m.tick(input);
+            for seat in 0..2 {
+                let text = GameMessage::Spectate(Box::new(m.snapshot(seat).unwrap())).to_text();
+                assert!(GameMessage::parse(&text).is_ok(), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn garbled_snapshot_texts_never_panic() {
+    let example = legacy_spectate_example();
+    let (.., text) = &example.snapshots[0];
+    let mut texts: Vec<String> = (0..text.len()).map(|n| text[..n].to_owned()).collect();
+    for (i, _) in text.char_indices() {
+        for c in ['|', ' ', '-', 'x', '9', 'é'] {
+            let mut t = text.clone();
+            t.replace_range(i..i + 1, &c.to_string());
+            texts.push(t);
+        }
+    }
+    texts.push(format!("{text}{text}"));
+    texts.push(text.replace('|', "||"));
+    for t in &texts {
+        if let Ok(GameMessage::Spectate(s)) = GameMessage::parse(t) {
+            let mut m = seed5_match_with_seed(0);
+            m.rebuild_seat(0, &s).expect("Remote Seat");
+            for _ in 0..10 {
+                m.tick(TickInput::new());
+            }
+        }
     }
 }

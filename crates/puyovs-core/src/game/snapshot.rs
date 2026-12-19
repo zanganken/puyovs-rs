@@ -12,6 +12,12 @@ use crate::message::SpectateState;
 /// Rule Set.
 const FEVER_CHAIN_START: i32 = 5;
 
+/// Bounds for a rebuilt Seat's counters, far past anything a real Match
+/// reaches, so that no later arithmetic on them can overflow.
+const MAX_CHAIN: i32 = 99;
+const MAX_GARBAGE: i32 = 1 << 20;
+const MAX_MARGIN_TIMER: i32 = 1 << 30;
+
 impl Match {
     /// Legacy Rule `spectate-snapshot-format`: the `spectate|` snapshot of
     /// Seat `seat`, which a player sends a peer that joins the Room
@@ -87,7 +93,11 @@ impl Match {
         seat: usize,
         snapshot: &SpectateState,
     ) -> Result<(), SnapshotError> {
-        let setup = self.setup.seats.get(seat).ok_or(SnapshotError::NoSuchSeat)?;
+        let setup = self
+            .setup
+            .seats
+            .get(seat)
+            .ok_or(SnapshotError::NoSuchSeat)?;
         if setup.driver != Driver::Remote {
             return Err(SnapshotError::NotRemote);
         }
@@ -127,11 +137,15 @@ impl Match {
                 Phase::WinIdle
             }
         };
-        s.margin_timer = snapshot.margin_timer;
-        s.chain = snapshot.chain.max(0) as u32;
-        s.predicted_chain = snapshot.predicted_chain.max(0) as u32;
+        s.margin_timer = snapshot
+            .margin_timer
+            .clamp(-MAX_MARGIN_TIMER, MAX_MARGIN_TIMER);
+        s.chain = snapshot.chain.clamp(0, MAX_CHAIN) as u32;
+        s.predicted_chain = snapshot.predicted_chain.clamp(0, MAX_CHAIN) as u32;
         s.all_clear = snapshot.all_clear != 0;
-        s.garbage.gq = snapshot.normal_garbage_queue;
+        s.garbage.gq = snapshot
+            .normal_garbage_queue
+            .clamp(-MAX_GARBAGE, MAX_GARBAGE);
         s.inbox = std::mem::take(&mut self.seats[seat].inbox);
         s.catching_up = true;
         s.score_unknown = true;
@@ -181,7 +195,11 @@ impl Resume {
 /// Dealing a pair draws twice from a 256-entry pool, so the coming pieces
 /// repeat every 128 pairs once the first two (always 3 colours) are gone.
 fn cycle(dealt: u32) -> u32 {
-    if dealt < 2 { dealt } else { 2 + (dealt - 2) % 128 }
+    if dealt < 2 {
+        dealt
+    } else {
+        2 + (dealt - 2) % 128
+    }
 }
 
 /// `Field::setFieldFromString`: one digit per cell from the bottom row up;

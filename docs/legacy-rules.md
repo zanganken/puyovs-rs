@@ -19,6 +19,7 @@ Legacy Source paths are relative to [puyonexus/puyovs](https://github.com/puyone
 | `garbage-drop-cap` | At most 30 garbage puyos (5 rows) fall in one drop. A Local Seat drops the rest on later turns; a Remote Seat whose `g` says more drops 30. | `Puyolib/Field.cpp:1466, 1499` (`dropGarbage`) | `src/game/seat.rs` `MAX_DROP` | `garbage_drop_cap` |
 | `all-clear-draw` | In Tsu, an all clear pays 30 garbage (30 times the target point) with the first link of the next chain, on top of any score carried over, and draws nothing from the piece stream: the coming pieces are those the seed deals anyway. The Fever Rule Sets do draw a fever chain type from the piece stream (`Puyolib/Player.cpp:1969`); that half joins this row with them. | `Puyolib/RuleSet/RuleSet.cpp:1132-1140` (`TsuOnlineRuleSet::onAllClearPop`), `Puyolib/Field.cpp:1258-1261` | `src/game/seat.rs` `Seat::all_clear_bonus` | `all_clear_draw` |
 | `lowest-id-seed` | The Match seed is the proposal of the active Seat with the lowest peer id, but the scan starts from Seat 0 whether or not it is active, so an inactive Seat 0 with the lowest id still supplies the seed. | `Puyolib/Game.cpp:853-872` (`resetPlayers`) | `src/game/mod.rs` `agreed_seed` | `lowest_id_seed` |
+| `spectate-snapshot-format` | A player sends a joining peer a `spectate\|` snapshot of its Seat with 15 fields: Phase, board, fever mode, fever board, fever count, seed, fever draws, turns, colours, margin timer, chain, fever chain amount, normal garbage queue, predicted chain, all clear. Legacy's reader expects 16, with a fever garbage queue before the predicted chain, so a Legacy peer reads the predicted chain as that queue and the all clear as the predicted chain. A board is one digit per cell from the bottom row up (0 empty, colour + 1, 6 nuisance), trailing empty cells trimmed, except that an empty board keeps all 90. The Rust Client reads the 15 fields in the order they are written. | `Puyolib/Game.cpp:1045-1072` (`sendUpdate`), `Puyolib/Player.cpp:2482-2504` (`getUpdate`), `Puyolib/Field.cpp:1615-1640` (`getFieldString`) | `src/game/snapshot.rs` `Match::snapshot` | `spectate_snapshot_format` |
 
 ## Not yet in the register
 
@@ -26,7 +27,6 @@ The spec names these Legacy Rules too. Each joins the register, with its test, i
 
 - `fever-chain-type-collapse`;
 - character-dependent fever damage and drop shapes;
-- `spectate-snapshot-format`;
 - the Fever attack in `f64`, and the x87 Mersenne Twister draw. Tsu's garbage columns already use the x87 draw (`src/game/rng.rs` `MersenneTwister::draw`); its row and test come with the Fever Rule Sets.
 
 `own-piece-orientation` covers doublets only, because the Tsu Rule Set deals nothing else. The triplet, quadruplet and big conventions (`Puyolib/Field.cpp:760-796`) join it with the Fever Rule Sets, the first that deal those shapes.
