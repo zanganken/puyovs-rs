@@ -94,6 +94,7 @@ Make sure it has exactly this block, updating an existing `## Agwanet skills` bl
 
 - When running `/implement-spec`, invoke the `implement-spec-sizing` skill first and follow it for every subagent launched.
 - When running `/implement-spec`, invoke the `implement-spec-fidelity` skill before the first implementer brief and follow it through to the PR.
+- When running `/implement-spec`, invoke the `implement-spec-progress` skill when creating the integration branch and follow it through to the hand-over.
 - When running `/wayfinder` on a map that has, or is about to get, a `wayfinder:prototype` ticket, invoke the `wayfinder-reference-prototype` skill and follow it to the hand-off.
 - When running `/setup-matt-pocock-skills`, invoke the `issue-tracker-merge-pr` skill before showing the draft of `docs/agents/issue-tracker.md`.
 - When using the `test-audit` skill, invoke the `test-audit-local` skill and use its stand-ins for test-audit's openclaw links and commands.
