@@ -110,7 +110,9 @@ pub enum RoomState {
     /// Spectator waits here for the next Match (`REMATCHING`).
     Rematching,
     /// Every active Seat picks its colours before the Match starts (Legacy
-    /// `Phase::PICKCOLORS`, in Rooms where players choose).
+    /// `Phase::PICKCOLORS`). Only in a Room whose rules ask for it (`colors:0`
+    /// or a `colors` outside 3-5); the default Room and `colors:3`-`5` fix
+    /// the count and go straight to the Match.
     PickingColors,
     /// A Match is on (`PLAYING`, or `SPECTATING` for a Spectator); it stays
     /// on display after its result until the next state.
