@@ -405,6 +405,20 @@ pub struct Diagnostic {
     pub problem: Problem,
 }
 
+/// How far a `g`/`n` [`Problem::Desync`] is from being explained by the
+/// round trip to the peer being off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoundTripMargin {
+    /// Ticks the measured round trip would have to be off for the received
+    /// message to be right.
+    pub ticks: u32,
+    /// For a round trip a spectator measured (each peer's `d` against the
+    /// other Seat's drops): how far the Seat's recent round trips spread,
+    /// in Ticks, from the shortest to the longest. `None` for a round trip
+    /// measured from this client's own drops.
+    pub spectator_spread: Option<u32>,
+}
+
 /// What was wrong, in a [`Diagnostic`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
@@ -414,6 +428,13 @@ pub enum Problem {
     Desync {
         received: GameMessage,
         computed: GameMessage,
+        /// For a `g` or `n` that some change of the measured round trip
+        /// to the peer would make right: how far off it would have to be.
+        /// Whether garbage was forgiven, and how much of it the peer had
+        /// seen come due, hang on when it came due on the peer's client,
+        /// which this client only knows to within a round trip. `None` for
+        /// anything else.
+        round_trip_margin: Option<RoundTripMargin>,
     },
     /// The text is not a valid message. It is queued and read the way
     /// Legacy reads it.

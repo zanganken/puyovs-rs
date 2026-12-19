@@ -48,8 +48,31 @@ cargo xtask conformance --write-baseline      # record the passing files as the 
 cargo xtask conformance --baseline FILE       # use another baseline file
 ```
 
-It runs the files on up to 4 threads and prints the totals (passed, diverged, unsupported, unreadable), then each failure group, largest first, with three example files. Diverged files are grouped by the first diverging field (`kind`, `g.amount`, `p.color1`, a panic is `panic`); unsupported ones by cause. To see the full report for one file, copy it into a temporary directory and run it as a fixture (`conformance::run` and `render_report` produce it).
+It runs the files on up to 4 threads and prints the totals (passed, inconclusive, diverged, unsupported, unreadable), then each failure group, largest first, with three example files. Diverged files are grouped by the first diverging field (`kind`, `g.amount`, `p.color1`, a panic is `panic`); inconclusive ones by reason (`forgiveness`, `drop amount`, see below); unsupported ones by cause. To see the full report for one file, copy it into a temporary directory and run it as a fixture (`conformance::run` and `render_report` produce it).
 
-With a baseline present, the command lists every file that passed in the baseline and does not now, and exits non-zero. Files that already failed, and files that have gone missing, are not regressions. 100% is not expected. `corpus/` is gitignored, and so is the baseline inside it.
+With a baseline present, the command lists every file that passed in the baseline and does not now, and exits non-zero. Files that already failed, files that have gone missing, and files that are now inconclusive are not regressions. 100% is not expected. `corpus/` is gitignored, and so is the baseline inside it.
 
 Use `cargo build --release -p xtask` first for speed: the full corpus takes about 20 seconds in release.
+
+## Latency tolerance and inconclusive results
+
+A peer's `g` or `n` depends on when its garbage came due on its own client, and a recording doesn't hold that time. Legacy forgives a Seat's garbage when none was due as it placed, and a peer only sees a chain end about half a round trip after this client does. So when the harness checks a peer's `g` or `n`, it treats the peer's garbage as due one round trip later than it came due here:
+
+- garbage that came due less than a round trip before the peer's `p` arrived was forgiven, so `n` is right;
+- garbage that came due less than a round trip before the peer's `g` arrived is left out of the amount.
+
+The round trip is measured from each drop played here to the peer's `d` for it. A player recording measures it from its own Seat's `g`/`n`. A spectator recording of two Seats measures each peer's `d` against the other Seat's drops, and a `d` that arrives before its drop counts as a negative round trip. Spectator recordings with more than two Seats measure nothing, and there the harness expects garbage to drop as soon as it is due here. This affects only what the harness expects of a peer's `g` or `n`. What drops is always what the peer's own `g` or `n` says, so the game state is the same with or without it.
+
+The measured round trip is counted in whole Ticks and changes from one drop to the next, so a decision that sits right at the boundary could have gone either way on the peer's client. When the first divergence of a file is such a decision, the file is **inconclusive**, not diverged:
+
+- `forgiveness`: one side has `n` where the other has `g`;
+- `drop amount`: the `g` amounts differ.
+
+Either one counts only if changing the round trip by at most the tolerance makes the recorded message the right one (`conformance::tolerance`):
+
+- For a round trip measured from this client's own drops (player recordings), the tolerance is `ROUND_TRIP_TOLERANCE`, 1 Tick.
+- For a round trip a spectator measured, it is the larger of 1 Tick and the spread (longest minus shortest) of that Seat's last 5 round trips (`SPREAD_WINDOW` in `src/game/seat.rs`). A spectator's round trip spans two peers' connections, and it often jumps by several Ticks, sometimes by tens, from one turn to the next.
+
+The report ends with an `Inconclusive` line that gives the margin and the tolerance in Ticks. An inconclusive fixture still counts as passing in `cargo test`, and a corpus file that turns from passed to inconclusive is not a regression.
+
+The cost is that a real desync inside that window isn't diagnosed: if this client's garbage logic were wrong by exactly the amount a change of the round trip within the tolerance explains, the file would show as inconclusive, not diverged. For player recordings that window is one Tick. For spectator recordings it is as wide as the jitter, so a noisy spectator recording can hide a forgiveness or drop-amount bug several Ticks, sometimes tens of Ticks, from the boundary. On the local corpus, widening the window for spectators moved 53 spectator files from diverged to inconclusive (22 of them at a margin of 2 Ticks, 8 at 9 Ticks or more, up to 23). A desync anywhere after the first divergence isn't diagnosed either, as for any file that fails.

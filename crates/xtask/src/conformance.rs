@@ -19,6 +19,16 @@ use puyovs_core::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Passed,
+    /// The first divergence is a garbage decision too close to the measured
+    /// round trip's boundary to tell (see
+    /// [`conformance::ROUND_TRIP_TOLERANCE`]). Neither a pass nor a failure.
+    Inconclusive {
+        /// `forgiveness` or `drop amount`.
+        reason: String,
+        tick: i32,
+        /// Ticks from the boundary.
+        margin: u32,
+    },
     /// The first diverging field, for example `p.score_val` or `kind`.
     Diverged {
         field: String,
@@ -35,6 +45,7 @@ impl Verdict {
     fn cause(&self) -> Option<(&'static str, String)> {
         match self {
             Self::Passed => None,
+            Self::Inconclusive { reason, .. } => Some(("inconclusive", reason.clone())),
             Self::Diverged { field, .. } => Some(("diverged", field.clone())),
             Self::Unsupported(c) => Some(("unsupported", c.clone())),
             Self::Unreadable(c) => Some(("unreadable", c.clone())),
@@ -56,6 +67,16 @@ pub fn classify(bytes: &[u8], logic: &dyn GameLogic) -> Verdict {
     }));
     match run {
         Ok(Outcome::Passed) => Verdict::Passed,
+        Ok(Outcome::Inconclusive {
+            divergence,
+            reason,
+            margin,
+            ..
+        }) => Verdict::Inconclusive {
+            reason: reason.to_string(),
+            tick: divergence.tick,
+            margin,
+        },
         Ok(Outcome::Diverged { divergence, .. }) => Verdict::Diverged {
             field: divergence.field,
             tick: divergence.tick,
@@ -147,13 +168,16 @@ pub fn write_baseline(results: &[(String, Verdict)]) -> String {
     out
 }
 
-/// Files the baseline lists as passing that no longer pass (a file that has
-/// gone missing is not a regression).
+/// Files the baseline lists as passing that now fail. A file that has gone
+/// missing is not a regression, nor is one that is now inconclusive: it
+/// could have gone either way.
 pub fn regressions(baseline: &str, results: &[(String, Verdict)]) -> Vec<String> {
     let was: BTreeSet<&str> = baseline.lines().filter(|l| !l.is_empty()).collect();
     results
         .iter()
-        .filter(|(n, v)| *v != Verdict::Passed && was.contains(n.as_str()))
+        .filter(|(n, v)| {
+            !matches!(v, Verdict::Passed | Verdict::Inconclusive { .. }) && was.contains(n.as_str())
+        })
         .map(|(n, _)| n.clone())
         .collect()
 }
@@ -164,9 +188,10 @@ pub fn summary(results: &[(String, Verdict)]) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "{} files: {} passed, {} diverged, {} unsupported, {} unreadable",
+        "{} files: {} passed, {} inconclusive, {} diverged, {} unsupported, {} unreadable",
         results.len(),
         count(|v| *v == Verdict::Passed),
+        count(|v| matches!(v, Verdict::Inconclusive { .. })),
         count(|v| matches!(v, Verdict::Diverged { .. })),
         count(|v| matches!(v, Verdict::Unsupported(_))),
         count(|v| matches!(v, Verdict::Unreadable(_))),
@@ -297,6 +322,44 @@ mod tests {
         assert_eq!(regressions(&baseline, &after), ["b.rvs"]);
     }
 
+    fn jitter() -> Verdict {
+        Verdict::Inconclusive {
+            reason: "forgiveness".into(),
+            tick: 1,
+            margin: 1,
+        }
+    }
+
+    #[test]
+    fn a_pass_that_turns_inconclusive_is_not_a_regression() {
+        let baseline = "a.rvs\nb.rvs\n";
+        let after = vec![
+            ("a.rvs".to_owned(), jitter()),
+            ("b.rvs".to_owned(), v("kind")),
+        ];
+        assert_eq!(regressions(baseline, &after), ["b.rvs"]);
+        // Only passes go into a baseline.
+        assert_eq!(write_baseline(&after), "");
+    }
+
+    #[test]
+    fn summary_counts_inconclusive_files_in_their_own_group() {
+        let r = vec![
+            ("a".to_owned(), Verdict::Passed),
+            ("b".to_owned(), jitter()),
+            ("c".to_owned(), v("kind")),
+        ];
+        let s = summary(&r);
+        assert!(
+            s.starts_with(
+                "3 files: 1 passed, 1 inconclusive, 1 diverged, 0 unsupported, 0 unreadable\n"
+            ),
+            "{s}"
+        );
+        assert!(s.contains("1  inconclusive: forgiveness"), "{s}");
+        assert!(s.contains("1  diverged: kind"), "{s}");
+    }
+
     #[test]
     fn summary_groups_by_field_largest_first() {
         let r = vec![
@@ -309,7 +372,9 @@ mod tests {
         ];
         let s = summary(&r);
         assert!(
-            s.starts_with("6 files: 1 passed, 3 diverged, 1 unsupported, 1 unreadable\n"),
+            s.starts_with(
+                "6 files: 1 passed, 0 inconclusive, 3 diverged, 1 unsupported, 1 unreadable\n"
+            ),
             "{s}"
         );
         assert!(s.find("2  diverged: g.amount").unwrap() < s.find("1  diverged: kind").unwrap());
