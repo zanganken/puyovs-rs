@@ -30,6 +30,11 @@ scenario tsu-default --seed 5 --cpu-seed 5
 scenario tsu-custom-options --seed 4 --cpu-seed 4 \
 	--target-point 30 --margin-time 16 --required-chain 2 \
 	--characters 0,17 --ids 7,3
+# The Tsu room options the first leaves alone: 5 fixed colours, groups of 3
+# pop, a higher target point and a shorter margin time.
+scenario tsu-custom-colours --seed 1 --cpu-seed 1 \
+	--colors 5 --puyo-to-clear 3 --target-point 120 --margin-time 96 \
+	--characters 8,20 --ids 2,5
 # Fever: Accord (every piece shape) against Rulue (quadruplets and big
 # pieces), with the gauge starting at 6 so that fevers come early.
 scenario fever-default --rule-set fever --seed 1 --cpu-seed 1 \
@@ -37,3 +42,23 @@ scenario fever-default --rule-set fever --seed 1 --cpu-seed 1 \
 # Fever 15th, the same Characters.
 scenario fever15-default --rule-set fever15 --seed 2 --cpu-seed 2 \
 	--target-point 120 --characters 0,17 --initial-fever-count 6
+# Endless Fever VS: every Seat in fever from the first piece, for good. The
+# match outlasts the 99 seconds of fever time it starts with.
+scenario efvs-default --rule-set efvs --seed 6 --cpu-seed 6 \
+	--target-point 120 --characters 0,17
+# Custom room options in the Fever Rule Sets: fixed colours, a puyo-to-clear
+# they ignore (always 4), other target points, margin times and required
+# chains, Fever power above 100 % and other starting gauges (which Endless
+# Fever VS fills anyway), other Characters, and the lower peer id on Seat 2.
+scenario fever-custom-options --rule-set fever --seed 5 --cpu-seed 5 \
+	--target-point 90 --margin-time 64 --required-chain 2 --fever-power 192 \
+	--initial-fever-count 6 --puyo-to-clear 3 --colors 3 \
+	--characters 5,10 --ids 7,3
+scenario fever15-custom-options --rule-set fever15 --seed 8 --cpu-seed 8 \
+	--target-point 90 --margin-time 16 --required-chain 3 --fever-power 150 \
+	--initial-fever-count 5 --puyo-to-clear 6 --colors 3 \
+	--characters 12,0 --ids 4,9
+scenario efvs-custom-options --rule-set efvs --seed 2 --cpu-seed 2 \
+	--target-point 70 --margin-time 32 --required-chain 2 --fever-power 192 \
+	--initial-fever-count 2 --puyo-to-clear 3 --colors 5 \
+	--characters 17,5 --ids 6,2

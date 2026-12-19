@@ -319,12 +319,22 @@ fn replay_player_seeks_to_the_same_match_as_playing_through() {
 }
 
 #[test]
-fn replay_player_reports_what_it_cannot_play_yet() {
-    // Endless Fever VS (#46): the corpus has none, so a Fever replay stands
-    // in for one.
+fn replay_player_reports_what_it_cannot_play() {
+    // An offline Rule Set (9, Excavation): a Fever replay stands in for one.
+    let mut replay = fixture("fever-2p-1");
+    replay.rules.rule_set = 9;
+    assert!(ReplayPlayer::new(&replay).is_err());
+}
+
+#[test]
+fn replay_player_plays_endless_fever_vs() {
+    // The corpus has no Endless Fever VS replay (8), so a Fever one stands
+    // in for it; the golden trace `efvs-default` proves the play itself.
     let mut replay = fixture("fever-2p-1");
     replay.rules.rule_set = 8;
-    assert!(ReplayPlayer::new(&replay).is_err());
+    let mut player = ReplayPlayer::new(&replay).expect("Endless Fever VS is supported");
+    player.tick();
+    assert_eq!(player.view().seat(0).garbage().ready, 270);
 }
 
 /// The peer of Remote Seat 1, confirming each `g`/`n` of Local Seat 0 with

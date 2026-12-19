@@ -9,7 +9,7 @@
 // Puyolib functions to see which Seat sends a message and where the v32
 // floats could disagree with Build 31's x87 ones. Nothing here is shipped.
 //
-// Usage: oracle [--rule-set tsu|fever|fever15] [--seed N] [--cpu-seed N]
+// Usage: oracle [--rule-set tsu|fever|fever15|efvs] [--seed N] [--cpu-seed N]
 //               [--ticks N] [--ids A,B] [--characters A,B] [--colors N]
 //               [--target-point N] [--margin-time N] [--required-chain N]
 //               [--puyo-to-clear N] [--fever-power N]
@@ -424,8 +424,8 @@ Options parse(int argc, char** argv)
 			std::exit(2);
 		}
 	}
-	if (o.ruleSet != "tsu" && o.ruleSet != "fever" && o.ruleSet != "fever15") {
-		std::fprintf(stderr, "--rule-set is tsu, fever or fever15\n");
+	if (o.ruleSet != "tsu" && o.ruleSet != "fever" && o.ruleSet != "fever15" && o.ruleSet != "efvs") {
+		std::fprintf(stderr, "--rule-set is tsu, fever, fever15 or efvs\n");
 		std::exit(2);
 	}
 	if (o.ids.size() != 2 || o.characters.size() != 2) {
@@ -454,6 +454,7 @@ int main(int argc, char** argv)
 	g_fever = opt.ruleSet != "tsu";
 	RuleSetInfo rules(opt.ruleSet == "fever" ? Rules::FEVER_ONLINE
 			: opt.ruleSet == "fever15"     ? Rules::FEVER15_ONLINE
+			: opt.ruleSet == "efvs"        ? Rules::ENDLESSFEVERVS_ONLINE
 										   : Rules::TSU_ONLINE);
 	rules.numPlayers = 2;
 	rules.colors = opt.colors;
@@ -553,13 +554,20 @@ int main(int argc, char** argv)
 			}
 		}
 
-		// Stop a little after someone has lost.
+		// Stop a little after someone has won, or everyone has lost. A
+		// Seat that outlives its opponent wins only once its chain is over
+		// (`checkWinner` in `CHECKALLCLEAR`), which in fever can be long
+		// after the loss.
 		bool finish = false;
 		if (endTimer < 0) {
+			bool won = false;
+			bool allLost = true;
 			for (Player* p : game->m_players) {
-				if (p->m_loseWin != LoseWinState::NOWIN)
-					endTimer = 120;
+				won |= p->m_loseWin == LoseWinState::WIN;
+				allLost &= p->m_loseWin == LoseWinState::LOSE || p->m_loseWin == LoseWinState::LOSEWAIT;
 			}
+			if (won || allLost)
+				endTimer = 120;
 		} else {
 			finish = --endTimer == 0;
 		}

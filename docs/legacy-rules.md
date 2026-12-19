@@ -35,6 +35,17 @@ Legacy Source paths are relative to [puyonexus/puyovs](https://github.com/puyone
 | `fever-timings` | In fever a group pops 10 Ticks after it is found instead of 24, and its garbage animation takes 11 Ticks instead of 21. | `Puyolib/Player.cpp:1982-2009` (`startFever`), `:2137-2150` (`endFever`) | `src/game/seat.rs` `Seat::start_fever` | `fever_timings` in `tests/fever.rs` |
 | `fever-attack-f64` | In fever a link's attack is multiplied by the fever power, which Legacy stores as the float `percent / 100.0f` (192 % is 1.91999996). Build 31 evaluates `units * power * 3 / (divider + 1)` in x87 extended precision; here that is `f64`, so 25 units at 192 % send 47, where the Legacy Source's float steps send 48. | `Puyolib/Player.cpp:1252-1270` (`destroyPuyos`), `Puyolib/Game.cpp:389-390` | `src/legacy_float.rs` `attack` | `fever_attack_f64` in `tests/fever.rs` |
 | `x87-mt-draw` | A Mersenne Twister draw among `n`, `int(n * genrand_real1())`, is `floor(y * n / (2^32 - 1))`, minus 1 when `y > 0` and the division is exact, as Build 31's x87 code gives it. It deals Fever pieces, fever chain types and colours, and Tsu's garbage columns. | `Puyolib/RNG/MersenneTwister.cpp:199-206`, `Puyolib/RNG/LegacyPuyoRng.cpp:14-27`, `Puyolib/Player.cpp:1405-1423` | `src/legacy_float.rs` `mt_draw` | `x87_mt_draw` in `tests/fever.rs` |
+| `endless-fever-vs` | In Endless Fever VS every Seat starts with a full gauge and 270 garbage on its normal tray, plus any colour-pick handicap. The fever starts straight after the get-ready, before the first piece, with 99 seconds of fever time that never run down, so it never ends: no `fe` is ever sent, and the 270 garbage stays on the normal tray. Everything else is Fever 15th's. | `Puyolib/RuleSet/RuleSet.cpp:1699-1930` (`EndlessFeverVsOnlineRuleSet`, `onInit`, `endPhase`), `Puyolib/Player.cpp:2232` (`playFever`), `:1108-1118` (`chooseColor`) | `src/game/seat.rs` `Seat::start_endless_fever` | `endless_fever_vs` in `tests/fever.rs` |
+| `tsu-piece-rng` | In Tsu every Seat's pieces come from the classic Puyo Puyo Tsu colour pools (one each for 3, 4 and 5 colours, read with one shared index), shuffled from the Match seed alone, so all Seats get the same pieces whatever their peer ids. The opening is two 3-colour pairs, then the Seat's colours, and four of one colour stand. | `Puyolib/RNG/ClassicRng.cpp`, `ClassicPool.cpp`, `ClassicPuyoRng.cpp`, `Puyolib/Player.cpp:372-410` (`initNextList`), `Puyolib/RuleSet/RuleSet.cpp:1052` | `src/game/rng.rs` `ClassicPuyoRng` | `tsu_piece_rng` |
+| `tsu-garbage-bag` | In Tsu each garbage puyo takes a column from a bag of the six, refilled at every drop and whenever it runs out: the column at a Mersenne Twister draw among those left (seeded with the Match seed plus the Seat's peer id) swaps with the last, which is removed. | `Puyolib/Player.cpp:1396-1423` (`resetNuisanceDropPattern`, `nuisanceDropPattern`), `Puyolib/Field.cpp:1466-1490` (`dropGarbage`) | `src/game/rng.rs` `NuisanceBag` | `tsu_garbage_bag` |
+| `hidden-rows` | A puyo in the 13th row never links, and the 14th and 15th rows are wiped before every search. A nuisance puyo in the 13th row right above a popped puyo stays. | `Puyolib/Field.cpp:1105-1116, 440-486, 1155-1157` (`searchChain`, `findConnected`) | `src/game/field.rs` `Field::pop_groups` | `hidden_rows` |
+| `lose-check` | A Seat loses when, after its turn and its garbage, a puyo sits in the spawn cell (third column, 12th row), or in the Fever Rule Sets in the cell right of it too. A Local Seat says so with `l`; a Remote Seat then waits for its peer's `l`. | `Puyolib/Player.cpp:1789-1817` (`checkLoser`), `Puyolib/RuleSet/RuleSet.cpp:1213, 1452` (`m_doubleSpawn`) | `src/game/seat.rs` `Seat::check_loser` | `lose_check` |
+| `attacker-deregistration` | An attacker feeds a Seat's incoming garbage until the link that reaches the chain length it predicted when its piece landed; only then, once no other chain feeds that tray, does the garbage come due. | `Puyolib/Player.cpp:1517-1720` (`garbagePhase`, `removeAttacker`, `checkAnyAttacker`), `Puyolib/Field.cpp:503-575` (`predictChain`) | `src/game/seat.rs` `check_any_attacker` | `attacker_deregistration` |
+| `forgive-garbage` | A Seat that places a piece outside fever with no garbage due is forgiven the turn's drop: garbage that comes due during its chain waits for its next turn, and its peers hear `n`. | `Puyolib/Field.cpp:800-806` (`createPuyo`), `:1514-1516` (`dropGarbage`) | `src/game/seat.rs` `create_puyo` | `forgive_garbage` in `crates/puyolib-oracle/tests/golden_traces.rs` |
+| `attack-formula` | A link of at least the required chain sends `units * 3 / (divider + 1)` garbage, where `units` is the score so far over the target point and the divider the number of active Seats when the piece was placed, at least 2 (2 for a Seat alone, and a Remote Seat's comes in its `p`). The score left below a unit carries over; a link short of the required chain throws it away. In Fever a bonus EQ (a piece placed with garbage on the way) adds one garbage to the next link. | `Puyolib/Player.cpp:1236-1276` (`destroyPuyos`), `Puyolib/Field.cpp:694-700, 744-751` (`createPuyo`) | `src/game/seat.rs` `Seat::destroy_puyos` | `attack_formula` |
+| `margin-time` | The target point holds for the margin time, then becomes 3/4 of itself and half of itself in turn every 16 seconds (13 steps at most, never below 1). A Remote Seat takes its peer's margin timer from each `p`, unless it is more than 20 seconds ahead of its own. | `Puyolib/RuleSet/RuleSet.cpp:74-96` (`getTargetFromMargin`), `Puyolib/Player.cpp:690-700`, `Puyolib/Field.cpp:743-747` | `src/game/rules.rs` `Rules::target_at` | `margin_time` |
+| `fever-chain-length` | A fever chain starts at 5 links. After each popped chain in fever the next is one link longer than the chain popped if that reached its length, the same if it fell one short, one shorter if two short and two shorter if more, within 3-15 links; a chain of 3 or more adds half a second per link past 2 while under 30 seconds. | `Puyolib/Player.cpp:2085-2125` (`checkEndFever`), `Puyolib/DropPattern.cpp:616-640` (`getFeverChain`) | `src/game/seat.rs` `Seat::check_end_fever` | `fever_chain_length` in `crates/puyolib-oracle/tests/golden_traces.rs` |
+| `fever-puyo-to-clear` | The Fever Rule Sets always pop groups of 4, whatever the Room's puyo-to-clear option; Tsu honours it. | `Puyolib/RuleSet/RuleSet.cpp:1340, 1602, 1829` (`onInit`) | `src/game/rules.rs` `Rules::resolve` | `fever_puyo_to_clear` |
 | `colour-pick-handicap` | When players choose their colours, pick 0 is 3 colours, 1 is 3 colours and 12 garbage, 2 is 4 colours, 3 is 5 colours and 4 is 5 colours and 12 garbage (`c\|<pick>`). The 12 garbage drops on the Seat's first turn. A Room that fixes the colour count overrides every pick and gives no handicap. The pick is made before the first Tick, so a replay reads it from the recorded `c\|`, which Legacy's replay feed skips. | `Puyolib/Player.cpp:1027-1120` (`chooseColor`), `Puyolib/Game.cpp:399-406` (`setRules`) | `src/game/mod.rs` `SeatSetup::pick_colours` | `colour_pick_handicap` in `tests/room_options.rs` |
 
 ## Not kept
@@ -43,3 +54,41 @@ Legacy behaviours peers could see that the Rust Client changes on purpose:
 
 - When a peer leaves, Legacy keeps the count of its unconfirmed drops, so a Local Seat can stall on a peer that is gone. Here the count is cleared and nobody waits on that Seat (spec #33, Disconnects).
 - A `p` colour outside 0-4 makes Legacy place a puyo of no real colour. Here that cell gets nothing, with a `Diagnostic`.
+
+## Triage of the game-logic research
+
+The [game-logic research](https://github.com/zanganken/puyovs-rs/issues/3) listed 31 candidate rules (`docs/research/legacy-game-logic.md` on `research/legacy-game-logic`, section 4). Each is either kept as a registered Legacy Rule above, with its test, or dropped with a reason.
+
+| # | Candidate | Outcome |
+|---|---|---|
+| 1 | Tsu uses the classic pool randomizer, Fever the Mersenne Twister | `tsu-piece-rng`, `fever-piece-rng` |
+| 2 | Colour mapping `int(real1 * colors)`, default Red | `x87-mt-draw`, `fever-chain-type-collapse` |
+| 3 | TGMR single redraw against the first four queued | `fever-piece-rng` |
+| 4 | Quadruplet colour-2 redraw | `fever-piece-rng` |
+| 5 | Opening queue 3, 3, then the Seat's colours, and the all-clear-start redraw | `tsu-piece-rng` (no redraw), `fever-piece-rng` (redraw) |
+| 6 | One piece seed for all; fever and garbage seeds `seed + peerId` (+1 for fever colours) | `tsu-piece-rng`, `fever-rng-seeds`, `tsu-garbage-bag` |
+| 7 | Lowest-id seed proposer, scanning from an inactive `players[0]` | `lowest-id-seed` |
+| 8 | All clear outside fever draws its chain type from the piece stream | `all-clear-draw` |
+| 9 | Fever chain types above 4 collapse to type 0 | `fever-chain-type-collapse` |
+| 10 | Per-Character drop pattern | `character-drop-pattern` |
+| 11 | Per-Character chain bonus tables, 699/999 and no first-link bonus in Fever | `character-chain-power` |
+| 12 | Fixed garbage cycle (Fever) against the Mersenne Twister bag (Tsu) | `fever-garbage-cycle`, `tsu-garbage-bag` |
+| 13 | At most 30 garbage per drop | `garbage-drop-cap` |
+| 14 | Hidden-row rules | `hidden-rows` |
+| 15 | Lose at the spawn cell, the second cell in Fever, fever death | `lose-check`. Fever death (a Seat can lose as its fever ends, in Fever 15th and Endless Fever VS) is kept as `Rules::fever_death` but has no test of its own: Endless Fever VS never ends a fever, and no golden trace has a Seat lose at a fever's end. |
+| 16 | Attacker de-registration gated by the predicted chain | `attacker-deregistration` |
+| 17 | `forgiveGarbage` | `forgive-garbage` |
+| 18 | The `m_eq` formula, divider, bonus EQ, carried score | `attack-formula`, `fever-attack-f64` |
+| 19 | Margin-time schedule and the 20-second adoption window | `margin-time` |
+| 20 | Drop bonus capped at 300, applied once | `drop-bonus` |
+| 21 | The 16 ms Tick | `tick-16ms` ([ADR 0004](adr/0004-16ms-tick.md)) |
+| 22 | Phase durations | `phase-tick-order`, `fever-timings` |
+| 23 | Fever gauge light delay | `fever-gauge-delay` |
+| 24 | Fever chain length rules and time bonuses | `fever-chain-length`, `fever-chains` |
+| 25 | Three-turn confirm stall | `three-turn-confirm-stall` |
+| 26 | Colour pick mapping | `colour-pick-handicap` |
+| 27 | Endless Fever VS: 270 garbage, endless fever | `endless-fever-vs` |
+| 28 | `puyoToClear` forced to 4 in the Fever Rule Sets | `fever-puyo-to-clear` |
+| 29 | Room description string format and client defaults | Dropped from the register: it is a wire format, like `update\|`, that the room-description codec outside the core reproduces exactly and tests there (spec #33), not a game behaviour. |
+| 30 | Replay messages of 64 characters or more are written empty and stall playback | Dropped: a Legacy writer bug, not a behaviour to copy. The Rust Client refuses to write such a message (`rvs::Replay::write`), and reports a replay that holds an empty one as unreadable rather than stalling on it (the corpus has none). |
+| 31 | `spectate\|` field mismatch and approximate fast-forward | `spectate-snapshot-format` |
