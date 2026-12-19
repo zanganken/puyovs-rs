@@ -5,8 +5,8 @@ mod common;
 
 use common::*;
 use puyovs_core::game::{
-    Color, Event, FeverView, Match, MatchSetup, Phase, RoomOptions, RuleSetKind, SeatSetup,
-    TickInput, TickOutput,
+    Color, ColorCount, Event, FeverView, Match, MatchSetup, Phase, PreGame, RoomOptions,
+    RuleSetKind, SeatSetup, TickInput, TickOutput, pregame_snapshot,
 };
 use puyovs_core::message::{GameMessage, SpectateState};
 
@@ -663,4 +663,91 @@ fn remote_seats_snapshot_fever_as_legacy_does() {
 
 fn at_fever_turn_end(snapshot: &str) -> bool {
     (52..=55).any(|phase| snapshot.starts_with(&format!("spectate|{phase}|")))
+}
+
+/// Puyolib's own next-list seed in the pre-game fixtures (CPU seed 1).
+const PUYOLIB_PREGAME_SEED: u32 = 41702;
+
+fn pregame_text(kind: RuleSetKind, options: &RoomOptions, state: PreGame) -> String {
+    GameMessage::Spectate(Box::new(pregame_snapshot(kind, options, state))).to_text()
+}
+
+/// Before the first Match (a Room waiting for its second player, in
+/// character select, or just after a Spectator took a Seat), a Seat's
+/// snapshot is Legacy's byte for byte: IDLE, empty boards, 4 colours
+/// whatever the Room says, the gauge as the Rule Set starts it and, in
+/// Endless Fever VS, its 270 garbage.
+#[test]
+fn before_the_first_match_a_seat_snapshots_as_legacy_does() {
+    let cases = [
+        (
+            "pregame-tsu",
+            RuleSetKind::Tsu,
+            RoomOptions {
+                color_count: ColorCount::Fixed(3),
+                ..RoomOptions::default()
+            },
+        ),
+        (
+            "pregame-fever",
+            RuleSetKind::Fever,
+            RoomOptions {
+                initial_fever_count: 3,
+                ..RoomOptions::default()
+            },
+        ),
+        (
+            "pregame-efvs",
+            RuleSetKind::EndlessFeverVs,
+            RoomOptions::default(),
+        ),
+    ];
+    for (name, kind, options) in cases {
+        let example = spectate_fixture(name);
+        assert_eq!(example.snapshots.len(), 2, "{name}");
+        let waiting = PreGame::Waiting {
+            seed: PUYOLIB_PREGAME_SEED,
+        };
+        for (_, seat, expected) in &example.snapshots {
+            assert_eq!(
+                &pregame_text(kind, &options, waiting),
+                expected,
+                "{name} Seat {seat}"
+            );
+        }
+    }
+}
+
+/// The first colour pick: PICKCOLORS with the agreed seed, the colours the
+/// menu stands on, and a handicap pick's 12 garbage once it is made.
+#[test]
+fn the_first_colour_pick_snapshots_as_legacy_does() {
+    let example = spectate_fixture("pregame-colour-pick");
+    let options = RoomOptions {
+        color_count: ColorCount::PlayersChoose,
+        ..RoomOptions::default()
+    };
+    let at = |tick: u32, seat: usize| {
+        &example
+            .snapshots
+            .iter()
+            .find(|(t, s, _)| *t == tick && *s == seat)
+            .expect("snapshot in the fixture")
+            .2
+    };
+    let text = |state| pregame_text(RuleSetKind::Tsu, &options, state);
+    let waiting = PreGame::Waiting {
+        seed: PUYOLIB_PREGAME_SEED,
+    };
+    let pick = |highlight, picked| PreGame::PickingColors {
+        seed: 5,
+        highlight,
+        picked,
+    };
+    assert_eq!(&text(waiting), at(0, 0));
+    assert_eq!(&text(waiting), at(0, 1));
+    assert_eq!(&text(pick(4, false)), at(30, 0));
+    assert_eq!(&text(pick(0, false)), at(30, 1));
+    assert_eq!(&text(pick(4, true)), at(600, 0));
+    assert_eq!(&text(pick(0, false)), at(600, 1));
 }

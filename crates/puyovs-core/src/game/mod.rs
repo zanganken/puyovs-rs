@@ -20,7 +20,7 @@ use std::ops::BitOr;
 use std::time::Duration;
 
 pub use rules::{ColorCount, RoomOptions, RuleSetKind};
-pub use snapshot::SnapshotError;
+pub use snapshot::{PreGame, SnapshotError, pregame_snapshot};
 
 use crate::message::{GameMessage, MessageError};
 pub(crate) use rules::Rules;

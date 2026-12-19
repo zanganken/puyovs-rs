@@ -19,10 +19,10 @@ use std::collections::VecDeque;
 use std::hash::BuildHasher;
 
 use puyovs_core::game::{
-    Buttons, ColorCount, Match, MatchSetup, Recipient, RoomOptions, RuleSetKind, SeatSetup,
-    SeedProposal, TickInput, TickOutput, agreed_seed,
+    Buttons, ColorCount, Match, MatchSetup, PreGame, Recipient, RoomOptions, RuleSetKind,
+    SeatSetup, SeedProposal, TickInput, TickOutput, agreed_seed, pregame_snapshot,
 };
-use puyovs_core::message::GameMessage;
+use puyovs_core::message::{GameMessage, SpectateState};
 
 use crate::friendly::{RoomRules, room_description};
 use crate::handle::{Command, Event, RankedReply};
@@ -54,6 +54,9 @@ const COLOR_FADE: u32 = 48;
 const DEFAULT_COLOR_PICK: i32 = 2;
 /// `getRandom(1000000)`: seeds are proposed below this.
 const SEED_RANGE: u64 = 1_000_000;
+/// `getRandom(100000)`: the next-list seed Legacy's Game draws for itself
+/// when it is created (`Game::initGame`).
+const PREGAME_SEED_RANGE: u64 = 100_000;
 
 /// How to set up a [`Room`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,6 +319,9 @@ pub struct Room {
     /// This client's loss in the current Match is reported to the ranked
     /// queue.
     loss_reported: bool,
+    /// What the `spectate|` snapshot sends as the seed until a Match's
+    /// seed is agreed.
+    pregame_seed: u32,
 }
 
 impl Room {
@@ -356,6 +362,7 @@ impl Room {
             since_pick: 0,
             series_winner: None,
             loss_reported: false,
+            pregame_seed: random_below(PREGAME_SEED_RANGE),
         }
     }
 
@@ -626,11 +633,52 @@ impl Room {
             wins: seat.wins as i32,
         };
         self.send_peer(peer.id, &update);
-        // Legacy always sends one; without a Match there is no Seat state to
-        // describe yet, so this client sends none.
-        if let Some(snapshot) = self.game.as_ref().and_then(|m| m.snapshot(me)) {
+        // Before the first Match too, as Legacy does.
+        let snapshot = match &self.game {
+            Some(m) => m.snapshot(me),
+            None => Some(self.pregame_snapshot()),
+        };
+        if let Some(snapshot) = snapshot {
             self.send_peer(peer.id, &GameMessage::Spectate(Box::new(snapshot)));
         }
+    }
+
+    /// This client's `spectate|` snapshot before the first Match: in the
+    /// colour pick, `Game::resetPlayers` has agreed the seed and the menu
+    /// sets the colours; until then the Seat is as Legacy creates it.
+    fn pregame_snapshot(&self) -> SpectateState {
+        let me = &self.seats[0];
+        let state = if self.state != RoomState::PickingColors {
+            PreGame::Waiting {
+                seed: self.pregame_seed,
+            }
+        } else if me.in_match {
+            PreGame::PickingColors {
+                seed: self.match_seed(),
+                highlight: me.color_highlight,
+                picked: me.color_pick.is_some(),
+            }
+        } else {
+            // Reset as well, but left out of the pick (`Player::reset`).
+            PreGame::Waiting {
+                seed: self.match_seed(),
+            }
+        };
+        pregame_snapshot(self.config.rule_set, &self.config.options, state)
+    }
+
+    /// The seed the next Match is played with (`Game::resetPlayers`).
+    fn match_seed(&self) -> u32 {
+        let proposals: Vec<SeedProposal> = self
+            .seats
+            .iter()
+            .map(|s| SeedProposal {
+                active: s.active,
+                peer_id: s.peer_id().unwrap_or(0),
+                seed: s.proposed_seed,
+            })
+            .collect();
+        agreed_seed(&proposals).unwrap_or(0)
     }
 
     /// `GameManager::peerPartedChannel` and `Player::unbindPlayer`: a
@@ -1056,16 +1104,7 @@ impl Room {
 
     /// Builds the Match from the Room's Seats and starts it.
     fn begin_match(&mut self) {
-        let proposals: Vec<SeedProposal> = self
-            .seats
-            .iter()
-            .map(|s| SeedProposal {
-                active: s.active,
-                peer_id: s.peer_id().unwrap_or(0),
-                seed: s.proposed_seed,
-            })
-            .collect();
-        let seed = agreed_seed(&proposals).unwrap_or(0);
+        let seed = self.match_seed();
         let local = self.local_seat();
         let seats = self
             .seats
@@ -1249,6 +1288,11 @@ fn character_slot(character: i32) -> u8 {
 /// A seed proposal in `0..1_000_000`, like Legacy's `getRandom(1000000)`.
 /// Only the lowest peer id's proposal is used, so any source will do.
 fn propose_seed() -> u32 {
+    random_below(SEED_RANGE)
+}
+
+/// A number in `0..range`, from no particular source.
+fn random_below(range: u64) -> u32 {
     let n = std::collections::hash_map::RandomState::new().hash_one(std::time::Instant::now());
-    (n % SEED_RANGE) as u32
+    (n % range) as u32
 }

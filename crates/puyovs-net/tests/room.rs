@@ -8,7 +8,10 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use common::{TIMEOUT, connect, wait_for};
-use puyovs_core::game::{Buttons, ColorCount, Driver, Phase, RoomOptions, RuleSetKind};
+use puyovs_core::game::{
+    Buttons, ColorCount, Driver, Phase, PreGame, RoomOptions, RuleSetKind, pregame_snapshot,
+};
+use puyovs_core::message::GameMessage;
 use puyovs_net::transport::LoopbackNetwork;
 use puyovs_net::version::ChannelKind;
 use puyovs_net::{
@@ -572,6 +575,114 @@ fn a_newcomer_gets_each_players_update_and_snapshot() {
     assert_eq!(update, format!("update|9|1|{proposed}|1"));
     assert!(bob.sent.iter().any(|c| matches!(c,
         Command::SendPeer { peer, text, .. } if *peer == carol.id && text.starts_with("spectate|"))));
+}
+
+/// What `from` sent the peer `to`, in order.
+fn sent_to(from: &Client, to: u32) -> Vec<&str> {
+    from.sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::SendPeer { peer, text, .. } if *peer == to => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn pregame_text(rule_set: RuleSetKind, options: RoomOptions, state: PreGame) -> String {
+    GameMessage::Spectate(Box::new(pregame_snapshot(rule_set, &options, state))).to_text()
+}
+
+/// Before any Match, a newcomer gets the player's `update` and then its
+/// pre-game `spectate|` snapshot, as Legacy sends it: the Seat as Legacy
+/// creates it, with the seed the Room drew for itself.
+#[test]
+fn a_newcomer_to_a_waiting_room_gets_the_pregame_snapshot() {
+    let (net, _relay, addr) = start();
+    let fixed = options(ColorCount::Fixed(3));
+    let mut alice = join_with(&net, addr, "alice", |c| {
+        c.rule_set = RuleSetKind::EndlessFeverVs;
+        c.options = fixed;
+    });
+    run(&mut [&mut alice], idle, |c| {
+        c[0].room.local_seat().is_some()
+    });
+    let mut bob = join_with(&net, addr, "bob", |c| {
+        c.rule_set = RuleSetKind::EndlessFeverVs;
+        c.options = fixed;
+    });
+    run(&mut [&mut alice, &mut bob], idle, |c| {
+        c[1].room.seat(1).name() == Some("alice")
+    });
+
+    let to_bob = sent_to(&alice, bob.id);
+    assert_eq!(to_bob.len(), 2, "{to_bob:?}");
+    assert!(to_bob[0].starts_with("update|"), "{to_bob:?}");
+    let Ok(GameMessage::Spectate(snapshot)) = GameMessage::parse(to_bob[1]) else {
+        panic!("not a snapshot: {}", to_bob[1]);
+    };
+    let seed = snapshot.seed as u32;
+    assert!(seed < 100_000);
+    assert_eq!(
+        to_bob[1],
+        pregame_text(
+            RuleSetKind::EndlessFeverVs,
+            fixed,
+            PreGame::Waiting { seed }
+        )
+    );
+}
+
+/// In the first colour pick, the snapshot carries the agreed seed and the
+/// pick made.
+#[test]
+fn a_newcomer_during_the_first_colour_pick_gets_its_snapshot() {
+    let (net, _relay, addr) = start();
+    let choose = options(ColorCount::PlayersChoose);
+    let (mut alice, mut bob) = alice_and_bob(&net, addr, 3, choose);
+    assert!(alice.room.rematch());
+    run(&mut [&mut alice, &mut bob], idle, |c| {
+        if c[1].room.can_rematch() {
+            assert!(c[1].room.rematch());
+        }
+        c[0].room.state() == RoomState::PickingColors
+    });
+    alice.room.pick_colors(4);
+    alice.flush();
+    // No Tick passes while Carol joins, so the pick is still on.
+    let mut carol = join(&net, addr, "carol", "alice1", 3, choose);
+    let deadline = Instant::now() + TIMEOUT;
+    while sent_to(&alice, carol.id).len() < 2 {
+        for c in [&mut alice, &mut bob, &mut carol] {
+            c.pump();
+        }
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(alice.room.state(), RoomState::PickingColors);
+
+    let proposal = |c: &Client| -> u32 {
+        let rematch = c.sent_texts().find(|t| t.starts_with("rematch|")).unwrap();
+        rematch.split('|').nth(1).unwrap().parse().unwrap()
+    };
+    let seed = if alice.id < bob.id {
+        proposal(&alice)
+    } else {
+        proposal(&bob)
+    };
+    let to_carol = sent_to(&alice, carol.id);
+    assert!(to_carol[0].starts_with("update|"), "{to_carol:?}");
+    assert_eq!(
+        to_carol[1],
+        pregame_text(
+            RuleSetKind::Tsu,
+            choose,
+            PreGame::PickingColors {
+                seed,
+                highlight: 4,
+                picked: true
+            }
+        )
+    );
 }
 
 /// A Spectator binds every player from Seat 0, plays no Seat, and watches

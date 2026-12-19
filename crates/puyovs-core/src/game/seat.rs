@@ -29,7 +29,7 @@ const GET_READY_TICKS: i32 = 120;
 /// in one drop, whatever is queued or announced.
 const MAX_DROP: i32 = 30;
 /// Garbage on an Endless Fever VS Seat's normal tray at the start.
-const ENDLESS_GARBAGE: i32 = 270;
+pub(crate) const ENDLESS_GARBAGE: i32 = 270;
 /// A Local Seat stalls while a peer is more than this many drops behind.
 const MAX_UNCONFIRMED: i32 = 3;
 /// A received `p` margin timer is adopted unless it is more than this far

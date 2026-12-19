@@ -5,8 +5,11 @@ use std::fmt;
 
 use super::fever::FULL;
 use super::field::Field;
-use super::seat::{LoseWin, Seat, Tray, Unknown};
-use super::{BOARD_HEIGHT, BOARD_WIDTH, Color, Driver, Match, Phase, PuyoKind, SeatSetup};
+use super::seat::{ENDLESS_GARBAGE, LoseWin, Seat, Tray, Unknown};
+use super::{
+    BOARD_HEIGHT, BOARD_WIDTH, Color, Driver, Match, Phase, PuyoKind, RoomOptions, RuleSetKind,
+    Rules, SeatSetup,
+};
 use crate::message::SpectateState;
 
 /// Bounds for a rebuilt Seat's counters, far past anything a real Match
@@ -54,6 +57,86 @@ impl Match {
             predicted_chain: s.predicted_chain as i32,
             all_clear: i32::from(s.all_clear),
         })
+    }
+}
+
+/// Where the player's own Seat stands before the first Match of a Room,
+/// for its [`pregame_snapshot`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreGame {
+    /// No Match has started: the Room waits for a second player, or for
+    /// Rematch, or the players pick their characters. A Spectator just
+    /// bound to a Seat is here too. `seed` stands for the next-list seed
+    /// Legacy's Game draws for itself when it is created, below 100000
+    /// (`Game::initGame`), which nobody has agreed on.
+    Waiting { seed: u32 },
+    /// The first Match's colour pick (`Game::resetPlayers` has run): `seed`
+    /// is the agreed seed, `highlight` the index the colour menu stands on
+    /// (see [`SeatSetup::pick_colors`]), and `picked` whether the pick is
+    /// made.
+    PickingColors {
+        seed: u32,
+        highlight: i32,
+        picked: bool,
+    },
+}
+
+/// Legacy Rule `spectate-snapshot-format`, before the first Match: the
+/// `spectate|` snapshot of the player's own Seat (`Game::sendUpdate`),
+/// which Legacy sends a peer that joins the Room even when no Match has
+/// been played. It is written as [`Match::snapshot`] writes one.
+///
+/// The Seat is as Legacy's `Player` constructor leaves it: both boards
+/// empty, no fever, 0 turns, no chain, the fever chain length at 5, the
+/// gauge at the Room's initial count (full in Endless Fever VS), no
+/// garbage due (270 in Endless Fever VS) and 4 colours, whatever the Room
+/// says: only the Match's start applies the Room's colours. Its Phase is
+/// IDLE (-1). In the colour pick it is PICKCOLORS (-2), its colours follow
+/// the menu, and a pick with a handicap adds its 12 garbage once made.
+pub fn pregame_snapshot(
+    rule_set: RuleSetKind,
+    options: &RoomOptions,
+    state: PreGame,
+) -> SpectateState {
+    let rules = Rules::resolve(rule_set, options);
+    let (phase, seed, setup) = match state {
+        PreGame::Waiting { seed } => (Phase::Idle, seed, SeatSetup::local()),
+        PreGame::PickingColors {
+            seed,
+            highlight,
+            picked,
+        } => {
+            let setup = SeatSetup::local().pick_colors(highlight);
+            let handicap = if picked { setup.handicap } else { 0 };
+            (Phase::PickColors, seed, SeatSetup { handicap, ..setup })
+        }
+    };
+    let empty = field_string(&Field::new());
+    let garbage = if rules.endless_fever {
+        ENDLESS_GARBAGE
+    } else {
+        0
+    };
+    SpectateState {
+        phase: phase.legacy_number(),
+        field: empty.clone(),
+        fever_mode: 0,
+        fever_field: empty,
+        fever_count: if rules.endless_fever {
+            FULL
+        } else {
+            rules.initial_fever_count
+        },
+        seed: seed as i32,
+        fever_rng_called: 0,
+        turns: 0,
+        colors: i32::from(setup.colors),
+        margin_timer: 0,
+        chain: 0,
+        current_fever_chain: 5,
+        normal_garbage_queue: garbage + setup.handicap,
+        predicted_chain: 0,
+        all_clear: 0,
     }
 }
 
