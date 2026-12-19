@@ -8,8 +8,8 @@ mod common;
 use common::remote_place;
 use puyovs_core::game::tables::FEVER_CHAINS;
 use puyovs_core::game::{
-    Buttons, Color, Event, Match, MatchSetup, Phase, PieceShape, PuyoKind, RoomOptions,
-    RuleSetKind, SeatSetup, TickInput, TickOutput,
+    Buttons, Color, Event, Match, MatchSetup, Phase, PieceShape, RoomOptions, RuleSetKind,
+    SeatSetup, TickInput, TickOutput,
 };
 use puyovs_core::message::GameMessage;
 
@@ -62,41 +62,13 @@ fn receive(m: &mut Match, seat: usize, message: GameMessage) -> TickOutput {
     m.tick(TickInput::new().receive(seat, message))
 }
 
-/// A Seat's board as the oracle writes it: rows bottom first, six cells
-/// each, `.` empty, `RGBYP`, `o` nuisance, trailing empty cells trimmed.
+/// A Seat's board as the oracle writes it (`SeatView::board_string`).
 fn board(m: &Match, seat: usize) -> String {
-    let s = m.view().seat(seat);
-    let mut out = String::new();
-    for y in 0..15 {
-        for x in 0..6 {
-            out.push(match s.cell(x, y).map(|p| p.kind) {
-                None => '.',
-                Some(PuyoKind::Nuisance) => 'o',
-                Some(PuyoKind::Color(c)) => letter(c),
-            });
-        }
-    }
-    out.truncate(out.trim_end_matches('.').len());
-    out
-}
-
-fn letter(c: Color) -> char {
-    match c {
-        Color::Red => 'R',
-        Color::Green => 'G',
-        Color::Blue => 'B',
-        Color::Yellow => 'Y',
-        Color::Purple => 'P',
-    }
+    m.view().seat(seat).board_string()
 }
 
 fn next(m: &Match, seat: usize) -> String {
-    m.view()
-        .seat(seat)
-        .next_pairs()
-        .into_iter()
-        .flat_map(|(a, b)| [letter(a), letter(b)])
-        .collect()
+    m.view().seat(seat).next_string()
 }
 
 /// Seat 0's opening: its first `n`, then on to its first piece.

@@ -44,15 +44,22 @@ The 16 fixtures above run in `cargo test`. The full local corpus (about 10,855 r
 ```
 cargo xtask conformance                       # corpus/rvs, baseline corpus/conformance-baseline.txt
 cargo xtask conformance path/to/dir           # any directory, searched recursively for .rvs
+cargo xtask conformance path/to/file.rvs      # one file, with its full Divergence report
 cargo xtask conformance --write-baseline      # record the passing files as the baseline
 cargo xtask conformance --baseline FILE       # use another baseline file
 ```
 
-It runs the files on up to 4 threads and prints the totals (passed, inconclusive, diverged, unsupported, unreadable), then each failure group, largest first, with three example files. Diverged files are grouped by the first diverging field (`kind`, `g.amount`, `p.color1`, a panic is `panic`); inconclusive ones by reason (`forgiveness`, `drop amount`, see below); unsupported ones by cause. To see the full report for one file, copy it into a temporary directory and run it as a fixture (`conformance::run` and `render_report` produce it).
+It runs the files on up to 4 threads and prints the totals (passed, inconclusive, diverged, unsupported, unreadable), then each failure group, largest first, with three example files. Diverged files are grouped by the first diverging field (`kind`, `g.amount`, `p.color1`, a panic is `panic`); inconclusive ones by reason (`forgiveness`, `drop amount`, see below); unsupported ones by cause. To see the full Divergence report for one file, run the command on that file alone. Every report ends with the `Re-run:` command that does this; for a fixture it is the `cargo test` command for that fixture's test alone.
 
 With a baseline present, the command lists every file that passed in the baseline and does not now, and exits non-zero. Files that already failed, files that have gone missing, and files that are now inconclusive are not regressions. 100% is not expected. `corpus/` is gitignored, and so is the baseline inside it.
 
 Use `cargo build --release -p xtask` first for speed: the full corpus takes about 20 seconds in release.
+
+## What the harness compares
+
+For every Seat, the harness compares the recorded `p`, `g`, `n`, `l`, `fe`, `fc` and `fo` messages, in order, with the ones the game logic recomputes: first the kind of each message, then its Tick, then its values (`p`: the colours and score; `g`: the amount).
+
+The Tick does not catch a message sent at the wrong time. Every Seat in a replay is a Remote Seat or a Replayed Seat, re-simulated from the messages it recorded, so the logic uses each message at the Tick it arrived and its observation carries that recorded arrival Tick. The `.tick` field (for example `g.tick`) can only differ when a message is missing or extra, which shifts the pairing of the messages after it. A Seat that would have sent a message earlier or later shows up only indirectly, through the state the message is checked against: a desync on the message itself (the `g` amount, `p` score), or a missing message when the Seat never reaches the Phase that uses it. The Tick at which a Seat consumed a message isn't compared: a Remote Seat waits at the head of its queue for the next message, so it consumes each one when it arrives, or later when the queue is blocked, and neither says when the peer's own client sent it. The golden traces (`crates/puyolib-oracle`) are where timing is checked, Tick by Tick, against Legacy itself.
 
 ## Latency tolerance and inconclusive results
 

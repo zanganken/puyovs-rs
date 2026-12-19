@@ -51,10 +51,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use puyovs_core::conformance::Divergence;
+use puyovs_core::conformance::{BoardColumn, Divergence, DivergenceReport, Field, board_rows};
 use puyovs_core::game::{
-    Color, ColourCount, Diagnostic, Event, Match, MatchSetup, MatchView, Phase, Problem, PuyoKind,
-    RoomOptions, RuleSetKind, SeatSetup, TickInput,
+    ColourCount, Diagnostic, Event, Match, MatchSetup, MatchView, Phase, Problem, RoomOptions,
+    RuleSetKind, SeatSetup, TickInput,
 };
 use serde::Deserialize;
 
@@ -249,7 +249,7 @@ fn rule_set(name: &str) -> Result<RuleSetKind, String> {
 const SLACK: u32 = 300;
 
 /// Replays `trace` through Rust Remote Seats. `Ok` carries a one-line
-/// summary; `Err` the mismatch report for the first divergence.
+/// summary; `Err` the Divergence report for the first divergence.
 pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
     let seats = trace.header.seats.len();
     let by_tick: BTreeMap<u32, &Record> = trace.ticks.iter().map(|r| (r.t, r)).collect();
@@ -323,7 +323,7 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
                 found = Some(Divergence {
                     tick: t as i32,
                     seat: *seat,
-                    field: "message".into(),
+                    field: Field::Named("message"),
                     expected: received.to_text(),
                     actual: computed.to_text(),
                 });
@@ -360,7 +360,7 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
                 let d = Divergence {
                     tick: view.tick() as i32,
                     seat: s,
-                    field: "lose_win (end)".into(),
+                    field: Field::Named("lose_win (end)"),
                     expected: legacy.to_string(),
                     actual: rust.to_string(),
                 };
@@ -390,30 +390,14 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
 /// for a Fever trace.
 fn state(view: MatchView<'_>, seat: usize, fever: bool) -> SeatState {
     let s = view.seat(seat);
-    let mut board = String::new();
-    for y in 0..15 {
-        for x in 0..6 {
-            board.push(match s.cell(x, y).map(|p| p.kind) {
-                None => '.',
-                Some(PuyoKind::Nuisance) => 'o',
-                Some(PuyoKind::Color(c)) => letter(c),
-            });
-        }
-    }
-    board.truncate(board.trim_end_matches('.').len());
-    let next = s
-        .next_pairs()
-        .into_iter()
-        .flat_map(|(a, b)| [letter(a), letter(b)])
-        .collect();
     let garbage = s.garbage();
     let f = s.fever();
     let fever_garbage = s.fever_garbage();
     let some = |v: i32| fever.then_some(v);
     SeatState {
         phase: phase_number(s.phase()),
-        board,
-        next,
+        board: s.board_string(),
+        next: s.next_string(),
         score: s.score(),
         cq: garbage.incoming,
         gq: garbage.ready,
@@ -429,16 +413,6 @@ fn state(view: MatchView<'_>, seat: usize, fever: bool) -> SeatState {
         fever_chain: some(f.chain_length),
         fever_cq: some(fever_garbage.incoming),
         fever_gq: some(fever_garbage.ready),
-    }
-}
-
-fn letter(c: Color) -> char {
-    match c {
-        Color::Red => 'R',
-        Color::Green => 'G',
-        Color::Blue => 'B',
-        Color::Yellow => 'Y',
-        Color::Purple => 'P',
     }
 }
 
@@ -479,7 +453,7 @@ fn compare(t: u32, seat: usize, legacy: &SeatState, rust: &SeatState) -> Option<
     // can see.
     let lose_win = |v: i32| if v == 3 { 2 } else { v };
     let opt = |v: Option<i32>| v.map_or_else(|| "-".to_owned(), |v| v.to_string());
-    let fields: [(&str, String, String); 12] = [
+    let fields: [(&'static str, String, String); 12] = [
         ("phase", legacy.phase.to_string(), rust.phase.to_string()),
         ("board", legacy.board.clone(), rust.board.clone()),
         ("next", legacy.next.clone(), rust.next.clone()),
@@ -523,76 +497,52 @@ fn compare(t: u32, seat: usize, legacy: &SeatState, rust: &SeatState) -> Option<
         .map(|(field, expected, actual)| Divergence {
             tick: t as i32,
             seat,
-            field: field.into(),
+            field: Field::Named(field),
             expected,
             actual,
         })
 }
 
-/// The board as 13 lines, top row first, as the conformance report draws it.
-fn rows(board: &str) -> Vec<String> {
-    let cells: Vec<char> = board
-        .chars()
-        .chain(std::iter::repeat('.'))
-        .take(90)
-        .collect();
-    (0..13)
-        .rev()
-        .map(|y| cells[y * 6..y * 6 + 6].iter().collect())
-        .collect()
-}
-
-const LAST_MESSAGES: usize = 10;
-
-/// The mismatch report, laid out as `conformance::render_report`'s.
+/// The Divergence report, laid out as the replay harness's, with each
+/// Seat's board from Legacy beside Rust's.
 fn report(name: &str, trace: &Trace, view: MatchView<'_>, d: &Divergence) -> String {
-    let mut r = String::new();
-    let _ = writeln!(r, "Divergence in golden trace {name}");
-    let _ = writeln!(r, "  Tick:     {}", d.tick);
-    let _ = writeln!(r, "  Seat:     {}", d.seat + 1);
-    let _ = writeln!(r, "  Field:    {}", d.field);
-    let _ = writeln!(r, "  Expected: {}", d.expected);
-    let _ = writeln!(r, "  Actual:   {}", d.actual);
-
     let legacy = trace
         .ticks
         .iter()
         .take_while(|rec| rec.t as i32 <= d.tick)
         .last()
         .expect("a record up to the Tick");
-    let _ = writeln!(r, "\nBoards at Tick {} (Legacy, then Rust):", d.tick);
-    let mut columns = Vec::new();
-    for (seat, legacy) in legacy.seats.iter().enumerate() {
-        columns.push((format!("Seat {} Legacy", seat + 1), rows(&legacy.board)));
-        columns.push((
-            format!("Seat {} Rust", seat + 1),
-            rows(&state(view, seat, trace.fever()).board),
-        ));
-    }
-    let header: Vec<String> = columns.iter().map(|(h, _)| h.clone()).collect();
-    let _ = writeln!(r, "  {}", header.join(" | "));
-    for row in 0..13 {
-        let cells: Vec<String> = columns
-            .iter()
-            .map(|(h, b)| format!("{:<w$}", b[row], w = h.len()))
-            .collect();
-        let _ = writeln!(r, "  {}", cells.join(" | ").trim_end());
-    }
-
-    let msgs: Vec<(u32, usize, &str)> = trace
-        .ticks
+    let boards = legacy
+        .seats
         .iter()
-        .filter(|rec| rec.t as i32 <= d.tick)
-        .flat_map(|rec| rec.out.iter().map(|(s, m)| (rec.t, *s, m.as_str())))
+        .enumerate()
+        .flat_map(|(seat, legacy)| {
+            [
+                BoardColumn {
+                    header: format!("Seat {} Legacy", seat + 1),
+                    rows: board_rows(&legacy.board),
+                },
+                BoardColumn {
+                    header: format!("Seat {} Rust", seat + 1),
+                    rows: board_rows(&view.seat(seat).board_string()),
+                },
+            ]
+        })
         .collect();
-    let _ = writeln!(r, "\nLast {LAST_MESSAGES} messages up to Tick {}:", d.tick);
-    for (t, s, text) in msgs.iter().rev().take(LAST_MESSAGES).rev() {
-        let _ = writeln!(r, "  t={t} seat {}: {text}", s + 1);
+    DivergenceReport {
+        subject: format!("golden trace {name}"),
+        divergence: d,
+        boards_caption: "Legacy, then Rust",
+        boards,
+        messages: trace
+            .ticks
+            .iter()
+            .flat_map(|rec| rec.out.iter().map(|(s, m)| (rec.t as i32, *s, m.clone())))
+            .collect(),
+        rerun: format!(
+            "cargo test -p puyolib-oracle --test golden_traces -- {} --exact --nocapture",
+            name.replace('-', "_")
+        ),
     }
-    let _ = writeln!(
-        r,
-        "\nRe-run: cargo test -p puyolib-oracle --test golden_traces -- {} --nocapture",
-        name.replace('-', "_")
-    );
-    r
+    .render()
 }

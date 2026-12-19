@@ -44,11 +44,34 @@ pub enum Color {
     Purple = 4,
 }
 
+impl Color {
+    /// The colour's letter in boards and reports: `RGBYP`.
+    pub fn letter(self) -> char {
+        match self {
+            Self::Red => 'R',
+            Self::Green => 'G',
+            Self::Blue => 'B',
+            Self::Yellow => 'Y',
+            Self::Purple => 'P',
+        }
+    }
+}
+
 /// What occupies a board cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PuyoKind {
     Color(Color),
     Nuisance,
+}
+
+impl PuyoKind {
+    /// The cell's letter in boards and reports: `RGBYP`, `o` nuisance.
+    pub fn letter(self) -> char {
+        match self {
+            Self::Color(c) => c.letter(),
+            Self::Nuisance => 'o',
+        }
+    }
 }
 
 /// A piece's shape, as in Legacy's drop patterns.
@@ -637,6 +660,29 @@ impl SeatView<'_> {
             more: [cells.get(2).copied(), cells.get(3).copied()],
             fall_counter: p.fall_counter,
         })
+    }
+
+    /// The whole board as text: every row from the bottom up, six cells
+    /// each ([`PuyoKind::letter`], `.` empty), trailing empty cells
+    /// trimmed. The golden traces write boards the same way.
+    pub fn board_string(&self) -> String {
+        let mut out = String::with_capacity(BOARD_WIDTH * BOARD_HEIGHT);
+        for y in 0..BOARD_HEIGHT as i32 {
+            for x in 0..BOARD_WIDTH as i32 {
+                out.push(self.cell(x, y).map_or('.', |p| p.kind.letter()));
+            }
+        }
+        out.truncate(out.trim_end_matches('.').len());
+        out
+    }
+
+    /// The coming pieces' colours as letters ([`Color::letter`]), the next
+    /// one first.
+    pub fn next_string(&self) -> String {
+        self.next_pairs()
+            .into_iter()
+            .flat_map(|(a, b)| [a.letter(), b.letter()])
+            .collect()
     }
 
     /// The coming pieces' colours, the next one first.

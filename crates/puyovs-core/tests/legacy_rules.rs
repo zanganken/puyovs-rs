@@ -516,19 +516,7 @@ fn quick_drop() {
 /// A Seat's next queue as the oracle writes it: `RGBYP`, the next piece
 /// first.
 fn next_letters(m: &Match, seat: usize) -> String {
-    m.view()
-        .seat(seat)
-        .next_pairs()
-        .into_iter()
-        .flat_map(|(a, b)| [a, b])
-        .map(|c| match c {
-            Color::Red => 'R',
-            Color::Green => 'G',
-            Color::Blue => 'B',
-            Color::Yellow => 'Y',
-            Color::Purple => 'P',
-        })
-        .collect()
+    m.view().seat(seat).next_string()
 }
 
 /// A Match of one Remote Seat.
