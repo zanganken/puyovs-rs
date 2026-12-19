@@ -473,3 +473,41 @@ fn spectate_snapshot_format() {
         }
     }
 }
+
+#[test]
+fn quick_drop() {
+    let quick = RoomOptions {
+        quick_drop: true,
+        ..RoomOptions::default()
+    };
+    let mut m = tsu_with(6, quick);
+    to_move(&mut m, &mut Vec::new());
+    // A fresh piece at the spawn cell: Up drops it the 11 rows to the floor
+    // and locks it in the same Tick. `q` carries where it was, then `p`.
+    let out = m.tick(hold(Buttons::UP));
+    assert_ne!(phase(&m), Phase::Move);
+    let sent = messages(std::slice::from_ref(&out));
+    assert_eq!(
+        sent[0],
+        GameMessage::QuickDrop {
+            positions: [(2, 11), (2, 12)]
+        }
+    );
+    let p = placements(&[out]);
+    assert_eq!(p.len(), 1);
+    // The two unused cells fall with the piece, and nothing scores.
+    assert_eq!(p[0].positions, [(2, 0), (2, 1), (-10, -21), (-10, -21)]);
+    assert_eq!((p[0].score_val, p[0].drop_bonus), (0, 0));
+    assert_eq!(
+        m.view().seat(0).cell(2, 0).unwrap().kind,
+        PuyoKind::Color(Color::Green)
+    );
+
+    // Without the room option, Up does nothing.
+    let mut m = tsu(6);
+    to_move(&mut m, &mut Vec::new());
+    let out = m.tick(hold(Buttons::UP));
+    assert_eq!(phase(&m), Phase::Move);
+    assert_eq!(axis(&m), (2, 11));
+    assert!(out.messages.is_empty());
+}

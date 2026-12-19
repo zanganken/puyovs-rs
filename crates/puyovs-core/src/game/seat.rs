@@ -259,14 +259,18 @@ pub(crate) struct Seat {
 }
 
 impl Seat {
-    /// `Player::reset` for an active Seat: field cleared, values initialised,
-    /// next list drawn, Phase GETREADY.
+    /// `Player::reset`: field cleared, values initialised, next list drawn,
+    /// and Phase GETREADY for an active Seat. An inactive slot stays IDLE.
     pub(crate) fn new(rules: &Rules, seed: u32, setup: &SeatSetup) -> Self {
-        let colors = setup.colors.clamp(3, 5);
+        let colors = rules.fixed_colors.unwrap_or(setup.colors).clamp(3, 5);
         let mut seat = Self {
             driver: setup.driver,
-            active: true,
-            phase: Phase::GetReady,
+            active: setup.active,
+            phase: if setup.active {
+                Phase::GetReady
+            } else {
+                Phase::Idle
+            },
             field: Field::new(),
             piece: Piece::new(),
             controls: Controls::default(),
@@ -305,6 +309,9 @@ impl Seat {
             catching_up: false,
             score_unknown: false,
         };
+        if rules.fixed_colors.is_none() {
+            seat.garbage.gq = setup.handicap.max(0);
+        }
         // `initNextList`: two 3-colour pairs, then one of the Seat's colours.
         seat.add_pair(3);
         seat.add_pair(3);
@@ -396,10 +403,18 @@ impl Seat {
     /// `MovePuyo::move`. A Local Seat steers with its Buttons. A Remote Seat
     /// shows the head `m`, drops a head `q`, falls on its own, and leaves
     /// MOVE when a `p` reaches the head.
-    fn move_piece(&mut self, rules: &Rules) {
+    fn move_piece(&mut self, seat: usize, rules: &Rules, out: &mut TickOutput) {
         let moving = self.phase == Phase::Move;
         if !self.remote() {
-            let moved = self.piece.tick(&self.field, &mut self.controls, moving);
+            let moved = self
+                .piece
+                .tick(&self.field, &mut self.controls, moving, rules.quick_drop);
+            // A Replayed Seat's recording was made offline, with no `q`.
+            if let Some(positions) = moved.quick_dropped
+                && self.driver == Driver::Local
+            {
+                out.send(seat, GameMessage::QuickDrop { positions });
+            }
             self.score += moved.drop_points;
             self.drop_bonus += moved.drop_points;
             // A Replayed Seat's piece locks as it did when it was recorded,
@@ -426,7 +441,7 @@ impl Seat {
             self.pop();
         }
         self.piece
-            .tick(&self.field, &mut Controls::default(), moving);
+            .tick(&self.field, &mut Controls::default(), moving, false);
         if moving && let Some(Head::Place(_)) = self.head() {
             self.turns += 1;
             self.end_phase(rules);
@@ -718,7 +733,7 @@ pub(crate) fn play(
     if s.phase == Phase::Prepare {
         s.prepare(rules);
     }
-    s.move_piece(rules);
+    s.move_piece(i, rules, out);
     if s.phase == Phase::Move {
         s.has_moved = true;
     }

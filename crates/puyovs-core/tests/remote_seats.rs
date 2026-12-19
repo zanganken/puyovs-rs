@@ -320,8 +320,7 @@ fn replay_player_seeks_to_the_same_match_as_playing_through() {
 
 #[test]
 fn replay_player_reports_what_it_cannot_play_yet() {
-    // Inactive slots (#42) and Fever (#45).
-    assert!(ReplayPlayer::new(&fixture("tsu-10p-room-1")).is_err());
+    // Fever (#45).
     assert!(ReplayPlayer::new(&fixture("fever-2p-1")).is_err());
 }
 
