@@ -723,3 +723,32 @@ fn x87_mt_draw() {
     );
     assert_eq!(m.view().seat(0).next_pairs()[0].0, Color::Green);
 }
+
+#[test]
+fn endless_fever_vs() {
+    // Seat 0 picked 5 colours with the 12-garbage handicap, which joins the
+    // 270 every Seat starts with (`chooseColor` adds to the tray).
+    let mut m = new_match(
+        RuleSetKind::EndlessFeverVs,
+        1,
+        fever_options(),
+        vec![SeatSetup::local().pick_colours(4), remote(2, 0)],
+    );
+    for (seat, garbage) in [(0, 282), (1, 270)] {
+        let s = m.view().seat(seat);
+        assert_eq!(s.garbage().ready, garbage, "Seat {seat}");
+        assert_eq!(s.fever().count, 7, "Seat {seat}");
+        assert_eq!(s.fever().seconds, 99 * 60, "Seat {seat}");
+    }
+    // The fever starts straight after the get-ready, before any piece.
+    let log = run_until(&mut m, 400, |m| phase(m, 0) == Phase::Move);
+    assert!(events(&log).contains(&Event::FeverStarted { seat: 0 }));
+    assert!(m.view().seat(0).fever().active);
+    assert!(!board(&m, 0).is_empty(), "a fever chain on the field");
+    // Its 99 seconds never run down, and the normal tray keeps its garbage.
+    run_until(&mut m, 2000, |m| m.view().tick() >= 2000);
+    let s = m.view().seat(0);
+    assert!(s.fever().active);
+    assert_eq!(s.fever().seconds, 99 * 60);
+    assert_eq!(s.garbage().ready, 282);
+}

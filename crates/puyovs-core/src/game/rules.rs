@@ -16,6 +16,9 @@ pub enum RuleSetKind {
     Fever,
     /// Legacy's online Fever 15th (`Fever15OnlineRuleSet`).
     Fever15,
+    /// Legacy's online Endless Fever VS (`EndlessFeverVsOnlineRuleSet`):
+    /// Fever 15th with every Seat in fever from the start, for good.
+    EndlessFeverVs,
 }
 
 /// Room options that adjust a Rule Set, as typed values. The defaults are
@@ -142,7 +145,8 @@ impl Rules {
             target_point: positive(options.target_point, if tsu { 70 } else { 120 }),
             margin_time: options.margin_time * 60,
             required_chain: options.required_chain.max(0),
-            // The Fever Rule Sets always pop groups of 4 (`onInit`).
+            // Legacy Rule `fever-puyo-to-clear`: the Fever Rule Sets always
+            // pop groups of 4 (`onInit`), whatever the Room says.
             puyo_to_clear: if tsu {
                 positive(options.puyo_to_clear, 4)
             } else {
@@ -163,9 +167,10 @@ impl Rules {
             legacy_rng: !tsu,
             double_spawn: !tsu,
             all_clear_start: tsu,
-            fever_death: kind == RuleSetKind::Fever15,
+            // Legacy's base `RuleSet` default; only Fever clears it.
+            fever_death: matches!(kind, RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs),
             bonus_eq: kind == RuleSetKind::Fever,
-            fever_chain_types: if kind == RuleSetKind::Fever15 { 12 } else { 4 },
+            fever_chain_types: if kind == RuleSetKind::Fever { 4 } else { 12 },
             delayed_fall: !tsu,
             add_drop_bonus: tsu,
             chain_pop_speed: 25,
@@ -206,13 +211,17 @@ impl Rules {
                 Phase::CheckLoser => Phase::Prepare,
                 _ => Phase::Idle,
             },
-            RuleSetKind::Fever | RuleSetKind::Fever15 => {
+            RuleSetKind::Fever | RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs => {
                 let garbage = if remote {
                     Phase::WaitGarbage
                 } else {
                     Phase::DropGarbage
                 };
                 match phase {
+                    // Legacy Rule `endless-fever-vs`: straight to the fever.
+                    Phase::GetReady if self.kind == RuleSetKind::EndlessFeverVs => {
+                        Phase::CheckFever
+                    }
                     Phase::GetReady => garbage,
                     Phase::Prepare => Phase::Move,
                     Phase::Move => Phase::CreatePuyo,
@@ -281,7 +290,8 @@ impl Rules {
     /// Legacy Rule `character-chain-power`: in the Fever Rule Sets the
     /// bonus is the Character's own, from one table outside fever and
     /// another in fever, 999 past 24 links. Fever scales it by 699/999 and
-    /// gives the first link none; Fever 15th uses the tables as they are.
+    /// gives the first link none; Fever 15th and Endless Fever VS use the
+    /// tables as they are.
     pub(crate) fn chain_bonus(&self, chain: u32, character: u8, fever_mode: bool) -> i32 {
         if chain == 0 {
             return 0;
@@ -299,14 +309,16 @@ impl Rules {
             RuleSetKind::Fever if n == 0 => 0,
             _ if n > 23 => 999,
             RuleSetKind::Fever => table[character][n] * 699 / 999,
-            RuleSetKind::Fever15 => table[character][n],
+            RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs => table[character][n],
         }
     }
 
-    /// `getTargetFromMargin`: the target point for the next piece. Constant
-    /// until the margin time elapses, then 3/4 and halved in turn every
-    /// 16 seconds, 13 steps at most, never below 1. Legacy divides by
-    /// `pow(2., step)`; the integer shift is exact.
+    /// Legacy Rule `margin-time` (`getTargetFromMargin`): the target point
+    /// for the next piece. Constant until the margin time elapses, then 3/4
+    /// and halved in turn every 16 seconds, 13 steps at most, and never
+    /// below one. Legacy divides by `pow(2., step)`; the integer shift is
+    /// exact. A Remote Seat takes its peer's margin timer from each `p`,
+    /// unless it is more than 20 seconds ahead of its own.
     pub(crate) fn target_at(&self, margin_timer: i32) -> i32 {
         if margin_timer < self.margin_time {
             return self.target_point;

@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use super::fever::{self, FEVER_SECONDS, FULL, FeverGauge};
+use super::fever::{self, ENDLESS_SECONDS, FEVER_SECONDS, FULL, FeverGauge};
 use super::field::Field;
 use super::piece::{Controls, Piece, SPAWN};
 use super::rng::{MersenneTwister, NuisanceBag, PieceRng, fever_garbage_column};
@@ -25,6 +25,8 @@ const GET_READY_TICKS: i32 = 120;
 /// Legacy Rule `garbage-drop-cap`: at most 30 garbage puyos (5 rows) fall
 /// in one drop, whatever is queued or announced.
 const MAX_DROP: i32 = 30;
+/// Garbage on an Endless Fever VS Seat's normal tray at the start.
+const ENDLESS_GARBAGE: i32 = 270;
 /// A Local Seat stalls while a peer is more than this many drops behind.
 const MAX_UNCONFIRMED: i32 = 3;
 /// A received `p` margin timer is adopted unless it is more than this far
@@ -389,13 +391,28 @@ impl Seat {
             catching_up: false,
             score_unknown: false,
         };
+        if rules.kind == RuleSetKind::EndlessFeverVs {
+            seat.start_endless_fever();
+        }
         if rules.fixed_colors.is_none() {
-            seat.trays[Tray::Normal as usize].gq = setup.handicap.max(0);
+            seat.trays[Tray::Normal as usize].gq += setup.handicap.max(0);
         }
         seat.turns = setup.previous_turns;
         seat.init_next_list(rules);
         seat.turns = 0;
         seat
+    }
+
+    /// Legacy Rule `endless-fever-vs` (`EndlessFeverVsOnlineRuleSet::onInit`):
+    /// a full gauge, so the fever starts right after the get-ready, 99
+    /// seconds of fever time that never run down, so it never ends, and
+    /// 270 garbage on the normal tray, which stays there while the Seat is
+    /// in fever.
+    fn start_endless_fever(&mut self) {
+        self.gauge.set_count(FULL);
+        self.gauge.seconds = ENDLESS_SECONDS;
+        self.gauge.endless = true;
+        self.trays[Tray::Normal as usize].gq = ENDLESS_GARBAGE;
     }
 
     /// `initNextList`: two 3-colour pairs, then one of the Seat's colours.
@@ -736,6 +753,13 @@ impl Seat {
 
     /// A group pops 24 Ticks after it is found, 10 in fever
     /// (`m_chainPopSpeed`, see [`Seat::start_fever`]).
+    ///
+    /// Legacy Rule `attack-formula`: a link of at least the required chain
+    /// sends `units * 3 / (divider + 1)` garbage (times the fever power in
+    /// fever), where `units` is the score so far over the target point and
+    /// the divider is the number of active Seats when the piece was placed,
+    /// at least 2 (2 for a Seat alone). The score left below a unit carries
+    /// over; a shorter link throws it away. A bonus EQ (Fever) adds one.
     fn destroy_puyos(&mut self, seats: usize, rules: &Rules) {
         self.destroy_timer += 1;
         if self.destroy_timer != self.pop_speed {
@@ -1092,7 +1116,11 @@ pub(crate) fn play(
     // time runs out while the Seat plays on and no stall holds the Match.
     s.gauge.update();
     if s.fever_mode {
-        if s.gauge.seconds > 0 && s.lose_win == LoseWin::Playing && !*stop_chaining {
+        if s.gauge.seconds > 0
+            && !s.gauge.endless
+            && s.lose_win == LoseWin::Playing
+            && !*stop_chaining
+        {
             s.gauge.seconds -= 1;
         }
         s.gauge.update();
@@ -1195,6 +1223,10 @@ pub(crate) fn play(
 /// `Field::createPuyo`. A Local Seat sends its `p` once the rotation
 /// animation has finished; a Remote Seat takes the `p` at the head of its
 /// queue. Either way the piece goes on the field.
+///
+/// Legacy Rule `forgive-garbage`: a Seat that places a piece outside fever
+/// with no garbage due is forgiven the turn's drop, so garbage that comes
+/// due during its chain waits for its next turn.
 fn create_puyo(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
     let active = seats.iter().filter(|s| s.playing()).count() as i32;
     let s = &mut seats[i];
@@ -1446,6 +1478,10 @@ fn remove_attacker(target: &mut Seat, tray: Tray, attacker: usize) {
 
 /// `Player::checkAnyAttacker`: attackers that lost or left stop counting;
 /// once no chain still feeds Seat `j`'s tray, what is in flight is due.
+///
+/// Legacy Rule `attacker-deregistration`: an attacker stops feeding a
+/// tray with the link that reaches the chain length it predicted when its
+/// piece landed, so its garbage stays in flight until then.
 fn check_any_attacker(seats: &mut [Seat], j: usize, tray: Tray) {
     let gone: Vec<usize> = seats[j].trays[tray as usize]
         .accumulator
@@ -1590,7 +1626,12 @@ fn end_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput
         // `onAttack`: in Fever 15th a Seat out of fever earns a second of
         // fever time (up to 30) with every attack.
         let s = &mut seats[i];
-        if rules.kind == RuleSetKind::Fever15 && !s.fever_mode && s.gauge.below_max() {
+        if matches!(
+            rules.kind,
+            RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs
+        ) && !s.fever_mode
+            && s.gauge.below_max()
+        {
             s.gauge.add_time(60);
         }
         s.attack_state = AttackState::None;
@@ -1728,8 +1769,9 @@ fn confirm_garbage(seats: &mut [Seat], i: usize, rules: &Rules, stop_chaining: &
 }
 
 impl Seat {
-    /// `Player::checkLoser`: a piece left in the spawn cell loses, or in
-    /// the Fever Rule Sets the cell right of it too. A Local Seat says so
+    /// Legacy Rule `lose-check` (`Player::checkLoser`): a piece left in the
+    /// spawn cell loses, or in the Fever Rule Sets the cell right of it
+    /// too. A Local Seat says so
     /// with `l`; a Remote Seat waits for its peer's `l`.
     fn check_loser(&mut self, i: usize, rules: &Rules, end_phase: bool, out: &mut TickOutput) {
         let lose = self.field.is_puyo(SPAWN.0, SPAWN.1)
@@ -1928,9 +1970,14 @@ impl Seat {
 
     /// `Player::checkEndFever`, after each turn in fever. A Local Seat whose
     /// fever time is up ends the fever and says `fe`, otherwise `fc`; a
-    /// Remote Seat has heard which. After a popped chain, the next fever
-    /// chain is one link longer if this one reached its length, one or two
-    /// shorter if it fell short (3-15 links), and the field is cleared.
+    /// Remote Seat has heard which.
+    ///
+    /// Legacy Rule `fever-chain-length`: after a popped chain, the next
+    /// fever chain is one link longer than the chain popped if that reached
+    /// its length, the same if it fell one short, and one shorter (two if it
+    /// fell more than two short) otherwise, within 3-15 links; a chain of 3
+    /// or more adds 0.5 seconds per link past 2 while under 30 seconds. The
+    /// field is then cleared.
     fn check_end_fever(&mut self, i: usize, rules: &Rules, out: &mut TickOutput) {
         if self.gauge.seconds == 0 && self.fever_mode && !self.remote() {
             self.fever_end = true;

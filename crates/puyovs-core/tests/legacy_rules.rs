@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use common::*;
 use puyovs_core::game::{
-    Buttons, Color, Event, Phase, PuyoKind, RoomOptions, TICK, TickInput, TickOutput,
+    Buttons, Color, Event, Match, MatchSetup, Phase, PuyoKind, RoomOptions, RuleSetKind, SeatSetup,
+    TICK, TickInput, TickOutput,
 };
 use puyovs_core::message::GameMessage;
 
@@ -510,4 +511,372 @@ fn quick_drop() {
     assert_eq!(phase(&m), Phase::Move);
     assert_eq!(axis(&m), (2, 11));
     assert!(out.messages.is_empty());
+}
+
+/// A Seat's next queue as the oracle writes it: `RGBYP`, the next piece
+/// first.
+fn next_letters(m: &Match, seat: usize) -> String {
+    m.view()
+        .seat(seat)
+        .next_pairs()
+        .into_iter()
+        .flat_map(|(a, b)| [a, b])
+        .map(|c| match c {
+            Color::Red => 'R',
+            Color::Green => 'G',
+            Color::Blue => 'B',
+            Color::Yellow => 'Y',
+            Color::Purple => 'P',
+        })
+        .collect()
+}
+
+/// A Match of one Remote Seat.
+fn one_remote(rule_set: RuleSetKind, options: RoomOptions, character: u8) -> Match {
+    Match::new(MatchSetup {
+        rule_set,
+        options,
+        seed: 1,
+        seats: vec![SeatSetup {
+            character,
+            ..SeatSetup::remote(1)
+        }],
+    })
+}
+
+/// Remote Seat `seat` places `p` and re-simulates the turn, taking `n`
+/// whenever it waits for garbage: on to its next piece, or to waiting for
+/// its `l`. Returns every Tick's output.
+fn remote_turn(m: &mut Match, seat: usize, p: GameMessage) -> Vec<TickOutput> {
+    let phase = |m: &Match| m.view().seat(seat).phase();
+    let mut log = Vec::new();
+    let mut p = Some(p);
+    loop {
+        log.extend(run_until(m, 400, |m| {
+            matches!(phase(m), Phase::Move | Phase::WaitGarbage | Phase::WaitLose)
+        }));
+        let message = match phase(m) {
+            Phase::WaitGarbage => GameMessage::NoGarbage,
+            Phase::Move => match p.take() {
+                Some(p) => p,
+                None => return log,
+            },
+            _ => return log,
+        };
+        log.push(m.tick(TickInput::new().receive(seat, message)));
+    }
+}
+
+/// A vertical pair dropped into `column` from the top: `colors.0` lands
+/// below `colors.1`.
+fn drop_pair(colors: (i32, i32), column: i32) -> GameMessage {
+    remote_place(colors, (column, 12), (column, 13))
+}
+
+#[test]
+fn tsu_piece_rng() {
+    // Literals from headless Puyolib: Seat 1's next queue each time it
+    // changes in the golden traces tsu-default (seed 5, 4 colours) and
+    // tsu-custom-colours (seed 1, 5 colours).
+    let cases = [
+        (
+            5,
+            4,
+            [
+                "YRGGGR", "GGGRBB", "GRBBRR", "BBRRRR", "RRRRBR", "RRBRYG", "BRYGBY", "YGBYRB",
+            ],
+        ),
+        (
+            1,
+            5,
+            [
+                "YRYRRY", "YRRYYY", "RYYYYG", "YYYGYY", "YGYYRR", "YYRRRG", "RRRGBB", "RGBBRG",
+            ],
+        ),
+    ];
+    for (seed, colors, expected) in cases {
+        let seat = |s: SeatSetup| SeatSetup { colors, ..s };
+        // Every Seat gets the same pieces, whatever its peer id.
+        let remotes = Match::new(MatchSetup {
+            rule_set: RuleSetKind::Tsu,
+            options: RoomOptions::default(),
+            seed,
+            seats: vec![seat(SeatSetup::remote(3)), seat(SeatSetup::remote(8))],
+        });
+        assert_eq!(next_letters(&remotes, 0), expected[0], "seed {seed}");
+        assert_eq!(next_letters(&remotes, 1), expected[0], "seed {seed}");
+
+        let mut m = Match::new(MatchSetup {
+            rule_set: RuleSetKind::Tsu,
+            options: RoomOptions::default(),
+            seed,
+            seats: vec![seat(SeatSetup::local())],
+        });
+        let mut seen = vec![next_letters(&m, 0)];
+        to_move(&mut m, &mut Vec::new());
+        seen.push(next_letters(&m, 0));
+        for column in [0, 1, 2, 3, 4, 5] {
+            place_with(&mut m, column, 0, Drop::Off);
+            let now = next_letters(&m, 0);
+            if seen.last() != Some(&now) {
+                seen.push(now);
+            }
+        }
+        assert_eq!(seen, expected, "seed {seed}");
+    }
+}
+
+#[test]
+fn tsu_garbage_bag() {
+    // Seed 5482 and peer id 7 seed the Remote Seat's bag with 5489, whose
+    // Mersenne Twister outputs are mt19937ar's reference 3499211612,
+    // 581869302, 3890346734, 3586334585. Drawn among 6, 5 and 4 columns
+    // (`int(n * y / (2^32 - 1))`), they pick index 4 of 0-5, index 0 of
+    // 0,1,2,3,5 and index 3 of 5,1,2,3: columns 4, 0 and 3.
+    let mut m = two_seat(5482, RoomOptions::default());
+    send_remote(
+        &mut m,
+        [
+            GameMessage::NoGarbage,
+            remote_place((0, 0), (1, 0), (1, 1)),
+            GameMessage::Garbage { amount: 3 },
+        ],
+    );
+    run_until(&mut m, 400, |m| nuisance(m, 1) == 3);
+    let nuisance_at = |m: &Match, x: i32| {
+        m.view()
+            .seat(1)
+            .cell(x, 0)
+            .is_some_and(|p| p.kind == PuyoKind::Nuisance)
+    };
+    let row: Vec<bool> = (0..6).map(|x| nuisance_at(&m, x)).collect();
+    assert_eq!(row, [true, false, false, true, true, false]);
+    // The next drop starts from a full bag: the fourth output among 6 is
+    // index 5, column 5.
+    send_remote(
+        &mut m,
+        [
+            remote_place((1, 1), (2, 0), (2, 1)),
+            GameMessage::Garbage { amount: 1 },
+        ],
+    );
+    run_until(&mut m, 400, |m| nuisance(m, 1) == 4);
+    assert!(nuisance_at(&m, 5));
+}
+
+#[test]
+fn hidden_rows() {
+    let mut m = one_remote(RuleSetKind::Tsu, RoomOptions::default(), 2);
+    // Column 0, bottom up: B B G G B B G G B, then reds in rows 9-11.
+    for pair in [(2, 2), (1, 1), (2, 2), (1, 1), (2, 0), (0, 0)] {
+        remote_turn(&mut m, 0, drop_pair(pair, 0));
+    }
+    // A fourth red in the 13th row (row 12) does not link, and the green
+    // above it in row 13 is wiped.
+    let log = remote_turn(&mut m, 0, drop_pair((0, 1), 0));
+    assert!(
+        !events(&log)
+            .iter()
+            .any(|e| matches!(e, Event::Popped { .. }))
+    );
+    let s = m.view().seat(0);
+    let kind = |y| s.cell(0, y).map(|p| p.kind);
+    for y in 9..=12 {
+        assert_eq!(kind(y), Some(PuyoKind::Color(Color::Red)), "row {y}");
+    }
+    assert_eq!(kind(13), None);
+}
+
+#[test]
+fn fever_puyo_to_clear() {
+    // Three reds in a column, with groups of 3 asked for: Tsu pops them;
+    // the Fever Rule Sets always want 4.
+    let pops = |rule_set| {
+        let options = RoomOptions {
+            puyo_to_clear: 3,
+            target_point: 120,
+            ..RoomOptions::default()
+        };
+        let mut m = one_remote(rule_set, options, 2);
+        let mut log = remote_turn(&mut m, 0, drop_pair((0, 0), 0));
+        log.extend(remote_turn(&mut m, 0, drop_pair((0, 1), 0)));
+        events(&log)
+            .iter()
+            .filter(|e| matches!(e, Event::Popped { .. }))
+            .count()
+    };
+    assert_eq!(pops(RuleSetKind::Tsu), 1);
+    for rule_set in [RuleSetKind::Fever, RuleSetKind::Fever15] {
+        assert_eq!(pops(rule_set), 0, "{rule_set:?}");
+    }
+}
+
+#[test]
+fn lose_check() {
+    // Six pairs fill a column to the 12th row, blue and green in turn
+    // (green first in column 2), so that nothing links.
+    let fill = |m: &mut Match, column| {
+        let (a, b) = if column == 2 { (1, 2) } else { (2, 1) };
+        for pair in [(a, a), (b, b), (a, a), (b, b), (a, a), (b, b)] {
+            remote_turn(m, 0, drop_pair(pair, column));
+        }
+    };
+    // Tsu: the column right of the spawn cell can fill up; the spawn
+    // cell's cannot.
+    let mut m = one_remote(RuleSetKind::Tsu, RoomOptions::default(), 2);
+    fill(&mut m, 3);
+    assert_eq!(m.view().seat(0).phase(), Phase::Move);
+    fill(&mut m, 2);
+    assert_eq!(m.view().seat(0).phase(), Phase::WaitLose);
+    // Fever (character 2 deals only doublets): the cell right of the spawn
+    // cell loses too.
+    let mut m = one_remote(
+        RuleSetKind::Fever,
+        RoomOptions {
+            target_point: 120,
+            ..RoomOptions::default()
+        },
+        2,
+    );
+    fill(&mut m, 3);
+    assert_eq!(m.view().seat(0).phase(), Phase::WaitLose);
+}
+
+#[test]
+fn attack_formula() {
+    // Seed 6's two-chain, dropped without Down: 4 reds score 40, then 4
+    // greens 320 (`Player::destroyPuyos`): `units * 3 / (divider + 1)`,
+    // the score left below a unit carried to the next link.
+    let two_chain = |m: &mut Match, confirm: &[usize]| {
+        let mut log = Vec::new();
+        for (column, rotation) in TWO_CHAIN {
+            log.extend(place_with(m, column, rotation, Drop::Off));
+            let input = confirm
+                .iter()
+                .fold(TickInput::new(), |i, &s| i.receive(s, GameMessage::Ack));
+            log.push(m.tick(input));
+        }
+        attack(&log)
+    };
+    let room = |target_point, seats: usize| {
+        let mut all = vec![SeatSetup::local()];
+        all.extend((1..seats as u32).map(SeatSetup::remote));
+        Match::new(MatchSetup {
+            rule_set: RuleSetKind::Tsu,
+            options: RoomOptions {
+                target_point,
+                ..RoomOptions::default()
+            },
+            seed: 6,
+            seats: all,
+        })
+    };
+    // Alone, the divider is 2: 40 and 320 garbage at target point 1.
+    assert_eq!(two_chain(&mut room(1, 1), &[]), [40, 320]);
+    // Three Seats: the divider is 3, so 40 * 3 / 4 = 30 and 320 * 3 / 4.
+    assert_eq!(two_chain(&mut room(1, 3), &[1, 2]), [30, 240]);
+    // Target point 70, alone: 40 is no unit and carries over, so the
+    // second link's 320 makes 360, 5 units (not 320's 4).
+    let sent = two_chain(&mut room(70, 1), &[]);
+    assert_eq!(positive(&sent), [5]);
+
+    // Fever: a `p` that says its Seat placed with garbage on its way
+    // (bonus EQ) adds one garbage to the next link. Four reds there score
+    // 40, no unit of 120.
+    let pop = |bonus_eq| {
+        let mut m = one_remote(
+            RuleSetKind::Fever,
+            RoomOptions {
+                target_point: 120,
+                ..RoomOptions::default()
+            },
+            2,
+        );
+        remote_turn(&mut m, 0, drop_pair((0, 0), 0));
+        let GameMessage::Place(mut p) = drop_pair((0, 0), 0) else {
+            unreachable!()
+        };
+        p.bonus_eq = bonus_eq;
+        positive(&attack(&remote_turn(&mut m, 0, GameMessage::Place(p))))
+    };
+    assert_eq!(pop(0), [] as [i32; 0]);
+    assert_eq!(pop(1), [1]);
+}
+
+fn positive(sent: &[i32]) -> Vec<i32> {
+    sent.iter().copied().filter(|&a| a > 0).collect()
+}
+
+#[test]
+fn attacker_deregistration() {
+    // The Remote Seat's two-chain: four reds pop, then the greens.
+    let mut m = two_seat(
+        6,
+        RoomOptions {
+            target_point: 1,
+            ..RoomOptions::default()
+        },
+    );
+    send_remote(&mut m, [GameMessage::NoGarbage]);
+    for p in [
+        remote_place((1, 1), (1, 0), (1, 1)),
+        remote_place((0, 0), (0, 0), (0, 1)),
+        remote_place((0, 1), (0, 2), (0, 3)),
+    ] {
+        remote_turn(&mut m, 1, p);
+    }
+    let phase = |m: &Match| m.view().seat(1).phase();
+    run_until(&mut m, 400, |m| phase(m) == Phase::Move);
+    send_remote(&mut m, [remote_place((0, 1), (1, 2), (1, 3))]);
+    // The Local Seat's garbage each time it changes: in flight while the
+    // chain goes on, due once it ends.
+    let mut trays = vec![(0, 0)];
+    for _ in 0..200 {
+        m.tick(TickInput::new());
+        let g = m.view().seat(0).garbage();
+        if trays.last() != Some(&(g.incoming, g.ready)) {
+            trays.push((g.incoming, g.ready));
+        }
+    }
+    assert_eq!(trays[..3], [(0, 0), (40, 0), (0, 360)]);
+}
+
+#[test]
+fn margin_time() {
+    // A Remote Seat, target point 8, margin time 16 s (960 Ticks). Four
+    // reds score 40 each time; each `p` carries the peer's margin timer.
+    let mut m = one_remote(
+        RuleSetKind::Tsu,
+        RoomOptions {
+            target_point: 8,
+            margin_time: 16,
+            ..RoomOptions::default()
+        },
+        2,
+    );
+    // A pair that stays, so that no pop is an all clear.
+    remote_turn(&mut m, 0, drop_pair((1, 2), 5));
+    let mut pop = |margin_timer| {
+        let with_timer = |p: GameMessage| match p {
+            GameMessage::Place(mut p) => {
+                p.margin_timer = margin_timer;
+                GameMessage::Place(p)
+            }
+            other => other,
+        };
+        remote_turn(&mut m, 0, with_timer(drop_pair((0, 0), 0)));
+        attack(&remote_turn(&mut m, 0, with_timer(drop_pair((0, 0), 0))))
+    };
+    // Within the margin time the target point stands: 40 / 8 = 5.
+    assert_eq!(pop(0), [5]);
+    // Past it, 3/4 of it (6): 6 units, 4 points carried.
+    assert_eq!(pop(1000), [6]);
+    // 16 s later, half of it (4): 44 / 4 = 11.
+    assert_eq!(pop(1960), [11]);
+    // Then 3/4 of that half (3): 13 units, 1 point carried.
+    assert_eq!(pop(2920), [13]);
+    // A timer more than 20 s (1200 Ticks) ahead of the Seat's own (about
+    // 3100 by now) is not taken: still 3, 41 / 3 = 13, where 4700's step
+    // (2) would send 41 / 2 = 20.
+    assert_eq!(pop(4700), [13]);
 }

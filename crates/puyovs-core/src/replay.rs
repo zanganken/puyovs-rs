@@ -52,6 +52,7 @@ impl std::error::Error for Unsupported {}
 const TSU_ONLINE: i32 = 5;
 const FEVER_ONLINE: i32 = 6;
 const FEVER15_ONLINE: i32 = 7;
+const ENDLESSFEVERVS_ONLINE: i32 = 8;
 /// The `.rvs` player type of the recording player's own Seat.
 const HUMAN: u8 = 0;
 /// The `.rvs` player type of a Seat played on another client.
@@ -64,6 +65,7 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
         TSU_ONLINE => RuleSetKind::Tsu,
         FEVER_ONLINE => RuleSetKind::Fever,
         FEVER15_ONLINE => RuleSetKind::Fever15,
+        ENDLESSFEVERVS_ONLINE => RuleSetKind::EndlessFeverVs,
         other => return Err(Unsupported::RuleSet(other)),
     };
     let seats = replay

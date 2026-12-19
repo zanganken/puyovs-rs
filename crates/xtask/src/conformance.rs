@@ -240,11 +240,12 @@ mod tests {
     }
 
     #[test]
-    fn an_endless_fever_vs_replay_is_unsupported_with_its_cause() {
-        // The corpus has no Endless Fever VS (#46): a Fever replay with its
-        // rules number changed stands in for one.
+    fn an_offline_replay_is_unsupported_with_its_cause() {
+        // The corpus holds only online Rule Sets: a Fever replay with its
+        // rules number changed to Excavation (9) stands in for an offline
+        // one.
         let mut replay = fixture("fever-2p-1");
-        replay[40..44].copy_from_slice(&8_i32.to_le_bytes());
+        replay[40..44].copy_from_slice(&9_i32.to_le_bytes());
         assert_eq!(
             classify(&replay, &MatchLogic),
             Verdict::Unsupported("rule set N is not supported yet".into())

@@ -30,9 +30,14 @@ fn trace(name: &str) -> Trace {
     load(&path)
 }
 
-const TRACES: [&str; 4] = [
+const TRACES: [&str; 9] = [
+    "efvs-custom-options",
+    "efvs-default",
+    "fever-custom-options",
     "fever-default",
+    "fever15-custom-options",
     "fever15-default",
+    "tsu-custom-colours",
     "tsu-custom-options",
     "tsu-default",
 ];
@@ -56,15 +61,20 @@ macro_rules! trace_tests {
 }
 
 trace_tests! {
+    efvs_custom_options => "efvs-custom-options",
+    efvs_default => "efvs-default",
+    fever_custom_options => "fever-custom-options",
     fever_default => "fever-default",
+    fever15_custom_options => "fever15-custom-options",
     fever15_default => "fever15-default",
+    tsu_custom_colours => "tsu-custom-colours",
     tsu_custom_options => "tsu-custom-options",
     tsu_default => "tsu-default",
 }
 
 #[test]
 fn the_tsu_traces_cover_garbage_and_forgiveness() {
-    for name in ["tsu-default", "tsu-custom-options"] {
+    for name in ["tsu-default", "tsu-custom-options", "tsu-custom-colours"] {
         let t = trace(name);
         let sent = |prefix: &str| {
             t.ticks
@@ -106,6 +116,98 @@ fn the_fever_traces_cover_fevers_offsets_and_every_shape() {
             .filter(|(s, m)| *s == 0 && m.starts_with("p|"))
             .count();
         assert!(placed >= 16, "{name}: only {placed} pieces");
+    }
+}
+
+#[test]
+fn every_online_rule_set_has_a_custom_options_trace() {
+    for rule_set in ["tsu", "fever", "fever15", "efvs"] {
+        let custom = TRACES.iter().map(|n| (n, trace(n))).find(|(_, t)| {
+            let o = t.header.options;
+            t.header.rule_set == rule_set
+                && o.margin_time != 192
+                && o.required_chain > 0
+                && (rule_set == "tsu" || o.fever_power != 100)
+        });
+        assert!(custom.is_some(), "{rule_set}: no custom room options");
+    }
+    // Fixed colours other than the default 4, in each Rule Set.
+    for rule_set in ["tsu", "fever", "fever15", "efvs"] {
+        assert!(
+            TRACES
+                .iter()
+                .map(|n| trace(n))
+                .any(|t| t.header.rule_set == rule_set
+                    && t.header.seats.iter().all(|s| s.colors != 4)),
+            "{rule_set}: only 4 colours"
+        );
+    }
+}
+
+#[test]
+fn the_endless_fever_vs_trace_outlasts_its_fever_time() {
+    let t = trace("efvs-default");
+    assert_eq!(t.header.rule_set, "efvs");
+    // Both Seats start with a full gauge and 270 garbage on the normal tray.
+    let first = &t.ticks[0];
+    for s in &first.seats {
+        assert_eq!((s.fever_count, s.gq), (Some(7), 270));
+    }
+    // 99 seconds of fever time, which never run down: no fever ends, though
+    // the match goes on past them, and everyone stays in fever.
+    let started = t
+        .ticks
+        .iter()
+        .find(|r| r.seats.iter().all(|s| s.fever == Some(1)))
+        .expect("both Seats in fever")
+        .t;
+    let last = t.ticks.last().expect("records").t;
+    assert!(last > started + 99 * 60, "ends at Tick {last}");
+    let sent = |m: &str| {
+        t.ticks
+            .iter()
+            .flat_map(|r| &r.out)
+            .filter(|(_, s)| s == m)
+            .count()
+    };
+    assert_eq!(sent("fe"), 0);
+    assert!(sent("fc") > 0 && sent("fo") > 0 && sent("l") > 0);
+}
+
+/// Legacy Rule `forgive-garbage`: every trace has turns where a Seat had
+/// garbage due when it sent `n`, and the Rust Remote Seats agree each time
+/// (the desync check computes the `g` or `n` they expect).
+#[test]
+fn forgive_garbage() {
+    for name in TRACES {
+        let t = trace(name);
+        let forgiven: usize = t.ticks.iter().map(|r| r.forgiven.len()).sum();
+        assert!(forgiven > 0, "{name}: no garbage forgiven");
+        check(name, &t).unwrap_or_else(|report| panic!("{report}"));
+    }
+}
+
+/// Legacy Rule `fever-chain-length`: the fever traces lengthen the fever
+/// chain after a success and shorten it by 1 and by 2 after failures,
+/// always within 3-15, and the Rust Seats follow every step.
+#[test]
+fn fever_chain_length() {
+    let mut steps = std::collections::BTreeSet::new();
+    for name in TRACES.iter().filter(|n| !n.starts_with("tsu")) {
+        let t = trace(name);
+        for seat in 0..2 {
+            let lengths: Vec<i32> = t
+                .ticks
+                .iter()
+                .filter_map(|r| r.seats[seat].fever_chain)
+                .collect();
+            assert!(lengths.iter().all(|l| (3..=15).contains(l)), "{name}");
+            steps.extend(lengths.windows(2).map(|w| w[1] - w[0]).filter(|d| *d != 0));
+        }
+        check(name, &t).unwrap_or_else(|report| panic!("{report}"));
+    }
+    for step in [1, -1, -2] {
+        assert!(steps.contains(&step), "no fever chain step of {step}");
     }
 }
 
@@ -158,6 +260,26 @@ fn a_tampered_trace_reports_the_first_divergence() {
         ),
         "{report}"
     );
+}
+
+#[test]
+fn a_trace_that_ends_mid_turn_is_compared_up_to_its_end() {
+    // Cut `tsu-default` just after a Seat's `p`: Legacy's last state is that
+    // Tick's, while the Rust Seat plays the rest of the turn.
+    let (_, path) = traces()
+        .into_iter()
+        .find(|(n, _)| n == "tsu-default")
+        .expect("trace exists");
+    let text = std::fs::read_to_string(path).expect("readable trace");
+    let lines: Vec<&str> = text.lines().collect();
+    let cut = lines
+        .iter()
+        .skip(200)
+        .position(|l| l.contains("\"p|"))
+        .expect("a placement")
+        + 201;
+    let t = Trace::parse(&lines[..=cut].join("\n")).expect("valid trace");
+    check("tsu-default", &t).expect("compared only up to the last record");
 }
 
 #[test]
