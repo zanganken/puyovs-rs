@@ -1,16 +1,20 @@
 //! The `ReplayPlayer`: plays a recorded [`Replay`] through a [`Match`],
-//! feeding each recorded message at the Tick it was received, and seeks by
-//! re-simulating from a cached [`Match`] clone.
+//! feeding each recorded message and Button edge at the Tick it was
+//! recorded, and seeks by re-simulating from a cached [`Match`] clone.
+//!
+//! A Seat played on another client is a Remote Seat. The Seat of the player
+//! who recorded the replay is a Replayed Seat, steered by its Button edges
+//! and placed by its own recorded `p`.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::game::{
-    Driver, Match, MatchSetup, MatchView, RoomOptions, RuleSetKind, SeatSetup, TickInput,
+    Buttons, Driver, Match, MatchSetup, MatchView, RoomOptions, RuleSetKind, SeatSetup, TickInput,
     TickOutput,
 };
 use crate::message::GameMessage;
-use crate::rvs::Replay;
+use crate::rvs::{ControllerEdge, Replay};
 
 /// Ticks between cached `Match` clones.
 const CACHE_EVERY: u32 = 600;
@@ -28,8 +32,7 @@ pub(crate) fn fed(message: &GameMessage) -> bool {
 pub enum Unsupported {
     /// A Rule Set other than online Tsu (the `.rvs` rules number).
     RuleSet(i32),
-    /// A Seat that is not an active Remote Seat: the recording player's own
-    /// Seat, or an empty slot.
+    /// A Seat that is not active, or played by a CPU.
     Seat(usize),
 }
 
@@ -37,7 +40,7 @@ impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::RuleSet(r) => write!(f, "rule set {r} is not supported yet"),
-            Self::Seat(s) => write!(f, "seat {} is not an active online seat", s + 1),
+            Self::Seat(s) => write!(f, "seat {} is not an active human or online seat", s + 1),
         }
     }
 }
@@ -46,6 +49,8 @@ impl std::error::Error for Unsupported {}
 
 /// The `.rvs` rules number of Legacy's online Tsu.
 const TSU_ONLINE: i32 = 5;
+/// The `.rvs` player type of the recording player's own Seat.
+const HUMAN: u8 = 0;
 /// The `.rvs` player type of a Seat played on another client.
 const ONLINE: u8 = 2;
 
@@ -60,14 +65,17 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            if p.active == 0 || p.player_type != ONLINE {
-                return Err(Unsupported::Seat(i));
-            }
+            let driver = match p.player_type {
+                _ if p.active == 0 => return Err(Unsupported::Seat(i)),
+                HUMAN => Driver::Replayed,
+                ONLINE => Driver::Remote,
+                _ => return Err(Unsupported::Seat(i)),
+            };
             Ok(SeatSetup {
                 character: p.character,
                 colors: p.colors,
                 peer_id: p.online_id as u32,
-                driver: Driver::Remote,
+                driver,
             })
         })
         .collect::<Result<_, _>>()?;
@@ -90,6 +98,8 @@ pub struct ReplayPlayer {
     current: Match,
     /// Messages by the Tick they were received, in recorded order.
     messages: BTreeMap<u32, Vec<(usize, GameMessage)>>,
+    /// Per Seat, the Buttons held from each Tick where they change.
+    held: Vec<BTreeMap<u32, Buttons>>,
     /// `cache[k]` is the Match at Tick `k * CACHE_EVERY`.
     cache: Vec<Match>,
 }
@@ -111,10 +121,12 @@ impl ReplayPlayer {
         for list in messages.values_mut() {
             list.sort_by_key(|(seat, _)| *seat);
         }
+        let held = replay.players.iter().map(|p| held(&p.edges)).collect();
         Ok(Self {
             cache: vec![current.clone()],
             current,
             messages,
+            held,
         })
     }
 
@@ -131,6 +143,11 @@ impl ReplayPlayer {
     pub fn tick(&mut self) -> TickOutput {
         let t = self.current.view().tick();
         let mut input = TickInput::new();
+        for (seat, changes) in self.held.iter().enumerate() {
+            if let Some((_, &buttons)) = changes.range(..=t).next_back() {
+                input = input.hold(seat, buttons);
+            }
+        }
         for (seat, m) in self.messages.get(&t).into_iter().flatten() {
             input = input.receive(*seat, m.clone());
         }
@@ -153,4 +170,32 @@ impl ReplayPlayer {
             self.tick();
         }
     }
+}
+
+/// The Buttons held from each Tick where a recorded edge changes them.
+/// Codes pair up as press and release of Up, Down, Left, Right, A and B
+/// (`Controller::record`); an unknown code changes nothing.
+fn held(edges: &[ControllerEdge]) -> BTreeMap<u32, Buttons> {
+    const BUTTONS: [Buttons; 6] = [
+        Buttons::UP,
+        Buttons::DOWN,
+        Buttons::LEFT,
+        Buttons::RIGHT,
+        Buttons::A,
+        Buttons::B,
+    ];
+    let mut held = Buttons::NONE;
+    let mut changes = BTreeMap::new();
+    for e in edges {
+        let Some(&button) = BUTTONS.get(usize::from(e.code / 2)) else {
+            continue;
+        };
+        held = if e.code % 2 == 0 {
+            held | button
+        } else {
+            held.without(button)
+        };
+        changes.insert(e.tick.max(0) as u32, held);
+    }
+    changes
 }

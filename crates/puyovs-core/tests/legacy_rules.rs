@@ -441,3 +441,35 @@ fn lowest_id_seed() {
     );
     assert_eq!(agreed_seed(&[]), None);
 }
+
+#[test]
+fn spectate_snapshot_format() {
+    // A fresh Match after one Tick, as Puyolib writes it: 15 fields, an
+    // empty board as all 90 cells (Legacy's trim keeps them when nothing is
+    // left to trim), Tsu's fever values, and no fever garbage queue.
+    let mut m = seed5_match();
+    m.tick(TickInput::new());
+    let empty = "0".repeat(90);
+    let text = |m: &puyovs_core::game::Match, seat| {
+        GameMessage::Spectate(Box::new(m.snapshot(seat).expect("seat"))).to_text()
+    };
+    assert_eq!(
+        text(&m, 0),
+        format!("spectate|0|{empty} |0|{empty} |0|5|0|0|4|1|0|5|0|0|0|")
+    );
+
+    // Mid-Match, byte for byte what Puyolib sent for the same Seats.
+    let example = legacy_spectate_example();
+    let mut m = seed5_match();
+    let last = example.snapshots.last().unwrap().0;
+    for t in 0..=last {
+        let mut input = TickInput::new();
+        for (_, seat, message) in example.sent.iter().filter(|(at, ..)| *at == t) {
+            input = input.receive_text(*seat, message);
+        }
+        m.tick(input);
+        for (_, seat, expected) in example.snapshots.iter().filter(|(at, ..)| *at == t) {
+            assert_eq!(&text(&m, *seat), expected, "Tick {t}, Seat {seat}");
+        }
+    }
+}
