@@ -5,9 +5,10 @@
 mod common;
 
 use common::*;
+use puyovs_core::conformance;
 use puyovs_core::game::{
-    Diagnostic, Event, Match, MatchSetup, Phase, Problem, RoomOptions, RuleSetKind, SeatSetup,
-    TickInput, TickOutput,
+    Diagnostic, Event, Match, MatchSetup, Phase, Problem, RoomOptions, RoundTripMargin,
+    RuleSetKind, SeatSetup, TickInput, TickOutput,
 };
 use puyovs_core::message::GameMessage;
 
@@ -20,6 +21,9 @@ const GREEN: (i32, i32) = (1, 1);
 struct Watched {
     m: Match,
     round_trip: i32,
+    /// Round trips each Seat's peer takes in turn, when they vary.
+    round_trips: Vec<i32>,
+    acks_sent: [usize; 2],
     acks_due: Vec<(u32, usize)>,
     log: Vec<TickOutput>,
     /// Both Seats' game state after each Tick.
@@ -28,6 +32,11 @@ struct Watched {
 
 impl Watched {
     fn new(round_trip: i32) -> Self {
+        Self::with_round_trips(vec![round_trip])
+    }
+
+    /// Each Seat's peer takes these round trips in turn (all `>= 0`).
+    fn with_round_trips(round_trips: Vec<i32>) -> Self {
         let mut w = Self {
             m: Match::new(MatchSetup {
                 rule_set: RuleSetKind::Tsu,
@@ -35,7 +44,9 @@ impl Watched {
                 seed: 6,
                 seats: vec![SeatSetup::remote(1), SeatSetup::remote(2)],
             }),
-            round_trip,
+            round_trip: round_trips[0],
+            round_trips,
+            acks_sent: [0; 2],
             acks_due: Vec::new(),
             log: Vec::new(),
             states: Vec::new(),
@@ -67,7 +78,10 @@ impl Watched {
                 .iter()
                 .filter(|o| o.message == GameMessage::Ack)
             {
-                self.acks_due.push((t + self.round_trip as u32, 1 - o.seat));
+                let to = 1 - o.seat;
+                let rtt = self.round_trips[self.acks_sent[to] % self.round_trips.len()];
+                self.acks_sent[to] += 1;
+                self.acks_due.push((t + rtt as u32, to));
             }
         }
         self.log.push(out);
@@ -154,7 +168,11 @@ impl Watched {
 /// Seat 1 pops six reds, which puts garbage due on Seat 0; Seat 0's `p`
 /// arrives `after` Ticks later, then its `n`.
 fn watched_n_after_garbage_came_due(round_trip: i32, after: u32) -> Watched {
-    let mut w = Watched::new(round_trip);
+    watched_n_with_round_trips(vec![round_trip], after)
+}
+
+fn watched_n_with_round_trips(round_trips: Vec<i32>, after: u32) -> Watched {
+    let mut w = Watched::with_round_trips(round_trips);
     w.seat_1_pops_six_reds();
     w.after_seat_0_due(after);
     w.tick_with(vec![(0, remote_place(GREEN, (5, 0), (5, 1)))]);
@@ -246,7 +264,7 @@ fn garbage_due_less_than_a_round_trip_before_a_g_is_not_in_it() {
     );
 }
 
-fn margins(problems: &[Problem]) -> Vec<Option<u32>> {
+fn full_margins(problems: &[Problem]) -> Vec<Option<RoundTripMargin>> {
     problems
         .iter()
         .map(|p| match p {
@@ -256,6 +274,52 @@ fn margins(problems: &[Problem]) -> Vec<Option<u32>> {
             _ => unreachable!(),
         })
         .collect()
+}
+
+fn margins(problems: &[Problem]) -> Vec<Option<u32>> {
+    full_margins(problems)
+        .into_iter()
+        .map(|m| m.map(|m| m.ticks))
+        .collect()
+}
+
+#[test]
+fn a_spectator_seat_with_jittery_round_trips_is_inconclusive_within_the_spread() {
+    // Seat 0's peer takes 4 and 10 Ticks in turn: the last round trip is
+    // 10, and they spread over 6. Garbage due 12 Ticks before the `p` is 3
+    // Ticks from forgiven: inside the spread, so it could be jitter.
+    let w = watched_n_with_round_trips(vec![4, 10], 12);
+    let m = full_margins(&w.drop_desyncs());
+    let [Some(m)] = m[..] else { panic!("{m:?}") };
+    assert_eq!(
+        m,
+        RoundTripMargin {
+            ticks: 3,
+            spectator_spread: Some(6)
+        }
+    );
+    assert!(conformance::inconclusive(&m));
+}
+
+#[test]
+fn a_spectator_seat_with_stable_round_trips_desyncs_two_ticks_off() {
+    let at = |after| {
+        let m = full_margins(&watched_n_after_garbage_came_due(10, after).drop_desyncs());
+        let [Some(m)] = m[..] else { panic!("{m:?}") };
+        m
+    };
+    let one_off = at(10);
+    assert_eq!(
+        one_off,
+        RoundTripMargin {
+            ticks: 1,
+            spectator_spread: Some(0)
+        }
+    );
+    assert!(conformance::inconclusive(&one_off));
+    let two_off = at(11);
+    assert_eq!(two_off.ticks, 2);
+    assert!(!conformance::inconclusive(&two_off));
 }
 
 #[test]

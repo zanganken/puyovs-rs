@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use crate::game::{Color, Diagnostic, Event, Problem, PuyoKind};
+use crate::game::{Color, Diagnostic, Event, Problem, PuyoKind, RoundTripMargin};
 use crate::message::GameMessage;
 use crate::replay::{ReplayPlayer, fed};
 use crate::rvs::Replay;
@@ -84,7 +84,7 @@ pub trait Simulation {
     /// the recording: by how many Ticks the measured round trip to the peer
     /// would have to be off for the recording to be right, if any change
     /// of it would do (see [`Problem::Desync`]).
-    fn round_trip_margin(&self, _seat: usize, _tick: i32) -> Option<u32> {
+    fn round_trip_margin(&self, _seat: usize, _tick: i32) -> Option<RoundTripMargin> {
         None
     }
 }
@@ -186,7 +186,7 @@ impl GameLogic for MatchLogic {
 struct MatchSimulation {
     start: ReplayPlayer,
     observations: Vec<Observation>,
-    margins: HashMap<(usize, i32), u32>,
+    margins: HashMap<(usize, i32), RoundTripMargin>,
 }
 
 impl Simulation for MatchSimulation {
@@ -194,7 +194,7 @@ impl Simulation for MatchSimulation {
         self.observations.clone()
     }
 
-    fn round_trip_margin(&self, seat: usize, tick: i32) -> Option<u32> {
+    fn round_trip_margin(&self, seat: usize, tick: i32) -> Option<RoundTripMargin> {
         self.margins.get(&(seat, tick)).copied()
     }
 
@@ -251,7 +251,8 @@ pub struct Divergence {
 
 /// How far, in Ticks, the measured round trip to a peer may be from the one
 /// that decided its garbage, so that a decision this close to the boundary
-/// is [`Outcome::Inconclusive`].
+/// is [`Outcome::Inconclusive`]. A spectator's round trips get more: see
+/// [`tolerance`].
 ///
 /// Whether a peer's garbage was forgiven, and how much of it it had seen come
 /// due, depends on when it came due on the peer's own client. The recording
@@ -261,6 +262,27 @@ pub struct Divergence {
 /// round trip differs from the last by that jitter. So a decision within one
 /// Tick of the boundary can go either way, and its desync tells nothing.
 pub const ROUND_TRIP_TOLERANCE: u32 = 1;
+
+/// How far off the round trip behind a garbage decision may be before its
+/// desync counts.
+///
+/// A round trip measured from this client's own drops spans one network
+/// path and back, and stays within [`ROUND_TRIP_TOLERANCE`]. A spectator's
+/// spans two peers' paths (each peer's `d` against the other Seat's drop),
+/// and jumps by several Ticks from one turn to the next, so for it the
+/// tolerance is the spread of its recent round trips when that is wider.
+pub fn tolerance(margin: &RoundTripMargin) -> u32 {
+    margin
+        .spectator_spread
+        .map_or(ROUND_TRIP_TOLERANCE, |spread| {
+            spread.max(ROUND_TRIP_TOLERANCE)
+        })
+}
+
+/// Whether a garbage decision this far from the boundary could be jitter.
+pub fn inconclusive(margin: &RoundTripMargin) -> bool {
+    margin.ticks <= tolerance(margin)
+}
 
 /// Why a Divergence is [`Outcome::Inconclusive`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,15 +308,17 @@ impl std::fmt::Display for Inconclusive {
 pub enum Outcome {
     NotImplemented,
     Passed,
-    /// The first Divergence is a garbage decision within
-    /// [`ROUND_TRIP_TOLERANCE`] of the measured round trip's boundary: it
-    /// could be jitter, so it is neither a pass nor a Divergence.
+    /// The first Divergence is a garbage decision within [`tolerance`] of
+    /// the measured round trip's boundary: it could be jitter, so it is
+    /// neither a pass nor a Divergence.
     Inconclusive {
         divergence: Divergence,
         reason: Inconclusive,
         /// Ticks the round trip would have to be off for the recording to be
         /// right.
         margin: u32,
+        /// The [`tolerance`] it was within, in Ticks.
+        tolerance: u32,
         report: String,
     },
     Diverged {
@@ -450,19 +474,21 @@ pub fn run(name: &str, logic: &dyn GameLogic, replay: &Replay) -> Outcome {
             let mut report = render_report(name, replay, sim.as_ref(), &divergence);
             let margin = sim
                 .round_trip_margin(divergence.seat, divergence.tick)
-                .filter(|&m| m <= ROUND_TRIP_TOLERANCE);
+                .filter(inconclusive);
             match (inconclusive_reason(&divergence), margin) {
-                (Some(reason), Some(margin)) => {
+                (Some(reason), Some(m)) => {
+                    let (margin, tolerance) = (m.ticks, tolerance(&m));
                     let _ = writeln!(
                         report,
                         "\nInconclusive ({reason}): the decision is {margin} Tick(s) from the \
                          measured round trip's boundary, within the tolerance of \
-                         {ROUND_TRIP_TOLERANCE}, so jitter could explain it."
+                         {tolerance}, so jitter could explain it."
                     );
                     Outcome::Inconclusive {
                         divergence,
                         reason,
                         margin,
+                        tolerance,
                         report,
                     }
                 }
@@ -698,9 +724,9 @@ mod tests {
     /// the measured round trip's boundary.
     struct TimedLogic {
         observations: Vec<Observation>,
-        margins: Vec<(usize, i32, u32)>,
+        margins: Vec<(usize, i32, RoundTripMargin)>,
     }
-    struct Timed(Vec<Observation>, Vec<(usize, i32, u32)>);
+    struct Timed(Vec<Observation>, Vec<(usize, i32, RoundTripMargin)>);
     impl Simulation for Timed {
         fn observations(&self) -> Vec<Observation> {
             self.0.clone()
@@ -708,7 +734,7 @@ mod tests {
         fn boards_at(&self, _: i32) -> Vec<Vec<String>> {
             vec![]
         }
-        fn round_trip_margin(&self, seat: usize, tick: i32) -> Option<u32> {
+        fn round_trip_margin(&self, seat: usize, tick: i32) -> Option<RoundTripMargin> {
             self.1
                 .iter()
                 .find(|&&(s, t, _)| (s, t) == (seat, tick))
@@ -725,8 +751,19 @@ mod tests {
     }
 
     /// Runs the replay with the `g|6` at Tick 130 recomputed as `actual`,
-    /// a decision `margin` Ticks from the round trip's boundary.
+    /// a decision `margin` Ticks from the boundary of a round trip measured
+    /// from this client's own drops.
     fn with_g_recomputed(actual: GameMessage, margin: u32) -> Outcome {
+        with_g_recomputed_at(
+            actual,
+            RoundTripMargin {
+                ticks: margin,
+                spectator_spread: None,
+            },
+        )
+    }
+
+    fn with_g_recomputed_at(actual: GameMessage, margin: RoundTripMargin) -> Outcome {
         let r = replay();
         let mut observations = expected_observations(&r);
         observations[1] = observe(0, 130, &actual).unwrap();
@@ -748,6 +785,7 @@ mod tests {
             reason,
             margin,
             report,
+            ..
         } = o
         else {
             panic!("{o:?}");
@@ -792,5 +830,39 @@ mod tests {
         // A `p` where the `g` was: not a forgiveness decision.
         let o = with_g_recomputed(place(13), 1);
         assert!(matches!(o, Outcome::Diverged { .. }), "{o:?}");
+    }
+
+    #[test]
+    fn a_spectators_tolerance_widens_to_the_spread_of_its_round_trips() {
+        let spectated = |ticks, spread| {
+            with_g_recomputed_at(
+                GameMessage::NoGarbage,
+                RoundTripMargin {
+                    ticks,
+                    spectator_spread: Some(spread),
+                },
+            )
+        };
+        let o = spectated(4, 4);
+        assert!(
+            matches!(
+                o,
+                Outcome::Inconclusive {
+                    margin: 4,
+                    tolerance: 4,
+                    ..
+                }
+            ),
+            "{o:?}"
+        );
+        assert!(matches!(spectated(5, 4), Outcome::Diverged { .. }));
+        // A steady spectator keeps the fixed tolerance.
+        assert!(matches!(spectated(1, 0), Outcome::Inconclusive { .. }));
+        assert!(matches!(spectated(2, 0), Outcome::Diverged { .. }));
+        // So does a round trip measured from this client's own drops.
+        assert!(matches!(
+            with_g_recomputed(GameMessage::NoGarbage, 2),
+            Outcome::Diverged { .. }
+        ));
     }
 }

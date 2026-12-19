@@ -13,7 +13,7 @@ use super::rng::{ClassicPuyoRng, NuisanceBag};
 use super::rules::Rules;
 use super::{
     Color, Driver, Event, Incoming, Outbound, Phase, PoppedGroup, Problem, PuyoKind, Recipient,
-    SeatSetup, TickOutput,
+    RoundTripMargin, SeatSetup, TickOutput,
 };
 use crate::legacy_float;
 use crate::message::{GameMessage, Move, Place};
@@ -607,6 +607,9 @@ struct Latency {
     early: VecDeque<u32>,
     /// The last round trip measured, in Ticks.
     round_trip: Option<i32>,
+    /// The last [`SPREAD_WINDOW`] round trips, while they are measured the
+    /// spectator's way; empty otherwise.
+    spectator_round_trips: VecDeque<i32>,
     /// Ticks since the Seat's garbage last came due from none.
     since_due: Option<u32>,
     /// When the Seat's `p` arrived: the round trip less the Ticks since its
@@ -622,11 +625,19 @@ struct Latency {
 /// round trip.
 const RECENT_DUE_TICKS: u32 = 600;
 
+/// How many recent round trips a spectator's spread is taken over. A
+/// spectator measures one per drop of the other Seat, about one per turn,
+/// and each spans two network paths, so they jump by several Ticks from one
+/// turn to the next. Five turns (a few seconds of play) show that jitter
+/// while still following a connection that gets better or worse; a longer
+/// window would keep one old spike in the spread for longer.
+const SPREAD_WINDOW: usize = 5;
+
 impl Latency {
     /// A drop the peer will confirm was played here.
     fn sent(&mut self) {
         if let Some(age) = self.early.pop_front() {
-            self.round_trip = Some(-ticks(age));
+            self.measured(-ticks(age), true);
         } else {
             self.unconfirmed.push_back(0);
         }
@@ -636,10 +647,29 @@ impl Latency {
     /// played here too, so a `d` with none waiting confirms one to come.
     fn confirmed(&mut self, every_drop_played: bool) {
         if let Some(age) = self.unconfirmed.pop_front() {
-            self.round_trip = Some(ticks(age));
+            self.measured(ticks(age), every_drop_played);
         } else if every_drop_played {
             self.early.push_back(0);
         }
+    }
+
+    fn measured(&mut self, rtt: i32, by_spectator: bool) {
+        self.round_trip = Some(rtt);
+        if by_spectator {
+            self.spectator_round_trips.push_back(rtt);
+            if self.spectator_round_trips.len() > SPREAD_WINDOW {
+                self.spectator_round_trips.pop_front();
+            }
+        } else {
+            self.spectator_round_trips.clear();
+        }
+    }
+
+    /// From the shortest to the longest recent spectator round trip.
+    fn spectator_spread(&self) -> Option<u32> {
+        let rtts = &self.spectator_round_trips;
+        let (min, max) = (rtts.iter().min()?, rtts.iter().max()?);
+        Some(max.abs_diff(*min))
     }
 
     fn came_due(&mut self, amount: i32) {
@@ -697,13 +727,17 @@ impl Latency {
 
     /// By how many Ticks the round trip would have to be off for the peer
     /// to have been right to send `received`, if any change of it would do.
-    fn margin(&self, due: i32, forgiven: bool, received: &GameMessage) -> Option<u32> {
+    fn margin(&self, due: i32, forgiven: bool, received: &GameMessage) -> Option<RoundTripMargin> {
         self.round_trip?;
-        (1..=RECENT_DUE_TICKS).find(|&k| {
+        let ticks_off = (1..=RECENT_DUE_TICKS).find(|&k| {
             let k = ticks(k);
             [k, -k]
                 .iter()
                 .any(|&shift| self.expected_drop(due, forgiven, shift) == *received)
+        })?;
+        Some(RoundTripMargin {
+            ticks: ticks_off,
+            spectator_spread: self.spectator_spread(),
         })
     }
 
