@@ -25,8 +25,11 @@
 //! patches but no wire changes. Run it with
 //! `crates/puyovs-net/tests/enet-interop/run.sh`; CI runs it on Linux.
 
+pub mod challenge;
+pub mod friendly;
 mod handle;
 pub mod packet;
+pub mod ranked;
 pub mod room;
 pub mod server_list;
 mod session;
@@ -34,5 +37,7 @@ pub mod subchannel;
 pub mod transport;
 pub mod version;
 
-pub use handle::{Command, Event, LoginRejection, NetHandle, RankedRules, UserLevel};
+pub use handle::{
+    Command, Event, LoginRejection, NetHandle, RankedMatch, RankedReply, RankedRules, UserLevel,
+};
 pub use room::{CloseReason, Room, RoomConfig, RoomEvent, RoomSeat, RoomState};
