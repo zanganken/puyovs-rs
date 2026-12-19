@@ -50,6 +50,9 @@ const COLOR_TIME: u32 = 10 * 60;
 /// Ticks from the last colour pick to the Match's start: the picked menu
 /// fades from `m_colorMenuTimer = -50` to `-2` (`Player::chooseColor`).
 const COLOR_FADE: u32 = 48;
+/// Frames of a colour pick before its menu sets the colours by itself
+/// (`m_colorMenuTimer == 25`, the oracle's 24th `playGame`).
+const MENU_FRAMES: u32 = 24;
 /// The colour menu's highlighted entry before any move (`m_spiceSelect`).
 const DEFAULT_COLOR_PICK: i32 = 2;
 /// `getRandom(1000000)`: seeds are proposed below this.
@@ -210,6 +213,9 @@ pub struct RoomSeat {
     choosing_character: bool,
     color_highlight: i32,
     color_pick: Option<i32>,
+    /// The highlight has moved in this pick, which sets the colours at once
+    /// (`Player::chooseColor`).
+    menu_moved: bool,
     /// Plays in the current Match and hasn't left it.
     in_match: bool,
     /// Game messages waiting for the next Match (Legacy `m_messages`).
@@ -229,6 +235,7 @@ impl RoomSeat {
             choosing_character: false,
             color_highlight: DEFAULT_COLOR_PICK,
             color_pick: None,
+            menu_moved: false,
             in_match: false,
             pending: VecDeque::new(),
         }
@@ -317,6 +324,8 @@ pub struct Room {
     color_timer: u32,
     /// Ticks since the last colour pick.
     since_pick: u32,
+    /// Ticks of the current colour pick.
+    pick_frames: u32,
     series_winner: Option<usize>,
     /// This client's loss in the current Match is reported to the ranked
     /// queue.
@@ -362,6 +371,7 @@ impl Room {
             choice_timer,
             color_timer: COLOR_TIME,
             since_pick: 0,
+            pick_frames: 0,
             series_winner: None,
             loss_reported: false,
             pregame_seed: random_below(PREGAME_SEED_RANGE),
@@ -635,8 +645,13 @@ impl Room {
             wins: seat.wins as i32,
         };
         self.send_peer(peer.id, &update);
-        // Before the first Match too, as Legacy does.
+        // Before the first Match too, as Legacy does. In a colour pick the
+        // Seat has been reset, whatever Match came before; between points
+        // it is still as the last Match left it.
         let snapshot = match &self.game {
+            Some(_) if self.state == RoomState::PickingColors && self.seats[me].in_match => {
+                Some(self.pregame_snapshot())
+            }
             Some(m) => m.snapshot(me),
             None => Some(self.pregame_snapshot()),
         };
@@ -645,8 +660,8 @@ impl Room {
         }
     }
 
-    /// This client's `spectate|` snapshot before the first Match: in the
-    /// colour pick, `Game::resetPlayers` has agreed the seed and the menu
+    /// This client's `spectate|` snapshot before the first Match, or in any
+    /// colour pick: `Game::resetPlayers` has agreed the seed and the menu
     /// sets the colours; until then the Seat is as Legacy creates it.
     fn pregame_snapshot(&self) -> SpectateState {
         let me = &self.seats[0];
@@ -659,6 +674,7 @@ impl Room {
                 seed: self.match_seed(),
                 highlight: me.color_highlight,
                 picked: me.color_pick.is_some(),
+                colors_before_menu: self.colors_before_menu(),
             }
         } else {
             // Reset as well, but left out of the pick (`Player::reset`).
@@ -667,6 +683,22 @@ impl Room {
             }
         };
         pregame_snapshot(self.config.rule_set, &self.config.options, state)
+    }
+
+    /// The colours this client's Seat has until the menu sets them: its
+    /// previous Match's, 4 before the first. The menu sets them from its
+    /// 24th frame, when the highlight moves or when a pick is made.
+    fn colors_before_menu(&self) -> Option<u8> {
+        let me = &self.seats[0];
+        if self.pick_frames >= MENU_FRAMES || me.menu_moved || me.color_pick.is_some() {
+            return None;
+        }
+        Some(
+            self.setup
+                .as_ref()
+                .and_then(|m| m.seats.first())
+                .map_or(SeatSetup::local().colors, |s| s.colors),
+        )
     }
 
     /// The seed the next Match is played with (`Game::resetPlayers`).
@@ -927,6 +959,7 @@ impl Room {
     /// Moves this client's colour highlight (`s|<index>`).
     pub fn highlight_colors(&mut self, index: i32) {
         if self.picking_locally() {
+            self.seats[0].menu_moved |= index != self.seats[0].color_highlight;
             self.seats[0].color_highlight = index;
             self.send_room(&GameMessage::SpiceSelect { index });
         }
@@ -1041,7 +1074,9 @@ impl Room {
         for s in &mut self.seats {
             s.in_match = s.active && s.peer.is_some();
             s.color_pick = None;
+            s.menu_moved = false;
         }
+        self.pick_frames = 0;
         let fixed = matches!(self.config.options.color_count, ColorCount::Fixed(3..=5));
         if fixed {
             self.begin_match();
@@ -1058,6 +1093,7 @@ impl Room {
     /// Seat has picked and the menus have faded.
     fn color_pick_tick(&mut self) {
         self.since_pick = self.since_pick.saturating_add(1);
+        self.pick_frames = self.pick_frames.saturating_add(1);
         let local = self.local_seat();
         for i in 0..self.seats.len() {
             if Some(i) == local || !self.seats[i].in_match || self.seats[i].color_pick.is_some() {

@@ -66,3 +66,10 @@ fixture pregame-efvs "Endless Fever VS before the first Match, CPU seed 1." \
 # Tick 600 Seat 0's pick has made itself and its 12 garbage are due.
 fixture pregame-colour-pick "Tsu, the first colour pick, seed 5, CPU seed 1." \
 	--seed 5 --colors 0 --highlights 4,0 --pregame 0,30,600
+# A later colour pick, after a first Match played to its end (3 colours, the
+# result of the first pick): the Room's reset starts the pick again, from the
+# agreed seed 77. Until the menu appears (frame 25) the colours are still the
+# previous Match's 3; at Tick 600 Seat 0's pick has made itself (5 colours and
+# 12 garbage), Seat 1's menu stands on 2 (4 colours) and never picks.
+fixture later-colour-pick "Tsu, the colour pick after a first Match of 3 colours, seed 5, CPU seed 5, next seed 77." \
+	--seed 5 --cpu-seed 5 --colors 3 --highlights 4,2 --next-seed 77 --later-pick 0,1,24,30,600

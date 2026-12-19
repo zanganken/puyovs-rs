@@ -680,7 +680,73 @@ fn a_newcomer_during_the_first_colour_pick_gets_its_snapshot() {
             PreGame::PickingColors {
                 seed,
                 highlight: 4,
-                picked: true
+                picked: true,
+                colors_before_menu: None,
+            }
+        )
+    );
+}
+
+/// During the colour pick before a later Match, the snapshot is Legacy's
+/// reset Seat, not the finished Match's: PICKCOLORS, the newly agreed seed,
+/// the menu where the last pick left it, and the previous Match's colours
+/// until the menu sets them.
+#[test]
+fn a_newcomer_during_a_later_colour_pick_gets_the_reset_snapshot() {
+    let (net, _relay, addr) = start();
+    let choose = options(ColorCount::PlayersChoose);
+    let (mut alice, mut bob) = alice_and_bob(&net, addr, 3, choose);
+    // The first Match, with the pick 3 (5 colours).
+    play_next_match(&mut alice, &mut bob);
+    let alice_holds = |i: usize, _: &Client| if i == 0 { Buttons::DOWN } else { Buttons::NONE };
+    run(&mut [&mut alice, &mut bob], alice_holds, |c| {
+        c[1].room.state() == RoomState::Idle
+    });
+    assert!(bob.room.rematch());
+    run(&mut [&mut alice, &mut bob], idle, |c| {
+        if c[0].room.can_rematch() {
+            assert!(c[0].room.rematch());
+        }
+        c[0].room.state() == RoomState::PickingColors
+    });
+    // No Tick passes while Carol joins, so the pick has just begun.
+    let mut carol = join(&net, addr, "carol", "alice1", 3, choose);
+    let deadline = Instant::now() + TIMEOUT;
+    while sent_to(&alice, carol.id).len() < 2 {
+        for c in [&mut alice, &mut bob, &mut carol] {
+            c.pump();
+        }
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(alice.room.state(), RoomState::PickingColors);
+
+    let proposal = |c: &Client| -> u32 {
+        let rematch = c
+            .sent_texts()
+            .filter(|t| t.starts_with("rematch|"))
+            .last()
+            .unwrap();
+        rematch.split('|').nth(1).unwrap().parse().unwrap()
+    };
+    let seed = if alice.id < bob.id {
+        proposal(&alice)
+    } else {
+        proposal(&bob)
+    };
+    let to_carol = sent_to(&alice, carol.id);
+    assert!(to_carol[0].starts_with("update|"), "{to_carol:?}");
+    assert_eq!(to_carol.len(), 2, "{to_carol:?}");
+    assert_eq!(
+        to_carol[1],
+        pregame_text(
+            RuleSetKind::Tsu,
+            choose,
+            PreGame::PickingColors {
+                seed,
+                highlight: 3,
+                picked: false,
+                colors_before_menu: Some(5),
             }
         )
     );
