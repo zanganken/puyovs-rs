@@ -35,3 +35,20 @@ These are unchanged: format version, date, duration, seed, rules header, peer id
 | `tsu-2p-target200-chain10.rvs` | TSU_ONLINE | spectator | 2 / 2 | 2025/03/09 | 6667 | 30 | custom room: target point 200, required chain 10 |
 
 Not covered, because the corpus has none: Endless Fever VS Online, offline replays, and format versions 1 and 2.
+
+## Running the local corpus
+
+The 15 fixtures above run in `cargo test`. The full local corpus (about 10,855 replays, never committed because it holds player names) runs by hand, before merging game-logic changes:
+
+```
+cargo xtask conformance                       # corpus/rvs, baseline corpus/conformance-baseline.txt
+cargo xtask conformance path/to/dir           # any directory, searched recursively for .rvs
+cargo xtask conformance --write-baseline      # record the passing files as the baseline
+cargo xtask conformance --baseline FILE       # use another baseline file
+```
+
+It runs the files on up to 4 threads and prints the totals (passed, diverged, unsupported, unreadable), then each failure group, largest first, with three example files. Diverged files are grouped by the first diverging field (`kind`, `g.amount`, `p.color1`, a panic is `panic`); unsupported ones by cause. To see the full report for one file, copy it into a temporary directory and run it as a fixture (`conformance::run` and `render_report` produce it).
+
+With a baseline present, the command lists every file that passed in the baseline and does not now, and exits non-zero. Files that already failed, and files that have gone missing, are not regressions. 100% is not expected. `corpus/` is gitignored, and so is the baseline inside it.
+
+Use `cargo build --release -p xtask` first for speed: the full corpus takes about 20 seconds in release.
