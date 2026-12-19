@@ -305,6 +305,15 @@ impl Seat {
         self.driver == Driver::Remote
     }
 
+    fn replayed(&self) -> bool {
+        self.driver == Driver::Replayed
+    }
+
+    /// The Seat is placed by the `p` at the head of its queue.
+    fn placed_by_message(&self) -> bool {
+        self.driver != Driver::Local
+    }
+
     /// Legacy `m_loseWin == NOWIN && m_active` (`getActivePlayers`).
     fn playing(&self) -> bool {
         self.lose_win == LoseWin::Playing && self.active
@@ -382,7 +391,11 @@ impl Seat {
             let moved = self.piece.tick(&self.field, &mut self.controls, moving);
             self.score += moved.drop_points;
             self.drop_bonus += moved.drop_points;
-            if moved.locked {
+            // A Replayed Seat's piece locks as it did when it was recorded,
+            // so it scores no soft drop after that; if the recorded `p` comes
+            // first, it ends the turn (`MovePuyo::placePuyos` when replaying).
+            let placed = self.replayed() && moving && matches!(self.head(), Some(Head::Place(_)));
+            if moved.locked || placed {
                 // Legacy Rule `own-piece-turns`: one turn per piece locked.
                 self.turns += 1;
                 self.end_phase(rules);
@@ -548,7 +561,10 @@ impl Seat {
 
 /// Takes in one message that arrived for Seat `seat`.
 pub(crate) fn receive(seats: &mut [Seat], seat: usize, incoming: Incoming, out: &mut TickOutput) {
-    let Some(s) = seats.get_mut(seat).filter(|s| s.remote() && s.active) else {
+    let Some(s) = seats
+        .get_mut(seat)
+        .filter(|s| s.placed_by_message() && s.active)
+    else {
         out.diagnose(seat, None, Problem::Ignored);
         return;
     };
@@ -708,7 +724,7 @@ fn create_puyo(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput
     if !s.create_puyo {
         return;
     }
-    let cells = if s.remote() {
+    let cells = if s.placed_by_message() {
         let Some(Head::Place(scanned)) = s.head() else {
             return;
         };
@@ -768,8 +784,14 @@ fn receive_placement(
 
     // What this client expected: its own piece, and its own score plus the
     // soft drop points the peer reports for this turn.
+    // A Replayed Seat soft-dropped its own piece from the recorded Buttons.
+    let score_val = if s.replayed() {
+        own.score_val
+    } else {
+        s.score_at_prepare + (received.drop_bonus - s.drop_bonus)
+    };
     let computed = Place {
-        score_val: s.score_at_prepare + (received.drop_bonus - s.drop_bonus),
+        score_val,
         ..own.clone()
     };
     let computed = Place {

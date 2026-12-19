@@ -51,6 +51,12 @@ fn expectation(name: &str) -> Expectation {
         | "tsu-2p-spectator-big-chain"
         | "tsu-2p-target1-chain2"
         | "tsu-2p-target200-chain10" => Expectation::Pass,
+        // Player-recorded 2-player Tsu: the recording Seat is Replayed
+        // (#41). Quick drop changes nothing this logic recomputes here,
+        // so that custom-room one passes with the same slice.
+        "tsu-2p-player-standard"
+        | "tsu-2p-player-heavy-garbage-big-chain"
+        | "tsu-2p-quick-drop" => Expectation::Pass,
         _ => Expectation::ExpectedFail,
     }
 }

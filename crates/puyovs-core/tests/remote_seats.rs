@@ -298,24 +298,28 @@ fn fixture(name: &str) -> Replay {
 
 #[test]
 fn replay_player_seeks_to_the_same_match_as_playing_through() {
-    let replay = fixture("tsu-2p-spectator-standard");
-    let mut straight = ReplayPlayer::new(&replay).unwrap();
-    let mut seeking = straight.clone();
-    seeking.seek(2000);
-    for target in [1300, 700, 1300, 0, 2400] {
-        seeking.seek(target);
-        let mut fresh = straight.clone();
-        fresh.seek(target);
-        assert_eq!(seeking.current(), fresh.current(), "Tick {target}");
+    // The player-recorded one has a Replayed Seat, steered by held Buttons.
+    for name in ["tsu-2p-spectator-standard", "tsu-2p-player-standard"] {
+        let replay = fixture(name);
+        let mut straight = ReplayPlayer::new(&replay).unwrap();
+        let mut seeking = straight.clone();
+        seeking.seek(2000);
+        for target in [1300, 700, 1300, 0, 2300] {
+            seeking.seek(target);
+            let mut fresh = straight.clone();
+            fresh.seek(target);
+            assert_eq!(seeking.current(), fresh.current(), "{name} Tick {target}");
+        }
+        while straight.view().tick() < 2300 {
+            straight.tick();
+        }
+        assert_eq!(seeking.current(), straight.current(), "{name}");
     }
-    while straight.view().tick() < 2400 {
-        straight.tick();
-    }
-    assert_eq!(seeking.current(), straight.current());
 }
 
 #[test]
 fn replay_player_reports_what_it_cannot_play_yet() {
-    assert!(ReplayPlayer::new(&fixture("tsu-2p-player-standard")).is_err());
+    // Inactive slots (#42) and Fever (#45).
+    assert!(ReplayPlayer::new(&fixture("tsu-10p-room-1")).is_err());
     assert!(ReplayPlayer::new(&fixture("fever-2p-1")).is_err());
 }

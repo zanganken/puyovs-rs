@@ -89,11 +89,12 @@ pub trait GameLogic {
 
 /// The real game logic: [`Match`] driven by the [`ReplayPlayer`].
 ///
-/// Every Seat is a Remote Seat re-simulated from its recorded messages.
-/// A recorded message's values are what the Seat's own client computed;
-/// this logic's values are what [`Match`] computed when it used that
-/// message, as reported by a desync [`Diagnostic`]. A message never used
-/// (left in the queue, or thrown away unread) recomputes nothing.
+/// Every Seat is re-simulated from its recorded messages: a Remote Seat, or
+/// for the recording player's own Seat a Replayed Seat, which records only
+/// its own `p`. A recorded message's values are what the Seat's own client
+/// computed; this logic's values are what [`Match`] computed when it used
+/// that message, as reported by a desync [`Diagnostic`]. A message never
+/// used (left in the queue, or thrown away unread) recomputes nothing.
 pub struct MatchLogic;
 
 /// Ticks played past the end of the recording, so that the last messages
