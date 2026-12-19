@@ -38,7 +38,7 @@ impl Match {
             (&s.field, &s.idle_field)
         };
         Some(SpectateState {
-            phase: legacy_phase(s.phase),
+            phase: s.phase.legacy_number(),
             field: field_string(normal),
             fever_mode: i32::from(s.fever_mode),
             fever_field: field_string(fever),
@@ -312,36 +312,4 @@ fn field_string(field: &Field) -> String {
         out.truncate(kept);
     }
     out
-}
-
-/// Legacy's number for a Phase (`RuleSet.h`).
-fn legacy_phase(p: Phase) -> i32 {
-    match p {
-        Phase::PickColors => -2,
-        Phase::Idle => -1,
-        Phase::GetReady => 0,
-        Phase::Prepare => 1,
-        Phase::Move => 10,
-        Phase::CreatePuyo => 20,
-        Phase::DropPuyo => 21,
-        Phase::FallPuyo => 22,
-        Phase::SearchChain => 30,
-        Phase::DestroyPuyo => 32,
-        Phase::Garbage => 33,
-        Phase::CheckAllClear => 40,
-        Phase::DropGarbage => 41,
-        Phase::FallGarbage => 42,
-        Phase::CheckLoser => 43,
-        Phase::WaitGarbage => 45,
-        Phase::WaitConfirmGarbage => 46,
-        Phase::CheckFever => 50,
-        Phase::PrepareFever => 51,
-        Phase::DropFever => 52,
-        Phase::CheckEndFever => 53,
-        Phase::EndFever => 54,
-        Phase::CheckEndFeverOnline => 55,
-        Phase::LoseDrop => 60,
-        Phase::WinIdle => 61,
-        Phase::WaitLose => 62,
-    }
 }

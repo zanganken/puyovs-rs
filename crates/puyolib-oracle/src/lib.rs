@@ -25,6 +25,10 @@
 //! is how rules that only the sender applies, such as forgiven garbage, are
 //! checked.
 //!
+//! The same oracle, with `--spectate`, writes the `spectate|` snapshot
+//! fixtures in `tests/fixtures/spectate/` (`oracle/spectate.sh`), which
+//! `puyovs-core`'s snapshot tests compare with byte for byte.
+//!
 //! # Which oracle wins
 //!
 //! The oracle is the Legacy Source (v32), but players run Build 31 (ADR
@@ -53,8 +57,8 @@ use std::fmt::Write as _;
 
 use puyovs_core::conformance::{BoardColumn, Divergence, DivergenceReport, Field, board_rows};
 use puyovs_core::game::{
-    ColorCount, Diagnostic, Event, Match, MatchSetup, MatchView, Phase, Problem, RoomOptions,
-    RuleSetKind, SeatSetup, TickInput,
+    ColorCount, Diagnostic, Event, Match, MatchSetup, MatchView, Problem, RoomOptions, RuleSetKind,
+    SeatSetup, TickInput,
 };
 use serde::Deserialize;
 
@@ -400,7 +404,7 @@ fn state(view: MatchView<'_>, seat: usize, fever: bool) -> SeatState {
     let fever_garbage = s.fever_garbage();
     let some = |v: i32| fever.then_some(v);
     SeatState {
-        phase: phase_number(s.phase()),
+        phase: s.phase().legacy_number(),
         board: s.board_string(),
         next: s.next_string(),
         score: s.score(),
@@ -418,38 +422,6 @@ fn state(view: MatchView<'_>, seat: usize, fever: bool) -> SeatState {
         fever_chain: some(f.chain_length),
         fever_cq: some(fever_garbage.incoming),
         fever_gq: some(fever_garbage.ready),
-    }
-}
-
-/// Legacy's number for a Phase (`RuleSet.h`).
-fn phase_number(p: Phase) -> i32 {
-    match p {
-        Phase::PickColors => -2,
-        Phase::Idle => -1,
-        Phase::GetReady => 0,
-        Phase::Prepare => 1,
-        Phase::Move => 10,
-        Phase::CreatePuyo => 20,
-        Phase::DropPuyo => 21,
-        Phase::FallPuyo => 22,
-        Phase::SearchChain => 30,
-        Phase::DestroyPuyo => 32,
-        Phase::Garbage => 33,
-        Phase::CheckAllClear => 40,
-        Phase::DropGarbage => 41,
-        Phase::FallGarbage => 42,
-        Phase::CheckLoser => 43,
-        Phase::WaitGarbage => 45,
-        Phase::WaitConfirmGarbage => 46,
-        Phase::CheckFever => 50,
-        Phase::PrepareFever => 51,
-        Phase::DropFever => 52,
-        Phase::CheckEndFever => 53,
-        Phase::EndFever => 54,
-        Phase::CheckEndFeverOnline => 55,
-        Phase::LoseDrop => 60,
-        Phase::WinIdle => 61,
-        Phase::WaitLose => 62,
     }
 }
 

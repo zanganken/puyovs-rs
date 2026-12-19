@@ -128,6 +128,41 @@ pub enum Phase {
     WaitLose,
 }
 
+impl Phase {
+    /// Legacy's number for the Phase (`RuleSet.h`), as `spectate|` and
+    /// the golden traces write it.
+    pub fn legacy_number(self) -> i32 {
+        match self {
+            Phase::PickColors => -2,
+            Phase::Idle => -1,
+            Phase::GetReady => 0,
+            Phase::Prepare => 1,
+            Phase::Move => 10,
+            Phase::CreatePuyo => 20,
+            Phase::DropPuyo => 21,
+            Phase::FallPuyo => 22,
+            Phase::SearchChain => 30,
+            Phase::DestroyPuyo => 32,
+            Phase::Garbage => 33,
+            Phase::CheckAllClear => 40,
+            Phase::DropGarbage => 41,
+            Phase::FallGarbage => 42,
+            Phase::CheckLoser => 43,
+            Phase::WaitGarbage => 45,
+            Phase::WaitConfirmGarbage => 46,
+            Phase::CheckFever => 50,
+            Phase::PrepareFever => 51,
+            Phase::DropFever => 52,
+            Phase::CheckEndFever => 53,
+            Phase::EndFever => 54,
+            Phase::CheckEndFeverOnline => 55,
+            Phase::LoseDrop => 60,
+            Phase::WinIdle => 61,
+            Phase::WaitLose => 62,
+        }
+    }
+}
+
 /// The Buttons a Local Seat's player holds during one Tick.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Buttons(u8);

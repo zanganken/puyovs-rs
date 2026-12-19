@@ -38,3 +38,13 @@ jobs:
             exit 1
           fi
           echo "All golden traces match."
+      - name: Write the spectate fixtures again (each twice)
+        run: sh crates/puyolib-oracle/oracle/spectate.sh "$RUNNER_TEMP/oracle/oracle" "$RUNNER_TEMP/spectate"
+      - name: Compare with the committed spectate fixtures
+        run: |
+          if ! diff -r tests/fixtures/spectate "$RUNNER_TEMP/spectate" > "$RUNNER_TEMP/spectate.diff"; then
+            head -c 20000 "$RUNNER_TEMP/spectate.diff"
+            echo "::error::Puyolib no longer writes the committed spectate fixtures."
+            exit 1
+          fi
+          echo "All spectate fixtures match."

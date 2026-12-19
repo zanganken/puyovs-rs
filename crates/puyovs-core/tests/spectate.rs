@@ -125,7 +125,11 @@ fn each_seat_catches_up_once_it_has_placed_and_taken_its_garbage() {
                     *at = Some(t);
                 }
             }
-            for (_, seat, _) in example.snapshots.iter().filter(|(at, ..)| *at == t) {
+            for (_, seat, _) in example
+                .snapshots
+                .iter()
+                .filter(|(at, _, text)| *at == t && !at_turn_end(text))
+            {
                 let text = GameMessage::Spectate(Box::new(m.snapshot(*seat).unwrap())).to_text();
                 snapshots.push((t, *seat, text));
             }
@@ -155,7 +159,7 @@ fn each_seat_catches_up_once_it_has_placed_and_taken_its_garbage() {
         let legacy: Vec<_> = example
             .snapshots
             .iter()
-            .filter(|(t, ..)| *t > rebuilt)
+            .filter(|(t, _, text)| *t > rebuilt && !at_turn_end(text))
             .cloned()
             .collect();
         assert_eq!(snapshots, legacy, "rebuilt at {rebuilt}");
@@ -471,4 +475,192 @@ fn a_rebuilt_fever_seat_whose_pieces_are_off_stays_catching_up() {
             .iter()
             .all(|e| !matches!(e, Event::Diagnostic(_)))
     );
+}
+
+/// A spectate fixture and the Match it records.
+struct Recorded {
+    name: &'static str,
+    rule_set: RuleSetKind,
+    options: RoomOptions,
+    seed: u32,
+    /// No garbage drop is confirmed before the end of this Tick
+    /// (`--hold-confirms`).
+    hold_confirms: u32,
+}
+
+const RECORDED: [Recorded; 3] = [
+    Recorded {
+        name: "tsu-seed5",
+        rule_set: RuleSetKind::Tsu,
+        options: TSU_DEFAULTS,
+        seed: 5,
+        hold_confirms: 0,
+    },
+    Recorded {
+        name: "tsu-seed5-held",
+        rule_set: RuleSetKind::Tsu,
+        options: TSU_DEFAULTS,
+        seed: 5,
+        hold_confirms: 1500,
+    },
+    Recorded {
+        name: "fever-seed1",
+        rule_set: RuleSetKind::Fever,
+        options: RoomOptions {
+            target_point: 120,
+            initial_fever_count: 6,
+            ..TSU_DEFAULTS
+        },
+        seed: 1,
+        hold_confirms: 0,
+    },
+];
+
+const TSU_DEFAULTS: RoomOptions = RoomOptions {
+    target_point: 70,
+    margin_time: 192,
+    required_chain: 0,
+    puyo_to_clear: 4,
+    quick_drop: false,
+    color_count: puyovs_core::game::ColorCount::PlayersChoose,
+    fever_power: 100,
+    initial_fever_count: 0,
+};
+
+/// Plays the fixture's Match with Seat `own` played as the player's own
+/// client plays it (a Replayed Seat: Local rules, placed by its recorded
+/// `p`) and the other Seat Remote, and returns `(tick, seat, expected,
+/// actual)` for each of `own`'s snapshots.
+fn own_seat_snapshots(r: &Recorded, own: usize) -> Vec<(u32, String, String)> {
+    let example = spectate_fixture(r.name);
+    let other = 1 - own;
+    let mut seats: Vec<SeatSetup> = (0..2)
+        .map(|i| SeatSetup {
+            character: 2,
+            ..SeatSetup::remote(i as u32 + 1)
+        })
+        .collect();
+    seats[own] = SeatSetup {
+        character: 2,
+        ..SeatSetup::replayed(own as u32 + 1)
+    };
+    let mut m = Match::new(MatchSetup {
+        rule_set: r.rule_set,
+        options: r.options,
+        seed: r.seed,
+        seats,
+    });
+    let last = example.snapshots.last().expect("snapshots").0;
+    // The oracle's peers confirm every drop at the end of each Tick from
+    // `hold_confirms` on, which this Match sees the Tick after.
+    let mut unconfirmed = 0;
+    let mut out = Vec::new();
+    for t in 0..=last {
+        let mut input = TickInput::new();
+        if t > r.hold_confirms {
+            for _ in 0..std::mem::take(&mut unconfirmed) {
+                input = input.receive(other, GameMessage::Ack);
+            }
+        }
+        for (_, seat, message) in example.sent.iter().filter(|(at, ..)| *at == t) {
+            if *seat == other || message.starts_with("p|") {
+                input = input.receive_text(*seat, message);
+            }
+        }
+        unconfirmed += m
+            .tick(input)
+            .messages
+            .iter()
+            .filter(|o| {
+                o.seat == own
+                    && matches!(
+                        o.message,
+                        GameMessage::Garbage { .. } | GameMessage::NoGarbage
+                    )
+            })
+            .count();
+        for (_, _, expected) in example
+            .snapshots
+            .iter()
+            .filter(|(at, seat, _)| *at == t && *seat == own)
+        {
+            let actual = GameMessage::Spectate(Box::new(m.snapshot(own).unwrap())).to_text();
+            out.push((t, expected.clone(), actual));
+        }
+    }
+    out
+}
+
+/// Legacy Rule `spectate-snapshot-format`, for the player's own Seat: in
+/// every Phase it can be in, steering, mid-chain, dropping garbage (41),
+/// checking for a loss (43), waiting for its drops to be confirmed (46),
+/// in fever and on the way in and out of it, its snapshot is Legacy's byte
+/// for byte.
+#[test]
+fn the_players_own_seat_snapshots_as_legacy_does() {
+    let mut phases = std::collections::BTreeSet::new();
+    let mut in_fever = false;
+    for r in &RECORDED {
+        for own in 0..2 {
+            for (t, expected, actual) in own_seat_snapshots(r, own) {
+                assert_eq!(actual, expected, "{} Tick {t} Seat {own}", r.name);
+                let GameMessage::Spectate(s) = GameMessage::parse(&expected).unwrap() else {
+                    unreachable!()
+                };
+                phases.insert(s.phase);
+                in_fever |= s.fever_mode == 1 && s.fever_rng_called > 0;
+            }
+        }
+    }
+    for phase in [1, 10, 22, 33, 41, 42, 43, 46, 50, 51, 52, 54] {
+        assert!(
+            phases.contains(&phase),
+            "no snapshot in Phase {phase}: {phases:?}"
+        );
+    }
+    assert!(in_fever);
+}
+
+/// Both Seats Remote, as a peer sees them: their snapshots in fever are
+/// Legacy's too, outside a turn's end (see `at_turn_end`) and a fever
+/// turn's end (DROPFEVER to CHECKENDFEVERONLINE), which a Remote Seat runs
+/// a Tick behind its `fe` or `fc` (Legacy Rule `fever-end-messages`). The
+/// player's own Seat is compared there instead.
+#[test]
+fn remote_seats_snapshot_fever_as_legacy_does() {
+    let r = &RECORDED[2];
+    let example = spectate_fixture(r.name);
+    let mut m = Match::new(MatchSetup {
+        rule_set: r.rule_set,
+        options: r.options,
+        seed: r.seed,
+        seats: (1..=2)
+            .map(|id| SeatSetup {
+                character: 2,
+                ..SeatSetup::remote(id)
+            })
+            .collect(),
+    });
+    let mut compared = 0;
+    for t in 0..=example.snapshots.last().unwrap().0 {
+        let mut input = TickInput::new();
+        for (_, seat, message) in example.sent.iter().filter(|(at, ..)| *at == t) {
+            input = input.receive_text(*seat, message);
+        }
+        m.tick(input);
+        for (_, seat, expected) in example
+            .snapshots
+            .iter()
+            .filter(|(at, _, text)| *at == t && !at_turn_end(text) && !at_fever_turn_end(text))
+        {
+            let actual = GameMessage::Spectate(Box::new(m.snapshot(*seat).unwrap())).to_text();
+            assert_eq!(&actual, expected, "Tick {t} Seat {seat}");
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 17);
+}
+
+fn at_fever_turn_end(snapshot: &str) -> bool {
+    (52..=55).any(|phase| snapshot.starts_with(&format!("spectate|{phase}|")))
 }

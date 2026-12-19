@@ -460,8 +460,23 @@ fn spectate_snapshot_format() {
         format!("spectate|0|{empty} |0|{empty} |0|5|0|0|4|1|0|5|0|0|0|")
     );
 
-    // Mid-Match, byte for byte what Puyolib sent for the same Seats.
+    // Mid-Match, byte for byte what Puyolib sent for the same Seats, here
+    // both Remote. A Remote Seat confirms no drops, so it leaves a turn's
+    // end a Tick before the player's own client: snapshots taken in the
+    // Phases between (DROPGARBAGE, CHECKLOSER, WAITCONFIRMGARBAGE, then
+    // PREPARE) are compared with the player's own Seat instead, in
+    // `tests/spectate.rs`.
     let example = legacy_spectate_example();
+    let turn_end = |text: &str| {
+        [
+            "spectate|1|",
+            "spectate|41|",
+            "spectate|43|",
+            "spectate|46|",
+        ]
+        .iter()
+        .any(|p| text.starts_with(p))
+    };
     let mut m = seed5_match();
     let last = example.snapshots.last().unwrap().0;
     for t in 0..=last {
@@ -470,7 +485,11 @@ fn spectate_snapshot_format() {
             input = input.receive_text(*seat, message);
         }
         m.tick(input);
-        for (_, seat, expected) in example.snapshots.iter().filter(|(at, ..)| *at == t) {
+        for (_, seat, expected) in example
+            .snapshots
+            .iter()
+            .filter(|(at, _, text)| *at == t && !turn_end(text))
+        {
             assert_eq!(&text(&m, *seat), expected, "Tick {t}, Seat {seat}");
         }
     }
