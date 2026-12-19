@@ -315,10 +315,10 @@ impl Rules {
 
     /// Legacy Rule `margin-time` (`getTargetFromMargin`): the target point
     /// for the next piece. Constant until the margin time elapses, then 3/4
-    /// and halved in turn every 16 seconds, 13 steps at most, never below
-    /// 1. Legacy divides by `pow(2., step)`; the integer shift is exact. A
-    /// Remote Seat takes its peer's margin timer from each `p`, unless it is
-    /// more than 20 seconds ahead of its own.
+    /// and halved in turn every 16 seconds, 13 steps at most, and never
+    /// below one. Legacy divides by `pow(2., step)`; the integer shift is
+    /// exact. A Remote Seat takes its peer's margin timer from each `p`,
+    /// unless it is more than 20 seconds ahead of its own.
     pub(crate) fn target_at(&self, margin_timer: i32) -> i32 {
         if margin_timer < self.margin_time {
             return self.target_point;
