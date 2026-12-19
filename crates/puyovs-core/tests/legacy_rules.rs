@@ -967,3 +967,58 @@ fn margin_time() {
     // (2) would send 41 / 2 = 20.
     assert_eq!(pop(4700), [13]);
 }
+
+#[test]
+fn win_check() {
+    // Two Remote Seats. One fills the spawn column (blue and green in turn,
+    // so that nothing links) and takes its peer's `l`, while the other waits
+    // for its next `p`. Returns, for the Ticks from the `l` on, whether the
+    // other Seat had won and its Phase.
+    let lose = |loser: usize| {
+        let mut m = Match::new(MatchSetup {
+            rule_set: RuleSetKind::Tsu,
+            options: RoomOptions::default(),
+            seed: 1,
+            seats: vec![SeatSetup::remote(1), SeatSetup::remote(2)],
+        });
+        for pair in [(1, 1), (2, 2), (1, 1), (2, 2), (1, 1), (2, 2)] {
+            remote_turn(&mut m, loser, drop_pair(pair, 2));
+        }
+        // The other Seat takes its opening `n` and waits for its first `p`.
+        let winner = 1 - loser;
+        m.tick(TickInput::new().receive(winner, GameMessage::NoGarbage));
+        run_until(&mut m, 10, |m| m.view().seat(winner).phase() == Phase::Move);
+        assert_eq!(m.view().seat(loser).phase(), Phase::WaitLose);
+        assert_eq!(m.view().seat(winner).phase(), Phase::Move);
+        m.tick(TickInput::new().receive(loser, GameMessage::Lose));
+        assert!(m.view().seat(loser).lost());
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let s = m.view().seat(winner);
+            seen.push((s.won(), s.phase()));
+            m.tick(TickInput::new());
+        }
+        seen
+    };
+    // A Remote Seat's loss is final as its `l` is taken, but the others
+    // check whether they won only in its next Tick, from its LOSEDROP
+    // handler (which comes before WAITLOSE's). A winner that plays before
+    // the loser in the Tick order shows WIN_IDLE until its own next Tick.
+    assert_eq!(
+        lose(1),
+        [
+            (false, Phase::Move),
+            (true, Phase::WinIdle),
+            (true, Phase::Idle)
+        ]
+    );
+    // A winner that plays after it goes idle in the same Tick.
+    assert_eq!(
+        lose(0),
+        [
+            (false, Phase::Move),
+            (true, Phase::Idle),
+            (true, Phase::Idle)
+        ]
+    );
+}

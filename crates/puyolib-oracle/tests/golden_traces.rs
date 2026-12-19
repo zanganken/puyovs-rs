@@ -30,7 +30,7 @@ fn trace(name: &str) -> Trace {
     load(&path)
 }
 
-const TRACES: [&str; 10] = [
+const TRACES: [&str; 12] = [
     "efvs-custom-options",
     "efvs-default",
     "fever-custom-options",
@@ -41,6 +41,8 @@ const TRACES: [&str; 10] = [
     "tsu-custom-colours",
     "tsu-custom-options",
     "tsu-default",
+    "tsu-loss-confirm-seat1-wins",
+    "tsu-loss-confirm-seat2-wins",
 ];
 
 #[test]
@@ -98,6 +100,8 @@ trace_tests! {
     tsu_custom_colours => "tsu-custom-colours",
     tsu_custom_options => "tsu-custom-options",
     tsu_default => "tsu-default",
+    tsu_loss_confirm_seat1_wins => "tsu-loss-confirm-seat1-wins",
+    tsu_loss_confirm_seat2_wins => "tsu-loss-confirm-seat2-wins",
 }
 
 #[test]

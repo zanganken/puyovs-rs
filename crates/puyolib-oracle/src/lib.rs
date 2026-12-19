@@ -19,7 +19,10 @@
 //! Legacy Seat steers its piece while the Remote Seat waits for the `p`, so
 //! they are not compared there; nor, in fever, from its `fe` or `fc` to its
 //! next `p`, since a Remote Seat runs that part a Tick behind (Legacy Rule
-//! `fever-end-messages`). A Fever trace also carries each Seat's `m`, whose
+//! `fever-end-messages`). Nor is the other Seat compared while a Legacy
+//! Seat's loss waits for its peers' confirmation, nor in the Tick it becomes
+//! final: a Remote Seat's loss needs none, so the winner here can win a Tick
+//! sooner (Legacy Rule `win-check`). A Fever trace also carries each Seat's `m`, whose
 //! rotation lays out a quadruplet's colours. Who won and who lost is compared at the end. A Remote Seat's own idea of what the
 //! peer should have sent (a desync [`Diagnostic`]) is a divergence too: that
 //! is how rules that only the sender applies, such as forgiven garbage, are
@@ -282,6 +285,8 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
         // Seats to compare after this Tick, and whose turn ends with it.
         let mut compare_now = in_turn.clone();
         let mut ends = vec![false; seats];
+        // Legacy's state before this Tick.
+        let before = legacy;
         if let Some(r) = by_tick.get(&t) {
             for (seat, text) in &r.out {
                 input = input.receive_text(*seat, text);
@@ -309,6 +314,8 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
         }
         for (seat, compare) in compare_now.iter_mut().enumerate() {
             *compare &= !fever_checked[seat];
+            *compare &= !awaiting_confirmation(before, seat)
+                && !awaiting_confirmation(legacy.filter(|_| t <= last), seat);
         }
         let out = m.tick(input);
         // Past the last record Legacy's state is unknown: the Seats only
@@ -393,6 +400,24 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
         }
     }
     Ok(summary)
+}
+
+/// Whether, in Legacy's `record`, a Seat other than `seat` has lost and
+/// waits for its peers to confirm it (`LOSEWAIT`).
+///
+/// The oracle's Seats are both Local, so a loss is final only a Tick after
+/// its `l`, once the other Seat's `o` is in; a Remote Seat takes `l` as
+/// final at once (Legacy Rule `win-check`). Until then, and in the Tick it
+/// becomes final, the other Seat may win a Tick sooner here than in Legacy,
+/// and skip the rest of its turn: it is not compared. Who won is still
+/// compared at the end.
+fn awaiting_confirmation(record: Option<&Record>, seat: usize) -> bool {
+    record.is_some_and(|r| {
+        r.seats
+            .iter()
+            .enumerate()
+            .any(|(other, s)| other != seat && s.lose_win == 3)
+    })
 }
 
 /// What Rust shows for a Seat, in the trace's terms; the fever fields only
