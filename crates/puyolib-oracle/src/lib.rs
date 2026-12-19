@@ -246,7 +246,10 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
         for e in &out.events {
             if let Event::Diagnostic(Diagnostic {
                 seat,
-                problem: Problem::Desync { received, computed },
+                problem:
+                    Problem::Desync {
+                        received, computed, ..
+                    },
                 ..
             }) = e
                 && x87[*seat].is_none()

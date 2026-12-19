@@ -13,7 +13,7 @@ use super::rng::{ClassicPuyoRng, NuisanceBag};
 use super::rules::Rules;
 use super::{
     Color, Driver, Event, Incoming, Outbound, Phase, PoppedGroup, Problem, PuyoKind, Recipient,
-    SeatSetup, TickOutput,
+    RoundTripMargin, SeatSetup, TickOutput,
 };
 use crate::legacy_float;
 use crate::message::{GameMessage, Move, Place};
@@ -588,50 +588,190 @@ impl Seat {
 /// What this client can tell of a Remote Seat's peer latency, to judge its
 /// messages the way its own client saw the Match.
 ///
-/// The peer sees the Local Seats' chains about half a round trip late, and
-/// its messages reach here about half a round trip after it sent them. So
+/// The peer sees this client's Seats about half a round trip late, and its
+/// messages reach here about half a round trip after it sent them. So
 /// garbage that came due here less than one round trip before its `p`
 /// arrived had not come due on the peer's client when it placed, and Legacy
 /// forgives it (`Field::createPuyo`). The round trip is measured from each
-/// Local Seat's `g` or `n` to the peer's `d`. Only the desync check reads
-/// this: the peer's own `g` or `n` still decides what drops.
+/// drop played here (a Local Seat's `g` or `n`; for a spectator watching two
+/// Remote Seats, the other Seat's) to the peer's `d` for it. A `d` that
+/// arrives before its drop is played here (a spectator hears the two peers
+/// with different delays) counts as a negative round trip. Only the desync
+/// check reads this: the peer's own `g` or `n` still decides what drops.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Latency {
-    /// Ticks since each drop not yet confirmed with `d` was sent, oldest
+    /// Ticks since each drop not yet confirmed with `d` was played, oldest
     /// first.
     unconfirmed: VecDeque<u32>,
+    /// Ticks since each `d` that arrived before the drop it confirms.
+    early: VecDeque<u32>,
     /// The last round trip measured, in Ticks.
-    round_trip: Option<u32>,
+    round_trip: Option<i32>,
+    /// The last [`SPREAD_WINDOW`] round trips, while they are measured the
+    /// spectator's way; empty otherwise.
+    spectator_round_trips: VecDeque<i32>,
     /// Ticks since the Seat's garbage last came due from none.
     since_due: Option<u32>,
+    /// When the Seat's `p` arrived: the round trip less the Ticks since its
+    /// garbage came due from none. Positive: the peer had not seen it come
+    /// due, so Legacy forgave it. Cleared by `fo` and by the drop.
+    slack_at_place: Option<i32>,
+    /// Ticks since each amount of the Seat's garbage came due, and how
+    /// much, over the last [`RECENT_DUE_TICKS`].
+    recent_due: VecDeque<(u32, i32)>,
 }
 
-impl Latency {
-    fn sent(&mut self) {
-        self.unconfirmed.push_back(0);
-    }
+/// How long [`Latency`] remembers garbage coming due: far longer than any
+/// round trip.
+const RECENT_DUE_TICKS: u32 = 600;
 
-    fn confirmed(&mut self) {
-        if let Some(age) = self.unconfirmed.pop_front() {
-            self.round_trip = Some(age);
+/// How many recent round trips a spectator's spread is taken over. A
+/// spectator measures one per drop of the other Seat, about one per turn,
+/// and each spans two network paths, so they jump by several Ticks from one
+/// turn to the next. Five turns (a few seconds of play) show that jitter
+/// while still following a connection that gets better or worse; a longer
+/// window would keep one old spike in the spread for longer.
+const SPREAD_WINDOW: usize = 5;
+
+impl Latency {
+    /// A drop the peer will confirm was played here.
+    fn sent(&mut self) {
+        if let Some(age) = self.early.pop_front() {
+            self.measured(-ticks(age), true);
+        } else {
+            self.unconfirmed.push_back(0);
         }
     }
 
-    fn came_due(&mut self) {
+    /// The peer's `d`. `every_drop_played`: every drop it can confirm is
+    /// played here too, so a `d` with none waiting confirms one to come.
+    fn confirmed(&mut self, every_drop_played: bool) {
+        if let Some(age) = self.unconfirmed.pop_front() {
+            self.measured(ticks(age), every_drop_played);
+        } else if every_drop_played {
+            self.early.push_back(0);
+        }
+    }
+
+    fn measured(&mut self, rtt: i32, by_spectator: bool) {
+        self.round_trip = Some(rtt);
+        if by_spectator {
+            self.spectator_round_trips.push_back(rtt);
+            if self.spectator_round_trips.len() > SPREAD_WINDOW {
+                self.spectator_round_trips.pop_front();
+            }
+        } else {
+            self.spectator_round_trips.clear();
+        }
+    }
+
+    /// From the shortest to the longest recent spectator round trip.
+    fn spectator_spread(&self) -> Option<u32> {
+        let rtts = &self.spectator_round_trips;
+        let (min, max) = (rtts.iter().min()?, rtts.iter().max()?);
+        Some(max.abs_diff(*min))
+    }
+
+    fn came_due(&mut self, amount: i32) {
+        if amount > 0 {
+            self.recent_due.push_back((0, amount));
+        }
+    }
+
+    fn came_due_from_none(&mut self) {
         self.since_due = Some(0);
     }
 
-    /// Garbage came due too recently for the peer to have seen it.
-    fn unseen_due(&self) -> bool {
-        matches!((self.since_due, self.round_trip), (Some(age), Some(rtt)) if age < rtt)
+    /// Garbage that came due less than `rtt` Ticks ago, too recently for
+    /// the peer to have seen it.
+    fn unseen_amount(&self, rtt: i32) -> i32 {
+        self.recent_due
+            .iter()
+            .filter(|(age, _)| ticks(*age) < rtt)
+            .map(|(_, amount)| amount)
+            .sum()
+    }
+
+    /// The Seat's `p` arrived.
+    fn placed(&mut self) {
+        self.slack_at_place = match (self.since_due, self.round_trip) {
+            (Some(age), Some(rtt)) => Some(rtt.saturating_sub(ticks(age))),
+            _ => None,
+        };
+    }
+
+    /// `fo`, or the drop: nothing forgiven any more.
+    fn offset(&mut self) {
+        self.slack_at_place = None;
+    }
+
+    /// The `g` or `n` the peer should have sent with `due` garbage due here
+    /// (`forgiven` by Legacy's own rule), had the round trip been `shift`
+    /// Ticks longer.
+    fn expected_drop(&self, due: i32, forgiven: bool, shift: i32) -> GameMessage {
+        let unseen_at_place = self
+            .slack_at_place
+            .is_some_and(|slack| slack.saturating_add(shift) > 0);
+        let seen = match self.round_trip {
+            Some(rtt) => due - self.unseen_amount(rtt.saturating_add(shift)),
+            None => due,
+        };
+        if seen > 0 && !forgiven && !unseen_at_place {
+            GameMessage::Garbage {
+                amount: seen.min(MAX_DROP),
+            }
+        } else {
+            GameMessage::NoGarbage
+        }
+    }
+
+    /// By how many Ticks the round trip would have to be off for the peer
+    /// to have been right to send `received`, if any change of it would do.
+    fn margin(&self, due: i32, forgiven: bool, received: &GameMessage) -> Option<RoundTripMargin> {
+        self.round_trip?;
+        let ticks_off = (1..=RECENT_DUE_TICKS).find(|&k| {
+            let k = ticks(k);
+            [k, -k]
+                .iter()
+                .any(|&shift| self.expected_drop(due, forgiven, shift) == *received)
+        })?;
+        Some(RoundTripMargin {
+            ticks: ticks_off,
+            spectator_spread: self.spectator_spread(),
+        })
     }
 
     /// One Tick passed.
     fn age(&mut self) {
-        for a in self.unconfirmed.iter_mut().chain(&mut self.since_due) {
+        for (a, _) in &mut self.recent_due {
+            *a = a.saturating_add(1);
+        }
+        while self
+            .recent_due
+            .front()
+            .is_some_and(|(a, _)| *a > RECENT_DUE_TICKS)
+        {
+            self.recent_due.pop_front();
+        }
+        for a in self
+            .unconfirmed
+            .iter_mut()
+            .chain(&mut self.early)
+            .chain(&mut self.since_due)
+        {
             *a = a.saturating_add(1);
         }
     }
+}
+
+fn ticks(age: u32) -> i32 {
+    i32::try_from(age).unwrap_or(i32::MAX)
+}
+
+/// This client watches two Remote Seats and nothing else, so each peer's
+/// `d` confirms the other Seat's drops, which are played here too.
+fn spectating_two(seats: &[Seat]) -> bool {
+    seats.iter().filter(|s| s.active).count() == 2 && seats.iter().all(|s| !s.active || s.remote())
 }
 
 /// One Tick passed for every Seat.
@@ -643,6 +783,7 @@ pub(crate) fn age(seats: &mut [Seat]) {
 
 /// Takes in one message that arrived for Seat `seat`.
 pub(crate) fn receive(seats: &mut [Seat], seat: usize, incoming: Incoming, out: &mut TickOutput) {
+    let every_drop_played = spectating_two(seats);
     let Some(s) = seats
         .get_mut(seat)
         .filter(|s| s.placed_by_message() && s.active)
@@ -673,7 +814,7 @@ pub(crate) fn receive(seats: &mut [Seat], seat: usize, incoming: Incoming, out: 
     match message {
         GameMessage::Ack => {
             s.wait_for_confirm -= 1;
-            s.latency.confirmed();
+            s.latency.confirmed(every_drop_played);
         }
         GameMessage::LoseAck => s.lose_confirm = true,
         GameMessage::Select { .. }
@@ -722,6 +863,7 @@ pub(crate) fn play(
     if s.remote() && matches!(s.head(), Some(Head::FeverOffset)) {
         // `TsuOnlineRuleSet::onOffset`.
         s.forgive_garbage = false;
+        s.latency.offset();
         s.pop();
     }
     if !matches!(s.phase, Phase::PickColors | Phase::Idle) {
@@ -832,8 +974,11 @@ fn create_puyo(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput
             s.field.add(x, y, PuyoKind::Color(color));
         }
     }
-    if s.garbage.gq <= 0 || (s.remote() && s.latency.unseen_due()) {
+    if s.garbage.gq <= 0 {
         s.forgive_garbage = true;
+    }
+    if s.remote() {
+        s.latency.placed();
     }
     s.end_phase(rules);
 }
@@ -903,6 +1048,7 @@ fn receive_placement(
             Problem::Desync {
                 received: GameMessage::Place(received.clone()),
                 computed: GameMessage::Place(computed),
+                round_trip_margin: None,
             },
         );
     }
@@ -1032,10 +1178,13 @@ fn check_any_attacker(seats: &mut [Seat], j: usize) {
     }
     if g.accumulator.is_empty() {
         let was_due = g.gq > 0;
+        let added = g.cq;
         g.gq += g.cq;
         g.cq = 0;
-        if !was_due && g.gq > 0 {
-            seats[j].latency.came_due();
+        let now_due = g.gq > 0;
+        seats[j].latency.came_due(added);
+        if !was_due && now_due {
+            seats[j].latency.came_due_from_none();
         }
     }
 }
@@ -1185,23 +1334,19 @@ fn drop_garbage_local(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut Tic
 /// nothing), answers `d`, and moves on.
 fn wait_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
     let s = &mut seats[i];
-    let computed = if s.garbage.gq > 0 && !s.forgive_garbage {
-        GameMessage::Garbage {
-            amount: s.garbage.gq.min(MAX_DROP),
-        }
-    } else {
-        GameMessage::NoGarbage
-    };
+    let computed = s.latency.expected_drop(s.garbage.gq, s.forgive_garbage, 0);
     let mut receive = false;
     let check = |s: &mut Seat, received: GameMessage, out: &mut TickOutput| {
         let index = s.pop().expect("head");
         if received != computed && !s.catching_up {
+            let round_trip_margin = s.latency.margin(s.garbage.gq, s.forgive_garbage, &received);
             out.diagnose(
                 i,
                 Some(index),
                 Problem::Desync {
                     received,
                     computed: computed.clone(),
+                    round_trip_margin,
                 },
             );
         }
@@ -1220,8 +1365,16 @@ fn wait_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutpu
     if receive {
         s.catching_up = false;
         s.forgive_garbage = false;
+        s.latency.offset();
         out.send(i, GameMessage::Ack);
         s.end_phase(rules);
+        if spectating_two(seats) {
+            for (j, other) in seats.iter_mut().enumerate() {
+                if j != i && other.active {
+                    other.latency.sent();
+                }
+            }
+        }
     }
 }
 
