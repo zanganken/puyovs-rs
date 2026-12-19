@@ -1,0 +1,40 @@
+name: Puyolib oracle
+
+# Rebuilds headless Puyolib from the pinned Legacy Source commit and checks
+# that it still writes the committed golden traces byte for byte. Ordinary
+# CI never builds C++: it only replays the committed traces
+# (`cargo test -p puyolib-oracle`).
+on:
+  schedule:
+    - cron: '23 5 * * 1' # Mondays
+  workflow_dispatch:
+
+jobs:
+  traces:
+    name: rebuild Puyolib and compare golden traces
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the pinned Legacy Source commit
+        id: pin
+        run: echo "commit=$(cat crates/puyolib-oracle/oracle/LEGACY_COMMIT)" >> "$GITHUB_OUTPUT"
+      - name: Check out the Legacy Source
+        uses: actions/checkout@v4
+        with:
+          repository: puyonexus/puyovs
+          ref: ${{ steps.pin.outputs.commit }}
+          path: legacy
+      - name: Install g++ and zlib
+        run: sudo apt-get update && sudo apt-get install -y g++ zlib1g-dev
+      - name: Build the oracle
+        run: crates/puyolib-oracle/oracle/build.sh legacy "$RUNNER_TEMP/oracle"
+      - name: Write the traces again (each twice, to check they are reproducible)
+        run: crates/puyolib-oracle/oracle/scenarios.sh "$RUNNER_TEMP/oracle/oracle" "$RUNNER_TEMP/traces"
+      - name: Compare with the committed traces
+        run: |
+          if ! diff -r crates/puyolib-oracle/traces "$RUNNER_TEMP/traces" > "$RUNNER_TEMP/traces.diff"; then
+            head -c 20000 "$RUNNER_TEMP/traces.diff"
+            echo "::error::Puyolib no longer writes the committed golden traces."
+            exit 1
+          fi
+          echo "All golden traces match."
