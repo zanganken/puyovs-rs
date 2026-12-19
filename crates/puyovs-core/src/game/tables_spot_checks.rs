@@ -2,8 +2,8 @@
 //! hand from the Legacy Source (`Puyolib/RuleSet/RuleSet.cpp`,
 //! `Puyolib/DropPattern.cpp`).
 
-use puyovs_core::game::PieceShape;
-use puyovs_core::game::tables::*;
+use super::PieceShape;
+use super::tables::*;
 
 #[test]
 fn tsu_bonus_tables() {
@@ -50,7 +50,7 @@ fn drop_patterns() {
 }
 
 #[test]
-fn fever_chains() {
+fn fever_chain_table() {
     assert_eq!(FEVER_CHAINS[0][0][0], "2320001230001230001230");
     assert_eq!(FEVER_CHAINS[11][2][0], "21000032200013300011320");
     assert_eq!(

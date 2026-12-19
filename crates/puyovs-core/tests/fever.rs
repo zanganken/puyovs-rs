@@ -6,10 +6,9 @@
 mod common;
 
 use common::remote_place;
-use puyovs_core::game::tables::FEVER_CHAINS;
 use puyovs_core::game::{
-    Buttons, Color, Event, Match, MatchSetup, Phase, PieceShape, PuyoKind, RoomOptions,
-    RuleSetKind, SeatSetup, TickInput, TickOutput,
+    Buttons, Color, Event, Match, MatchSetup, Phase, PieceShape, RoomOptions, RuleSetKind,
+    SeatSetup, TickInput, TickOutput,
 };
 use puyovs_core::message::GameMessage;
 
@@ -62,41 +61,13 @@ fn receive(m: &mut Match, seat: usize, message: GameMessage) -> TickOutput {
     m.tick(TickInput::new().receive(seat, message))
 }
 
-/// A Seat's board as the oracle writes it: rows bottom first, six cells
-/// each, `.` empty, `RGBYP`, `o` nuisance, trailing empty cells trimmed.
+/// A Seat's board as the oracle writes it (`SeatView::board_string`).
 fn board(m: &Match, seat: usize) -> String {
-    let s = m.view().seat(seat);
-    let mut out = String::new();
-    for y in 0..15 {
-        for x in 0..6 {
-            out.push(match s.cell(x, y).map(|p| p.kind) {
-                None => '.',
-                Some(PuyoKind::Nuisance) => 'o',
-                Some(PuyoKind::Color(c)) => letter(c),
-            });
-        }
-    }
-    out.truncate(out.trim_end_matches('.').len());
-    out
-}
-
-fn letter(c: Color) -> char {
-    match c {
-        Color::Red => 'R',
-        Color::Green => 'G',
-        Color::Blue => 'B',
-        Color::Yellow => 'Y',
-        Color::Purple => 'P',
-    }
+    m.view().seat(seat).board_string()
 }
 
 fn next(m: &Match, seat: usize) -> String {
-    m.view()
-        .seat(seat)
-        .next_pairs()
-        .into_iter()
-        .flat_map(|(a, b)| [letter(a), letter(b)])
-        .collect()
+    m.view().seat(seat).next_string()
 }
 
 /// Seat 0's opening: its first `n`, then on to its first piece.
@@ -207,27 +178,14 @@ fn fever_chains() {
     receive(&mut m, 0, GameMessage::NoGarbage);
     run_until(&mut m, 400, |m| phase(m, 0) == Phase::CheckEndFeverOnline);
     let puyos = board(&m, 0).chars().filter(|c| *c != '.').count();
-    let sizes: Vec<usize> = (0..4)
-        .map(|t| FEVER_CHAINS[t][1][2].chars().filter(|c| *c != '0').count())
-        .collect();
+    // The puyos in Legacy's 4-colour 5-link chains of types 0-3
+    // (`feverChains[0..4][1][2]`).
+    let sizes = [22, 21, 24, 24];
     assert!(
         sizes.contains(&puyos),
         "{puyos} puyos, table sizes {sizes:?}"
     );
     assert_eq!(m.view().seat(0).fever().chain_length, 5);
-}
-
-/// How many puyos each column of a fever chain holds once it has fallen
-/// (`Field::dropField`: the last digit is the bottom left cell).
-fn heights(chain: &str) -> [usize; 6] {
-    let digits = chain.as_bytes();
-    let mut h = [0; 6];
-    for i in 0..digits.len() {
-        if digits[digits.len() - 1 - i] != b'0' {
-            h[5 - i % 6] += 1;
-        }
-    }
-    h
 }
 
 fn board_heights(m: &Match, seat: usize) -> [usize; 6] {
@@ -244,7 +202,22 @@ fn fever_chain_type_collapse() {
     // Fever 15th's first fever chains for 60 peers: each fits one of the 12
     // 4-colour 5-link types by its column heights. Types 5-11 are never
     // drawn, and type 0 is drawn about 8 times in 12.
-    let types: Vec<[usize; 6]> = (0..12).map(|t| heights(FEVER_CHAINS[t][1][2])).collect();
+    // The column heights of Legacy's 12 4-colour 5-link chains, once
+    // fallen (`feverChains[type][1][2]`).
+    const TYPES: [[usize; 6]; 12] = [
+        [1, 4, 5, 5, 5, 2],
+        [0, 2, 4, 4, 4, 7],
+        [7, 3, 3, 3, 3, 5],
+        [10, 5, 5, 2, 2, 0],
+        [0, 4, 5, 5, 5, 2],
+        [0, 2, 4, 5, 5, 4],
+        [4, 3, 3, 4, 3, 4],
+        [0, 4, 5, 5, 6, 1],
+        [1, 4, 4, 5, 2, 5],
+        [8, 8, 1, 2, 2, 0],
+        [0, 0, 0, 2, 8, 11],
+        [0, 6, 5, 7, 2, 0],
+    ];
     let mut type0 = 0;
     for peer in 1..=60 {
         let mut m = new_match(
@@ -259,7 +232,7 @@ fn fever_chain_type_collapse() {
         receive(&mut m, 0, GameMessage::NoGarbage);
         run_until(&mut m, 400, |m| phase(m, 0) == Phase::CheckEndFeverOnline);
         let h = board_heights(&m, 0);
-        let fits: Vec<usize> = (0..12).filter(|&t| types[t] == h).collect();
+        let fits: Vec<usize> = (0..12).filter(|&t| TYPES[t] == h).collect();
         assert!(
             fits.iter().any(|&t| t <= 4),
             "peer {peer}: heights {h:?} fit types {fits:?}"
@@ -553,7 +526,7 @@ fn fever_attack_f64() {
 }
 
 #[test]
-fn all_clear_draw() {
+fn all_clear_draw_in_fever() {
     // Outside fever, an all clear drops a 4-link fever chain on the field
     // and adds 5 seconds of fever time. Its type is drawn from the piece
     // stream, so the pieces dealt after it differ from the same Match's
@@ -636,7 +609,7 @@ impl Mirrored {
 }
 
 #[test]
-fn own_piece_orientation() {
+fn own_piece_orientation_of_fever_shapes() {
     // Carbuncle (5) deals a doublet, a triplet, a big piece, a doublet, a
     // quadruplet, a transposed triplet. A triplet starts turned right: its
     // second puyo right of the axis, its third above. A quadruplet and a
@@ -732,7 +705,7 @@ fn endless_fever_vs() {
         RuleSetKind::EndlessFeverVs,
         1,
         fever_options(),
-        vec![SeatSetup::local().pick_colours(4), remote(2, 0)],
+        vec![SeatSetup::local().pick_colors(4), remote(2, 0)],
     );
     for (seat, garbage) in [(0, 282), (1, 270)] {
         let s = m.view().seat(seat);
@@ -751,4 +724,51 @@ fn endless_fever_vs() {
     assert!(s.fever().active);
     assert_eq!(s.fever().seconds, 99 * 60);
     assert_eq!(s.garbage().ready, 282);
+}
+
+#[test]
+fn fever_death() {
+    // `Rules::fever_death` (the base RuleSet's default, which only Fever
+    // clears): a Seat whose fever field covers the spawn cell as its fever
+    // ends loses there and then, in Fever 15th. In Fever it goes back to its
+    // normal field, and the lose check after its garbage looks at that.
+    let ends = |kind| {
+        let mut m = one_seat(
+            kind,
+            RoomOptions {
+                initial_fever_count: 7,
+                ..fever_options()
+            },
+            2,
+        );
+        // The first fever chain falls; then on to the first piece.
+        receive(&mut m, 0, GameMessage::NoGarbage);
+        run_until(&mut m, 400, |m| phase(m, 0) == Phase::CheckEndFeverOnline);
+        receive(&mut m, 0, GameMessage::FeverContinue);
+        run_until(&mut m, 10, |m| phase(m, 0) == Phase::WaitGarbage);
+        receive(&mut m, 0, GameMessage::NoGarbage);
+        run_until(&mut m, 400, |m| phase(m, 0) == Phase::Move);
+        // Purple and yellow pairs up column 2 (the spawn column), clear of
+        // the fever chain's colours, until the last covers the spawn cell
+        // and the peer says the fever is over.
+        for (k, colors) in [(4, 4), (3, 3), (4, 4), (3, 3)].into_iter().enumerate() {
+            turn(&mut m, remote_place(colors, (2, 12), (2, 13)));
+            assert_eq!(phase(&m, 0), Phase::CheckEndFeverOnline);
+            if k == 3 {
+                break;
+            }
+            receive(&mut m, 0, GameMessage::FeverContinue);
+            run_until(&mut m, 10, |m| phase(m, 0) == Phase::WaitGarbage);
+            receive(&mut m, 0, GameMessage::NoGarbage);
+            run_until(&mut m, 400, |m| phase(m, 0) == Phase::Move);
+        }
+        assert!(m.view().seat(0).cell(2, 11).is_some(), "{kind:?}");
+        receive(&mut m, 0, GameMessage::FeverEnd);
+        run_until(&mut m, 200, |m| {
+            matches!(phase(m, 0), Phase::WaitLose | Phase::WaitGarbage)
+        });
+        phase(&m, 0)
+    };
+    assert_eq!(ends(RuleSetKind::Fever15), Phase::WaitLose);
+    assert_eq!(ends(RuleSetKind::Fever), Phase::WaitGarbage);
 }

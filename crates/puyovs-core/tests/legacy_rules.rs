@@ -1,6 +1,7 @@
 //! One test per Legacy Rule, named after it (see `docs/legacy-rules.md`).
-//! Each drives a `Match` through `tick` and asserts only on `view()` and
-//! `TickOutput`.
+//! Each drives a `Match` through `tick` and asserts on `view()` and
+//! `TickOutput`; `tick_16ms` also checks the `TICK` constant, and
+//! `spectate_snapshot_format` the snapshot text.
 
 mod common;
 
@@ -459,8 +460,23 @@ fn spectate_snapshot_format() {
         format!("spectate|0|{empty} |0|{empty} |0|5|0|0|4|1|0|5|0|0|0|")
     );
 
-    // Mid-Match, byte for byte what Puyolib sent for the same Seats.
+    // Mid-Match, byte for byte what Puyolib sent for the same Seats, here
+    // both Remote. A Remote Seat confirms no drops, so it leaves a turn's
+    // end a Tick before the player's own client: snapshots taken in the
+    // Phases between (DROPGARBAGE, CHECKLOSER, WAITCONFIRMGARBAGE, then
+    // PREPARE) are compared with the player's own Seat instead, in
+    // `tests/spectate.rs`.
     let example = legacy_spectate_example();
+    let turn_end = |text: &str| {
+        [
+            "spectate|1|",
+            "spectate|41|",
+            "spectate|43|",
+            "spectate|46|",
+        ]
+        .iter()
+        .any(|p| text.starts_with(p))
+    };
     let mut m = seed5_match();
     let last = example.snapshots.last().unwrap().0;
     for t in 0..=last {
@@ -469,7 +485,11 @@ fn spectate_snapshot_format() {
             input = input.receive_text(*seat, message);
         }
         m.tick(input);
-        for (_, seat, expected) in example.snapshots.iter().filter(|(at, ..)| *at == t) {
+        for (_, seat, expected) in example
+            .snapshots
+            .iter()
+            .filter(|(at, _, text)| *at == t && !turn_end(text))
+        {
             assert_eq!(&text(&m, *seat), expected, "Tick {t}, Seat {seat}");
         }
     }
@@ -516,19 +536,7 @@ fn quick_drop() {
 /// A Seat's next queue as the oracle writes it: `RGBYP`, the next piece
 /// first.
 fn next_letters(m: &Match, seat: usize) -> String {
-    m.view()
-        .seat(seat)
-        .next_pairs()
-        .into_iter()
-        .flat_map(|(a, b)| [a, b])
-        .map(|c| match c {
-            Color::Red => 'R',
-            Color::Green => 'G',
-            Color::Blue => 'B',
-            Color::Yellow => 'Y',
-            Color::Purple => 'P',
-        })
-        .collect()
+    m.view().seat(seat).next_string()
 }
 
 /// A Match of one Remote Seat.
@@ -685,6 +693,34 @@ fn hidden_rows() {
         assert_eq!(kind(y), Some(PuyoKind::Color(Color::Red)), "row {y}");
     }
     assert_eq!(kind(13), None);
+
+    // A nuisance puyo in the 13th row right above a popped puyo stays.
+    // Column 0, bottom up: B B G G B B G G B B G, then a red in row 11.
+    let mut m = one_remote(RuleSetKind::Tsu, RoomOptions::default(), 2);
+    for pair in [(2, 2), (1, 1), (2, 2), (1, 1), (2, 2), (1, 0)] {
+        remote_turn(&mut m, 0, drop_pair(pair, 0));
+    }
+    // Two greens in column 1, then a full row of garbage: column 0's
+    // nuisance lands in the 13th row, column 1's in row 2.
+    let phase = |m: &Match| m.view().seat(0).phase();
+    m.tick(TickInput::new().receive(0, drop_pair((1, 1), 1)));
+    run_until(&mut m, 400, |m| phase(m) == Phase::WaitGarbage);
+    m.tick(TickInput::new().receive(0, GameMessage::Garbage { amount: 6 }));
+    run_until(&mut m, 400, |m| phase(m) == Phase::Move);
+    let kind = |m: &Match, x, y| m.view().seat(0).cell(x, y).map(|p| p.kind);
+    assert_eq!(kind(&m, 0, 12), Some(PuyoKind::Nuisance));
+    // Column 1, above its nuisance: Y Y P P Y Y, then reds in rows 9 and
+    // 10. The red that lands in row 11 pops with them and column 0's.
+    for pair in [(3, 3), (4, 4), (3, 3), (0, 0)] {
+        remote_turn(&mut m, 0, drop_pair(pair, 1));
+    }
+    let log = remote_turn(&mut m, 0, drop_pair((0, 2), 1));
+    assert!(
+        events(&log)
+            .iter()
+            .any(|e| matches!(e, Event::Popped { .. }))
+    );
+    assert_eq!(kind(&m, 0, 11), Some(PuyoKind::Nuisance));
 }
 
 #[test]

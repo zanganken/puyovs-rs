@@ -55,7 +55,7 @@ pub enum GameMessage {
     /// `s|<n>`, fever spice menu selection.
     SpiceSelect { index: i32 },
     /// `c|<n>`, fever colour menu selection.
-    ColourSelect { index: i32 },
+    ColorSelect { index: i32 },
 }
 
 /// Payload of `m|`.
@@ -272,7 +272,7 @@ impl GameMessage {
             }
             "c" => {
                 let v = exact("c", &rest, 1, "1")?;
-                Self::ColourSelect { index: v[0] }
+                Self::ColorSelect { index: v[0] }
             }
             "n" => bare("n", &rest).map(|()| Self::NoGarbage)?,
             "d" => bare("d", &rest).map(|()| Self::Ack)?,
@@ -362,7 +362,7 @@ impl GameMessage {
             Self::Lose => "l".into(),
             Self::LoseAck => "o".into(),
             Self::SpiceSelect { index } => join("s", &[*index]),
-            Self::ColourSelect { index } => join("c", &[*index]),
+            Self::ColorSelect { index } => join("c", &[*index]),
         }
     }
 }

@@ -89,7 +89,7 @@ pub struct TimedMessage {
 }
 
 /// Why a replay could not be read or written.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RvsError {
     /// Not a replay: wrong magic.
     BadMagic,

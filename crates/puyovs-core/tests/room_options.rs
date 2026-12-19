@@ -4,19 +4,19 @@ mod common;
 
 use common::*;
 use puyovs_core::game::{
-    ColourCount, Match, MatchSetup, RoomOptions, RuleSetKind, SeatSetup, TickOutput,
+    ColorCount, Match, MatchSetup, RoomOptions, RuleSetKind, SeatSetup, TickOutput,
 };
 use puyovs_core::message::GameMessage;
 
-fn one_seat(colour_count: ColourCount, pick: i32) -> Match {
+fn one_seat(color_count: ColorCount, pick: i32) -> Match {
     Match::new(MatchSetup {
         rule_set: RuleSetKind::Tsu,
         options: RoomOptions {
-            colour_count,
+            color_count,
             ..RoomOptions::default()
         },
         seed: 6,
-        seats: vec![SeatSetup::local().pick_colours(pick)],
+        seats: vec![SeatSetup::local().pick_colors(pick)],
     })
 }
 
@@ -38,7 +38,7 @@ fn first_turn(mut m: Match) -> (GameMessage, Vec<(u8, u8)>) {
     (first, dealt)
 }
 
-fn distinct_colours(dealt: &[(u8, u8)]) -> usize {
+fn distinct_colors(dealt: &[(u8, u8)]) -> usize {
     let mut seen: Vec<u8> = dealt.iter().flat_map(|&(a, b)| [a, b]).collect();
     seen.sort_unstable();
     seen.dedup();
@@ -48,23 +48,23 @@ fn distinct_colours(dealt: &[(u8, u8)]) -> usize {
 /// Legacy Rule `colour-pick-handicap`.
 #[test]
 fn colour_pick_handicap() {
-    let (first, _) = first_turn(one_seat(ColourCount::PlayersChoose, 4));
+    let (first, _) = first_turn(one_seat(ColorCount::PlayersChoose, 4));
     assert_eq!(first, GameMessage::Garbage { amount: 12 });
-    let (first, _) = first_turn(one_seat(ColourCount::PlayersChoose, 3));
+    let (first, _) = first_turn(one_seat(ColorCount::PlayersChoose, 3));
     assert_eq!(first, GameMessage::NoGarbage);
 }
 
 #[test]
-fn a_fixed_colour_count_overrides_each_seats_pick_and_handicap() {
+fn a_fixed_color_count_overrides_each_seats_pick_and_handicap() {
     // Picking 5 colours with a handicap, in a Room fixed at 3 colours,
     // plays as picking 3 colours without one.
-    let fixed = first_turn(one_seat(ColourCount::Fixed(3), 4));
-    let three = first_turn(one_seat(ColourCount::PlayersChoose, 0));
+    let fixed = first_turn(one_seat(ColorCount::Fixed(3), 4));
+    let three = first_turn(one_seat(ColorCount::PlayersChoose, 0));
     assert_eq!(fixed, three);
     assert_eq!(fixed.0, GameMessage::NoGarbage);
-    assert_eq!(distinct_colours(&fixed.1), 3);
+    assert_eq!(distinct_colors(&fixed.1), 3);
     // Out of 3-5, the Room lets players choose, as Legacy does.
-    let five = first_turn(one_seat(ColourCount::PlayersChoose, 3));
-    assert_eq!(first_turn(one_seat(ColourCount::Fixed(6), 3)), five);
-    assert_eq!(distinct_colours(&five.1), 5);
+    let five = first_turn(one_seat(ColorCount::PlayersChoose, 3));
+    assert_eq!(first_turn(one_seat(ColorCount::Fixed(6), 3)), five);
+    assert_eq!(distinct_colors(&five.1), 5);
 }

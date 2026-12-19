@@ -628,8 +628,10 @@ impl Piece {
         self.drop_counter += 10;
     }
 
-    /// The first tap between two walls arms the flip (runs in every Phase,
-    /// as Legacy's does).
+    /// The first tap between two walls arms the flip. It runs in every
+    /// Phase, but outside MOVE it changes nothing anyone sees: once a piece
+    /// locks its drop counter is past 90, so this returns at once, and
+    /// `prepare` clears the flip counter before the next piece moves.
     fn arm_flip(&mut self, field: &Field, ctl: &Controls) {
         if self.shape != PieceShape::Doublet || self.drop_counter >= 90 {
             return;

@@ -49,15 +49,41 @@ fn trace_list_is_the_committed_set() {
 }
 
 macro_rules! trace_tests {
-    ($($test:ident => $name:literal),* $(,)?) => {$(
-        #[test]
-        fn $test() {
-            match check($name, &trace($name)) {
-                Ok(summary) => println!("{}: pass ({summary})", $name),
-                Err(report) => panic!("{report}"),
+    ($($test:ident => $name:literal),* $(,)?) => {
+        $(
+            #[test]
+            fn $test() {
+                match check($name, &trace($name)) {
+                    Ok(summary) => println!("{}: pass ({summary})", $name),
+                    Err(report) => panic!("{report}"),
+                }
             }
+        )*
+
+        /// Each trace's test, by its function name, and its trace.
+        const TRACE_TESTS: &[(&str, &str)] = &[$((stringify!($test), $name)),*];
+    };
+}
+
+/// A report's `Re-run:` command runs exactly the failing trace's test: its
+/// `--exact` filter is that test's function name.
+#[test]
+fn a_traces_rerun_command_selects_its_own_test() {
+    assert_eq!(TRACE_TESTS.len(), TRACES.len());
+    for (test, name) in TRACE_TESTS {
+        let mut t = trace(name);
+        // Any divergence will do: a score Seat 1 never has.
+        for record in &mut t.ticks {
+            record.seats[0].score += 1_000_000;
         }
-    )*};
+        let report = check(name, &t).expect_err("must diverge");
+        assert!(
+            report.contains(&format!(
+                "Re-run: cargo test -p puyolib-oracle --test golden_traces -- {test} --exact --nocapture"
+            )),
+            "{report}"
+        );
+    }
 }
 
 trace_tests! {
@@ -256,7 +282,7 @@ fn a_tampered_trace_reports_the_first_divergence() {
     assert!(report.contains("Last 10 messages"), "{report}");
     assert!(
         report.contains(
-            "Re-run: cargo test -p puyolib-oracle --test golden_traces -- tsu_default --nocapture"
+            "Re-run: cargo test -p puyolib-oracle --test golden_traces -- tsu_default --exact --nocapture"
         ),
         "{report}"
     );

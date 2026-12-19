@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use puyovs_core::conformance::{self, Expectation, GameLogic, MatchLogic};
+use puyovs_core::conformance::{self, Expectation, GameLogic, MatchLogic, ReplaySource};
 use puyovs_core::rvs::Replay;
 
 const FIXTURES: [&str; 16] = [
@@ -140,17 +140,39 @@ fn v1_v2_and_corrupt_fixtures_error_without_panicking() {
 }
 
 macro_rules! fixture_tests {
-    ($($test:ident => $name:literal),* $(,)?) => {$(
-        #[test]
-        fn $test() {
-            let replay = load($name);
-            let outcome = conformance::run($name, &logic(), &replay);
-            match conformance::judge($name, expectation($name), &outcome) {
-                Ok(note) => println!("{note}"),
-                Err(failure) => panic!("{failure}"),
+    ($($test:ident => $name:literal),* $(,)?) => {
+        $(
+            #[test]
+            fn $test() {
+                let replay = load($name);
+                let outcome = conformance::run(ReplaySource::Fixture($name), &logic(), &replay);
+                match conformance::judge($name, expectation($name), &outcome) {
+                    Ok(note) => println!("{note}"),
+                    Err(failure) => panic!("{failure}"),
+                }
             }
-        }
-    )*};
+        )*
+
+        /// Each fixture's test, by its function name (the full libtest name
+        /// of a test at the root of this file), and its fixture.
+        const FIXTURE_TESTS: &[(&str, &str)] = &[$((stringify!($test), $name)),*];
+    };
+}
+
+/// A report's `Re-run:` command runs exactly the failing fixture's test:
+/// with `--exact`, libtest's filter must equal the test's own name, which
+/// is its function's name here.
+#[test]
+fn a_fixtures_rerun_command_selects_its_own_test() {
+    assert_eq!(FIXTURE_TESTS.len(), FIXTURES.len());
+    for (test, name) in FIXTURE_TESTS {
+        let command = ReplaySource::Fixture(name).rerun_command();
+        let filter = command
+            .strip_prefix("cargo test -p puyovs-core --test conformance -- ")
+            .and_then(|rest| rest.strip_suffix(" --exact --nocapture"))
+            .unwrap_or_else(|| panic!("{command}"));
+        assert_eq!(filter, *test, "{command}");
+    }
 }
 
 fixture_tests! {

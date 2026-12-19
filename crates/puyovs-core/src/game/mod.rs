@@ -12,16 +12,18 @@ mod rules;
 mod seat;
 mod snapshot;
 #[rustfmt::skip]
-pub mod tables;
+mod tables;
+#[cfg(test)]
+mod tables_spot_checks;
 
 use std::ops::BitOr;
 use std::time::Duration;
 
-pub use rules::{ColourCount, RoomOptions, RuleSetKind};
+pub use rules::{ColorCount, RoomOptions, RuleSetKind};
 pub use snapshot::SnapshotError;
 
 use crate::message::{GameMessage, MessageError};
-use rules::Rules;
+pub(crate) use rules::Rules;
 use seat::{LoseWin, Seat};
 
 /// Legacy Rule `tick-16ms`: one Tick is the integer `1000 / 60` = 16 ms, so
@@ -44,11 +46,34 @@ pub enum Color {
     Purple = 4,
 }
 
+impl Color {
+    /// The colour's letter in boards and reports: `RGBYP`.
+    pub fn letter(self) -> char {
+        match self {
+            Self::Red => 'R',
+            Self::Green => 'G',
+            Self::Blue => 'B',
+            Self::Yellow => 'Y',
+            Self::Purple => 'P',
+        }
+    }
+}
+
 /// What occupies a board cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PuyoKind {
     Color(Color),
     Nuisance,
+}
+
+impl PuyoKind {
+    /// The cell's letter in boards and reports: `RGBYP`, `o` nuisance.
+    pub fn letter(self) -> char {
+        match self {
+            Self::Color(c) => c.letter(),
+            Self::Nuisance => 'o',
+        }
+    }
 }
 
 /// A piece's shape, as in Legacy's drop patterns.
@@ -101,6 +126,41 @@ pub enum Phase {
     WinIdle,
     /// A Remote Seat topped out and waits for its `l`.
     WaitLose,
+}
+
+impl Phase {
+    /// Legacy's number for the Phase (`RuleSet.h`), as `spectate|` and
+    /// the golden traces write it.
+    pub fn legacy_number(self) -> i32 {
+        match self {
+            Phase::PickColors => -2,
+            Phase::Idle => -1,
+            Phase::GetReady => 0,
+            Phase::Prepare => 1,
+            Phase::Move => 10,
+            Phase::CreatePuyo => 20,
+            Phase::DropPuyo => 21,
+            Phase::FallPuyo => 22,
+            Phase::SearchChain => 30,
+            Phase::DestroyPuyo => 32,
+            Phase::Garbage => 33,
+            Phase::CheckAllClear => 40,
+            Phase::DropGarbage => 41,
+            Phase::FallGarbage => 42,
+            Phase::CheckLoser => 43,
+            Phase::WaitGarbage => 45,
+            Phase::WaitConfirmGarbage => 46,
+            Phase::CheckFever => 50,
+            Phase::PrepareFever => 51,
+            Phase::DropFever => 52,
+            Phase::CheckEndFever => 53,
+            Phase::EndFever => 54,
+            Phase::CheckEndFeverOnline => 55,
+            Phase::LoseDrop => 60,
+            Phase::WinIdle => 61,
+            Phase::WaitLose => 62,
+        }
+    }
 }
 
 /// The Buttons a Local Seat's player holds during one Tick.
@@ -157,7 +217,7 @@ pub struct SeatSetup {
     /// Colours in play, 3-5.
     pub colors: u8,
     /// Garbage due on the Seat's first turn: the handicap of Legacy's
-    /// colour pick (see [`SeatSetup::pick_colours`]), 0 without one.
+    /// colour pick (see [`SeatSetup::pick_colors`]), 0 without one.
     pub handicap: i32,
     /// The server-assigned peer id.
     pub peer_id: u32,
@@ -197,8 +257,8 @@ impl SeatSetup {
     /// and 12 garbage, 2 is 4 colours, 3 is 5 colours and 4 is 5 colours
     /// and 12 garbage, which drops on the Seat's first turn. Any other
     /// index changes nothing. Only Rooms where
-    /// [players choose](ColourCount::PlayersChoose) use it.
-    pub fn pick_colours(self, index: i32) -> Self {
+    /// [players choose](ColorCount::PlayersChoose) use it.
+    pub fn pick_colors(self, index: i32) -> Self {
         let (colors, handicap) = match index {
             0 => (3, 0),
             1 => (3, 12),
@@ -639,6 +699,29 @@ impl SeatView<'_> {
         })
     }
 
+    /// The whole board as text: every row from the bottom up, six cells
+    /// each ([`PuyoKind::letter`], `.` empty), trailing empty cells
+    /// trimmed. The golden traces write boards the same way.
+    pub fn board_string(&self) -> String {
+        let mut out = String::with_capacity(BOARD_WIDTH * BOARD_HEIGHT);
+        for y in 0..BOARD_HEIGHT as i32 {
+            for x in 0..BOARD_WIDTH as i32 {
+                out.push(self.cell(x, y).map_or('.', |p| p.kind.letter()));
+            }
+        }
+        out.truncate(out.trim_end_matches('.').len());
+        out
+    }
+
+    /// The coming pieces' colours as letters ([`Color::letter`]), the next
+    /// one first.
+    pub fn next_string(&self) -> String {
+        self.next_pairs()
+            .into_iter()
+            .flat_map(|(a, b)| [a.letter(), b.letter()])
+            .collect()
+    }
+
     /// The coming pieces' colours, the next one first.
     pub fn next_pairs(&self) -> Vec<(Color, Color)> {
         self.s
@@ -715,9 +798,10 @@ impl SeatView<'_> {
     }
 
     /// Rebuilt from a `spectate|` snapshot (see [`Match::rebuild_seat`]),
-    /// so only roughly right, until its next placement or garbage message.
+    /// and not yet sure to show what its peer's client shows. A Seat
+    /// catching up raises no Desync.
     pub fn catching_up(&self) -> bool {
-        self.s.catching_up
+        self.s.catching_up()
     }
 }
 

@@ -1,18 +1,20 @@
-//! `cargo xtask conformance [dir]`: runs a local corpus of `.rvs` replays through
-//! the game logic, groups failures by first diverging field, and flags
-//! regressions against a baseline of previously passing files.
+//! `cargo xtask conformance [dir | file]`: runs a local corpus of `.rvs`
+//! replays through the game logic, groups failures by first diverging field,
+//! and flags regressions against a baseline of previously passing files. On a
+//! single file it also prints that file's Divergence report.
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
+    io,
     panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
 use puyovs_core::{
-    conformance::{self, GameLogic, MatchLogic, Outcome},
-    replay::ReplayPlayer,
-    rvs::Replay,
+    conformance::{self, Field, GameLogic, Inconclusive, MatchLogic, Outcome, ReplaySource},
+    replay::Unsupported,
+    rvs::{Replay, RvsError},
 };
 
 /// What happened to one replay file.
@@ -23,74 +25,110 @@ pub enum Verdict {
     /// round trip's boundary to tell (see
     /// [`conformance::ROUND_TRIP_TOLERANCE`]). Neither a pass nor a failure.
     Inconclusive {
-        /// `forgiveness` or `drop amount`.
-        reason: String,
+        reason: Inconclusive,
         tick: i32,
         /// Ticks from the boundary.
         margin: u32,
     },
     /// The first diverging field, for example `p.score_val` or `kind`.
     Diverged {
-        field: String,
+        field: Field,
         tick: i32,
     },
-    /// The player cannot play this replay yet; carries the cause.
-    Unsupported(String),
+    /// The game logic panicked.
+    Panicked,
+    /// The player cannot play this replay; carries the cause.
+    Unsupported(Unsupported),
     /// The file would not read; carries the cause.
-    Unreadable(String),
+    Unreadable(Unreadable),
+}
+
+/// Why a file would not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unreadable {
+    Io(io::ErrorKind),
+    Replay(RvsError),
 }
 
 impl Verdict {
-    /// The group a failure is counted under, or `None` for a pass.
+    /// The group a failure is counted under, or `None` for a pass. Numbers
+    /// that differ from file to file (a rules number, a Seat) are left out.
     fn cause(&self) -> Option<(&'static str, String)> {
         match self {
             Self::Passed => None,
-            Self::Inconclusive { reason, .. } => Some(("inconclusive", reason.clone())),
-            Self::Diverged { field, .. } => Some(("diverged", field.clone())),
-            Self::Unsupported(c) => Some(("unsupported", c.clone())),
-            Self::Unreadable(c) => Some(("unreadable", c.clone())),
+            Self::Inconclusive { reason, .. } => Some(("inconclusive", reason.to_string())),
+            Self::Diverged { field, .. } => Some(("diverged", field.to_string())),
+            Self::Panicked => Some(("diverged", "panic".into())),
+            Self::Unsupported(u) => Some((
+                "unsupported",
+                match u {
+                    Unsupported::RuleSet(_) => "rule set N is not supported yet".into(),
+                    Unsupported::Seat(_) => "seat N is not a human or online seat".into(),
+                },
+            )),
+            Self::Unreadable(Unreadable::Io(kind)) => {
+                Some(("unreadable", format!("io error: {kind}")))
+            }
+            Self::Unreadable(Unreadable::Replay(e)) => Some(("unreadable", unreadable_cause(e))),
         }
+    }
+
+    fn failed(&self) -> bool {
+        !matches!(self, Self::Passed | Self::Inconclusive { .. })
     }
 }
 
-/// Reads and judges one replay.
-pub fn classify(bytes: &[u8], logic: &dyn GameLogic) -> Verdict {
+/// Reads and judges one replay. `Some` report when it did not pass.
+pub fn classify(
+    bytes: &[u8],
+    logic: &dyn GameLogic,
+    source: ReplaySource<'_>,
+) -> (Verdict, Option<String>) {
     let replay = match Replay::read(bytes) {
         Ok(r) => r,
-        Err(e) => return Verdict::Unreadable(unreadable_cause(&e)),
+        Err(e) => return (Verdict::Unreadable(Unreadable::Replay(e)), None),
     };
-    if let Err(u) = ReplayPlayer::new(&replay) {
-        return Verdict::Unsupported(u.to_string().replace(|c: char| c.is_ascii_digit(), "N"));
-    }
     let run = panic::catch_unwind(AssertUnwindSafe(|| {
-        conformance::run("corpus", logic, &replay)
+        conformance::run(source, logic, &replay)
     }));
     match run {
-        Ok(Outcome::Passed) => Verdict::Passed,
+        Ok(Outcome::Passed) => (Verdict::Passed, None),
         Ok(Outcome::Inconclusive {
             divergence,
             reason,
             margin,
+            report,
             ..
-        }) => Verdict::Inconclusive {
-            reason: reason.to_string(),
-            tick: divergence.tick,
-            margin,
-        },
-        Ok(Outcome::Diverged { divergence, .. }) => Verdict::Diverged {
-            field: divergence.field,
-            tick: divergence.tick,
-        },
-        Ok(Outcome::NotImplemented) => Verdict::Unsupported("not implemented".into()),
-        Err(_) => Verdict::Diverged {
-            field: "panic".into(),
-            tick: 0,
-        },
+        }) => (
+            Verdict::Inconclusive {
+                reason,
+                tick: divergence.tick,
+                margin,
+            },
+            Some(report),
+        ),
+        Ok(Outcome::Diverged { divergence, report }) => (
+            Verdict::Diverged {
+                field: divergence.field,
+                tick: divergence.tick,
+            },
+            Some(report),
+        ),
+        Ok(Outcome::Unsupported(cause)) => (Verdict::Unsupported(cause), None),
+        Err(_) => (Verdict::Panicked, None),
+    }
+}
+
+/// Reads and judges the replay at `path`.
+pub fn classify_file(path: &Path, logic: &dyn GameLogic) -> (Verdict, Option<String>) {
+    match std::fs::read(path) {
+        Ok(bytes) => classify(&bytes, logic, ReplaySource::File(path)),
+        Err(e) => (Verdict::Unreadable(Unreadable::Io(e.kind())), None),
     }
 }
 
 /// A short, grouping-friendly cause: the error with its numbers blanked.
-fn unreadable_cause(e: &puyovs_core::rvs::RvsError) -> String {
+fn unreadable_cause(e: &RvsError) -> String {
     e.to_string()
         .split(':')
         .next()
@@ -120,7 +158,7 @@ pub fn find_replays(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Judges every file under `dir` on `threads` threads. Results come back sorted
-/// by name (`/`-separated).
+/// by name (`/`-separated, relative to `dir`).
 pub fn run_dir(dir: &Path, threads: usize) -> std::io::Result<Vec<(String, Verdict)>> {
     let files = find_replays(dir)?;
     let next = AtomicUsize::new(0);
@@ -136,11 +174,7 @@ pub fn run_dir(dir: &Path, threads: usize) -> std::io::Result<Vec<(String, Verdi
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(rel) = files.get(i) else { break };
                         let name = rel.to_string_lossy().replace('\\', "/");
-                        let verdict = match std::fs::read(dir.join(rel)) {
-                            Ok(bytes) => classify(&bytes, &MatchLogic),
-                            Err(e) => Verdict::Unreadable(format!("io error: {e}")),
-                        };
-                        mine.push((name, verdict));
+                        mine.push((name, classify_file(&dir.join(rel), &MatchLogic).0));
                     }
                     mine
                 })
@@ -175,9 +209,7 @@ pub fn regressions(baseline: &str, results: &[(String, Verdict)]) -> Vec<String>
     let was: BTreeSet<&str> = baseline.lines().filter(|l| !l.is_empty()).collect();
     results
         .iter()
-        .filter(|(n, v)| {
-            !matches!(v, Verdict::Passed | Verdict::Inconclusive { .. }) && was.contains(n.as_str())
-        })
+        .filter(|(n, v)| v.failed() && was.contains(n.as_str()))
         .map(|(n, _)| n.clone())
         .collect()
 }
@@ -192,7 +224,7 @@ pub fn summary(results: &[(String, Verdict)]) -> String {
         results.len(),
         count(|v| *v == Verdict::Passed),
         count(|v| matches!(v, Verdict::Inconclusive { .. })),
-        count(|v| matches!(v, Verdict::Diverged { .. })),
+        count(|v| matches!(v, Verdict::Diverged { .. } | Verdict::Panicked)),
         count(|v| matches!(v, Verdict::Unsupported(_))),
         count(|v| matches!(v, Verdict::Unreadable(_))),
     );
@@ -213,6 +245,84 @@ pub fn summary(results: &[(String, Verdict)]) -> String {
     s
 }
 
+pub const USAGE: &str = "usage: cargo xtask conformance [dir | file] [--baseline FILE] [--write-baseline]\n  \
+     dir         replays to run, searched recursively (default: corpus/rvs)\n  \
+     file        one replay: also prints its Divergence report\n  \
+     --baseline  baseline file (default: corpus/conformance-baseline.txt)\n  \
+     --write-baseline  record the passing files as the new baseline";
+
+/// `cargo xtask conformance` with `args` (after the command name), from the
+/// workspace `root`. Returns whether it succeeded and what to print.
+pub fn cli(args: &[String], root: &Path) -> (bool, String) {
+    let mut target = root.join("corpus/rvs");
+    let mut baseline = root.join("corpus/conformance-baseline.txt");
+    let mut write = false;
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--write-baseline" => write = true,
+            "--baseline" => match args.next() {
+                Some(f) => baseline = PathBuf::from(f),
+                None => return (false, format!("{USAGE}\n")),
+            },
+            "-h" | "--help" => return (true, format!("{USAGE}\n")),
+            _ => target = PathBuf::from(a),
+        }
+    }
+    let mut out = String::new();
+    if target.is_file() {
+        let name = target.display().to_string();
+        let (verdict, report) = classify_file(&target, &MatchLogic);
+        let results = [(name, verdict.clone())];
+        out.push_str(&summary(&results));
+        if let Some(report) = report {
+            let _ = write!(out, "\n{report}");
+        }
+        return (!verdict.failed(), out);
+    }
+    // The workspace caps builds at 4 jobs; the corpus run follows suit.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let results = match run_dir(&target, threads) {
+        Ok(r) => r,
+        Err(e) => return (false, format!("cannot read {}: {e}\n", target.display())),
+    };
+    out.push_str(&summary(&results));
+    if write {
+        if let Err(e) = std::fs::write(&baseline, write_baseline(&results)) {
+            let _ = writeln!(out, "cannot write {}: {e}", baseline.display());
+            return (false, out);
+        }
+        let _ = writeln!(out, "\nbaseline written: {}", baseline.display());
+        return (true, out);
+    }
+    match std::fs::read_to_string(&baseline) {
+        Ok(text) => {
+            let regressed = regressions(&text, &results);
+            if regressed.is_empty() {
+                let _ = writeln!(out, "\nno regressions against {}", baseline.display());
+            } else {
+                let _ = writeln!(
+                    out,
+                    "\nREGRESSIONS ({} passed in the baseline):",
+                    regressed.len()
+                );
+                for n in &regressed {
+                    let _ = writeln!(out, "  {n}");
+                }
+                return (false, out);
+            }
+        }
+        Err(_) => {
+            let _ = writeln!(
+                out,
+                "\nno baseline at {}; --write-baseline records one",
+                baseline.display()
+            );
+        }
+    }
+    (true, out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,17 +334,21 @@ mod tests {
         std::fs::read(p).unwrap()
     }
 
-    fn v(field: &str) -> Verdict {
-        Verdict::Diverged {
-            field: field.into(),
-            tick: 1,
-        }
+    fn v(field: Field) -> Verdict {
+        Verdict::Diverged { field, tick: 1 }
+    }
+
+    const KIND: Field = Field::Kind;
+    const AMOUNT: Field = Field::Value("g", "amount");
+
+    fn judged(bytes: &[u8], logic: &dyn GameLogic) -> Verdict {
+        classify(bytes, logic, ReplaySource::File(Path::new("x.rvs"))).0
     }
 
     #[test]
     fn a_passing_fixture_passes() {
         assert_eq!(
-            classify(&fixture("tsu-2p-spectator-standard"), &MatchLogic),
+            judged(&fixture("tsu-2p-spectator-standard"), &MatchLogic),
             Verdict::Passed
         );
     }
@@ -246,16 +360,18 @@ mod tests {
         // one.
         let mut replay = fixture("fever-2p-1");
         replay[40..44].copy_from_slice(&9_i32.to_le_bytes());
+        let verdict = judged(&replay, &MatchLogic);
+        assert_eq!(verdict, Verdict::Unsupported(Unsupported::RuleSet(9)));
         assert_eq!(
-            classify(&replay, &MatchLogic),
-            Verdict::Unsupported("rule set N is not supported yet".into())
+            verdict.cause(),
+            Some(("unsupported", "rule set N is not supported yet".into()))
         );
     }
 
     #[test]
     fn garbage_is_unreadable() {
         assert!(matches!(
-            classify(b"definitely not a replay", &MatchLogic),
+            judged(b"definitely not a replay", &MatchLogic),
             Verdict::Unreadable(_)
         ));
     }
@@ -272,10 +388,7 @@ mod tests {
         }
     }
     impl GameLogic for Silent {
-        fn simulate(
-            &self,
-            _: &Replay,
-        ) -> Result<Box<dyn conformance::Simulation>, conformance::NotImplemented> {
+        fn simulate(&self, _: &Replay) -> Result<Box<dyn conformance::Simulation>, Unsupported> {
             Ok(Box::new(NoObservations))
         }
     }
@@ -283,8 +396,11 @@ mod tests {
     #[test]
     fn a_divergence_is_grouped_by_its_first_field() {
         assert!(matches!(
-            classify(&fixture("tsu-2p-spectator-standard"), &Silent),
-            Verdict::Diverged { field, .. } if field == "kind"
+            judged(&fixture("tsu-2p-spectator-standard"), &Silent),
+            Verdict::Diverged {
+                field: Field::Kind,
+                ..
+            }
         ));
     }
 
@@ -305,27 +421,74 @@ mod tests {
         assert_eq!(r[1].1, Verdict::Passed);
     }
 
+    /// A copy of a fixture whose first recorded `p` claims 1000 more
+    /// points than its Seat scores, so that it diverges there.
+    fn diverging_replay() -> Vec<u8> {
+        let mut replay = Replay::read(&fixture("tsu-2p-spectator-standard")).unwrap();
+        let place = replay
+            .players
+            .iter_mut()
+            .flat_map(|p| &mut p.messages)
+            .find_map(|m| match &mut m.message {
+                puyovs_core::message::GameMessage::Place(p) => Some(p),
+                _ => None,
+            })
+            .unwrap();
+        place.score_val += 1000;
+        replay.write().unwrap()
+    }
+
+    /// The `Re-run:` command of a corpus file's report runs that file
+    /// alone, and prints its report again.
+    #[test]
+    fn a_files_rerun_command_runs_just_that_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub dir")).unwrap();
+        let file = dir.path().join("sub dir/TSU_(1)_a.rvs");
+        std::fs::write(&file, diverging_replay()).unwrap();
+        std::fs::write(dir.path().join("other.rvs"), b"junk").unwrap();
+
+        let (verdict, report) = classify_file(&file, &MatchLogic);
+        assert!(matches!(verdict, Verdict::Diverged { .. }), "{verdict:?}");
+        let report = report.unwrap();
+        let command = report
+            .lines()
+            .find_map(|l| l.strip_prefix("Re-run: cargo xtask conformance "))
+            .unwrap_or_else(|| panic!("{report}"));
+        // The command line as a shell would split it: one quoted word.
+        let word = command
+            .strip_prefix('\'')
+            .and_then(|w| w.strip_suffix('\''))
+            .unwrap_or(command)
+            .replace(r"'\''", "'");
+        let (ok, out) = cli(&[word], dir.path());
+        assert!(!ok, "{out}");
+        assert!(out.starts_with("1 files: 0 passed"), "{out}");
+        assert!(out.contains("Field:    p.score_val"), "{out}");
+        assert!(out.contains(command), "{out}");
+    }
+
     #[test]
     fn baseline_lists_passes_and_flags_only_regressions() {
         let before = vec![
             ("a.rvs".to_owned(), Verdict::Passed),
             ("b.rvs".to_owned(), Verdict::Passed),
-            ("c.rvs".to_owned(), v("kind")),
+            ("c.rvs".to_owned(), v(KIND)),
         ];
         let baseline = write_baseline(&before);
         assert_eq!(baseline, "a.rvs\nb.rvs\n");
         let after = vec![
             ("a.rvs".to_owned(), Verdict::Passed),
-            ("b.rvs".to_owned(), v("g.amount")),
+            ("b.rvs".to_owned(), v(AMOUNT)),
             ("c.rvs".to_owned(), Verdict::Passed),
-            ("d.rvs".to_owned(), v("kind")),
+            ("d.rvs".to_owned(), v(KIND)),
         ];
         assert_eq!(regressions(&baseline, &after), ["b.rvs"]);
     }
 
     fn jitter() -> Verdict {
         Verdict::Inconclusive {
-            reason: "forgiveness".into(),
+            reason: Inconclusive::Forgiveness,
             tick: 1,
             margin: 1,
         }
@@ -336,7 +499,7 @@ mod tests {
         let baseline = "a.rvs\nb.rvs\n";
         let after = vec![
             ("a.rvs".to_owned(), jitter()),
-            ("b.rvs".to_owned(), v("kind")),
+            ("b.rvs".to_owned(), v(KIND)),
         ];
         assert_eq!(regressions(baseline, &after), ["b.rvs"]);
         // Only passes go into a baseline.
@@ -348,7 +511,7 @@ mod tests {
         let r = vec![
             ("a".to_owned(), Verdict::Passed),
             ("b".to_owned(), jitter()),
-            ("c".to_owned(), v("kind")),
+            ("c".to_owned(), v(KIND)),
         ];
         let s = summary(&r);
         assert!(
@@ -365,11 +528,14 @@ mod tests {
     fn summary_groups_by_field_largest_first() {
         let r = vec![
             ("a".to_owned(), Verdict::Passed),
-            ("b".to_owned(), v("kind")),
-            ("c".to_owned(), v("g.amount")),
-            ("d".to_owned(), v("g.amount")),
-            ("e".to_owned(), Verdict::Unsupported("cpu".into())),
-            ("f".to_owned(), Verdict::Unreadable("bad".into())),
+            ("b".to_owned(), v(KIND)),
+            ("c".to_owned(), v(AMOUNT)),
+            ("d".to_owned(), v(AMOUNT)),
+            ("e".to_owned(), Verdict::Unsupported(Unsupported::Seat(1))),
+            (
+                "f".to_owned(),
+                Verdict::Unreadable(Unreadable::Replay(RvsError::BadMagic)),
+            ),
         ];
         let s = summary(&r);
         assert!(

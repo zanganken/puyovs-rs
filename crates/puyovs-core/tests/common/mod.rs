@@ -205,8 +205,29 @@ pub struct LegacySpectateExample {
 }
 
 pub fn legacy_spectate_example() -> LegacySpectateExample {
+    spectate_fixture("tsu-seed5")
+}
+
+/// Whether a Legacy snapshot was taken at the end of a turn, from
+/// DROPGARBAGE to PREPARE: a Remote Seat, which confirms no drops, leaves
+/// those Phases a Tick before the player's own client does, so a Remote
+/// Seat's snapshot there differs by its Phase.
+pub fn at_turn_end(snapshot: &str) -> bool {
+    [
+        "spectate|1|",
+        "spectate|41|",
+        "spectate|43|",
+        "spectate|46|",
+    ]
+    .iter()
+    .any(|p| snapshot.starts_with(p))
+}
+
+/// A fixture in `tests/fixtures/spectate/`, by name.
+pub fn spectate_fixture(name: &str) -> LegacySpectateExample {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/spectate/tsu-seed5.txt");
+        .join("../../tests/fixtures/spectate")
+        .join(format!("{name}.txt"));
     let text = std::fs::read_to_string(path).expect("fixture");
     let mut example = LegacySpectateExample {
         sent: Vec::new(),

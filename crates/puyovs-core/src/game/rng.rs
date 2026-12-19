@@ -158,10 +158,10 @@ impl MersenneTwister {
     }
 
     /// `LegacyPuyoRng::next(n)`: the next output drawn as a colour among
-    /// `n` (see [`legacy_float::mt_colour`]).
-    pub(crate) fn colour(&mut self, n: u32) -> Color {
+    /// `n` (see [`legacy_float::mt_color`]).
+    pub(crate) fn color(&mut self, n: u32) -> Color {
         let y = self.next_u32();
-        legacy_float::mt_colour(y, n)
+        legacy_float::mt_color(y, n)
     }
 }
 
@@ -188,7 +188,7 @@ impl PieceRng {
     pub(crate) fn next(&mut self, n: u8) -> Color {
         match self {
             Self::Classic(r) => r.next(n),
-            Self::Legacy(r) => r.colour(u32::from(n)),
+            Self::Legacy(r) => r.color(u32::from(n)),
         }
     }
 }

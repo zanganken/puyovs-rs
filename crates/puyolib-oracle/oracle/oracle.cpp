@@ -13,7 +13,17 @@
 //               [--ticks N] [--ids A,B] [--characters A,B] [--colors N]
 //               [--target-point N] [--margin-time N] [--required-chain N]
 //               [--puyo-to-clear N] [--fever-power N]
-//               [--initial-fever-count N]
+//               [--initial-fever-count N] [--spectate T1,T2,...]
+//               [--hold-confirms T]
+//
+// With --hold-confirms, no peer confirms a garbage drop before Tick T, so
+// a Seat more than three drops ahead waits in WAITCONFIRMGARBAGE until
+// then; from Tick T on, every drop is confirmed at once again.
+//
+// With --spectate, the output is a spectate fixture instead of a trace (see
+// tests/fixtures/spectate/): one line `<tick> <seat> <text>` per message a
+// Seat sent, the same messages a trace lists, and after each listed Tick
+// each Seat's `spectate|` snapshot, as `Game::sendUpdate` writes it.
 
 // Every standard header Puyolib uses comes first, so the access trick below
 // only reaches Puyolib's own classes.
@@ -373,6 +383,8 @@ struct Options {
 	int puyoToClear = 4;
 	int feverPower = 100;
 	int initialFeverCount = 0;
+	std::vector<int> spectate;
+	int holdConfirms = 0;
 };
 
 std::vector<int> intList(const char* s)
@@ -419,6 +431,10 @@ Options parse(int argc, char** argv)
 			o.feverPower = std::stoi(v);
 		else if (k == "--initial-fever-count")
 			o.initialFeverCount = std::stoi(v);
+		else if (k == "--spectate")
+			o.spectate = intList(v);
+		else if (k == "--hold-confirms")
+			o.holdConfirms = std::stoi(v);
 		else {
 			std::fprintf(stderr, "unknown option %s\n", k.c_str());
 			std::exit(2);
@@ -511,12 +527,14 @@ int main(int argc, char** argv)
 
 	// The Fever options only appear in Fever traces, so the Tsu traces stay
 	// as they were.
+	const bool spectate = !opt.spectate.empty();
 	std::string feverOptions;
 	if (g_fever) {
 		feverOptions = ",\"fever_power\":" + std::to_string(opt.feverPower)
 			+ ",\"initial_fever_count\":" + std::to_string(opt.initialFeverCount);
 	}
-	std::fprintf(trace,
+	if (!spectate)
+		std::fprintf(trace,
 		"{\"oracle\":\"puyolib\",\"legacy_commit\":\"%s\",\"rule_set\":\"%s\",\"seed\":%u,\"cpu_seed\":%u,"
 		"\"options\":{\"target_point\":%d,\"margin_time\":%d,\"required_chain\":%d,\"puyo_to_clear\":%d%s},"
 		"\"seats\":[{\"character\":%d,\"colors\":%d,\"peer_id\":%u},{\"character\":%d,\"colors\":%d,\"peer_id\":%u}]}\n",
@@ -541,9 +559,12 @@ int main(int argc, char** argv)
 		g_playing = -1;
 
 		// Each peer confirms a garbage drop at once with `d`, so the
-		// three-turn confirm stall never holds a Seat back.
-		for (Player* p : game->m_players)
-			p->m_waitForConfirm = 0;
+		// three-turn confirm stall never holds a Seat back (unless
+		// --hold-confirms holds the confirmations back for a while).
+		if (tick >= opt.holdConfirms) {
+			for (Player* p : game->m_players)
+				p->m_waitForConfirm = 0;
+		}
 		// Likewise every peer confirms a loss with `o` as soon as it hears `l`.
 		for (auto& m : g_out) {
 			if (m.second != "l")
@@ -572,7 +593,6 @@ int main(int argc, char** argv)
 			finish = --endTimer == 0;
 		}
 
-		std::vector<std::string> now { seatState(game->m_players[0]), seatState(game->m_players[1]) };
 		std::vector<std::pair<int, std::string>> out;
 		// What a Remote Seat re-simulates from. In Tsu `m` and `q` only move
 		// the piece on screen; in the Fever Rule Sets the last `m` of a turn
@@ -583,6 +603,24 @@ int main(int argc, char** argv)
 				|| s == "fe" || s == "fc" || s == "fo" || (g_fever && s.rfind("m|", 0) == 0))
 				out.push_back(m);
 		}
+		if (spectate) {
+			for (auto& m : out)
+				std::fprintf(trace, "%d %d %s\n", tick, m.first, m.second.c_str());
+			// `sendUpdate` writes the snapshot of `m_players[0]`, the
+			// player's own Seat: each Seat takes that place in turn.
+			if (std::find(opt.spectate.begin(), opt.spectate.end(), tick) != opt.spectate.end()) {
+				for (size_t s = 0; s < game->m_players.size(); s++) {
+					std::swap(game->m_players[0], game->m_players[s]);
+					const std::string snap = game->sendUpdate();
+					std::swap(game->m_players[0], game->m_players[s]);
+					std::fprintf(trace, "%d %zu %s\n", tick, s, snap.c_str());
+				}
+			}
+			if (finish)
+				break;
+			continue;
+		}
+		std::vector<std::string> now { seatState(game->m_players[0]), seatState(game->m_players[1]) };
 		if (now == last && out.empty() && g_x87.empty()) {
 			if (finish)
 				break;

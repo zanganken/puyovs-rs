@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::game::{
-    Buttons, ColourCount, Driver, Match, MatchSetup, MatchView, RoomOptions, RuleSetKind,
+    Buttons, ColorCount, Driver, Match, MatchSetup, MatchView, RoomOptions, RuleSetKind, Rules,
     SeatSetup, TickInput, TickOutput,
 };
 use crate::message::GameMessage;
@@ -23,7 +23,7 @@ const CACHE_EVERY: u32 = 600;
 pub(crate) fn fed(message: &GameMessage) -> bool {
     !matches!(
         message,
-        GameMessage::SpiceSelect { .. } | GameMessage::ColourSelect { .. }
+        GameMessage::SpiceSelect { .. } | GameMessage::ColorSelect { .. }
     )
 }
 
@@ -93,8 +93,8 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
             // The colour pick is made before the first Tick; Legacy's
             // replay feed skips the `c|` it was recorded with, so it is
             // read here instead.
-            Ok(match picked_colours(p) {
-                Some(index) => seat.pick_colours(index),
+            Ok(match picked_colors(p) {
+                Some(index) => seat.pick_colors(index),
                 None => seat,
             })
         })
@@ -109,14 +109,15 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
             quick_drop: r.quick_drop != 0,
             // The header has no colours option: each Seat's own colours
             // stand.
-            colour_count: ColourCount::PlayersChoose,
+            color_count: ColorCount::PlayersChoose,
             fever_power: r.fever_power,
             initial_fever_count: r.initial_fever_count,
         },
         seed: replay.seed,
         seats,
     };
-    if rule_set != RuleSetKind::Tsu {
+    // Only a drop pattern makes the opening depend on the turn count.
+    if Rules::resolve(rule_set, &setup.options).drop_pattern {
         infer_previous_turns(&mut setup, replay);
     }
     Ok(setup)
@@ -158,9 +159,9 @@ fn infer_previous_turns(setup: &mut MatchSetup, replay: &Replay) {
 }
 
 /// The last colour pick recorded for a Seat played on another client.
-fn picked_colours(p: &PlayerRecord) -> Option<i32> {
+fn picked_colors(p: &PlayerRecord) -> Option<i32> {
     p.messages.iter().rev().find_map(|m| match m.message {
-        GameMessage::ColourSelect { index } => Some(index),
+        GameMessage::ColorSelect { index } => Some(index),
         _ => None,
     })
 }

@@ -3,8 +3,9 @@
 
 use std::fmt;
 
+use super::fever::FULL;
 use super::field::Field;
-use super::seat::{LoseWin, Seat, Tray};
+use super::seat::{LoseWin, Seat, Tray, Unknown};
 use super::{BOARD_HEIGHT, BOARD_WIDTH, Color, Driver, Match, Phase, PuyoKind, SeatSetup};
 use crate::message::SpectateState;
 
@@ -37,12 +38,12 @@ impl Match {
             (&s.field, &s.idle_field)
         };
         Some(SpectateState {
-            phase: legacy_phase(s.phase),
+            phase: s.phase.legacy_number(),
             field: field_string(normal),
             fever_mode: i32::from(s.fever_mode),
             fever_field: field_string(fever),
             fever_count: s.gauge.count,
-            seed: self.setup.seed as i32,
+            seed: s.seed() as i32,
             fever_rng_called: s.fever_draws as i32,
             turns: s.turns as i32,
             colors: i32::from(s.colors),
@@ -78,20 +79,39 @@ impl std::error::Error for SnapshotError {}
 
 impl Match {
     /// Rebuilds Remote Seat `seat` from the `spectate|` snapshot its peer
-    /// sent, on a best-effort basis, as a Spectator joining a Legacy-only
-    /// Match does (`Player::getUpdate`).
+    /// sent, as a Spectator joining a Legacy-only Match does
+    /// (`Player::getUpdate`).
     ///
     /// The fields are read in the order Legacy writes them (not the order
     /// its reader expects). The pieces are dealt again from the snapshot's
-    /// seed, one pair per turn as the Seat itself deals them, so the coming
-    /// pieces are exact. The board, turns, margin timer, chain, garbage due
-    /// and all clear are the snapshot's; the score, garbage in flight and
-    /// the falling piece are not in it. The Seat resumes where the snapshot
-    /// leaves it: steering, mid-chain, or waiting for its garbage message.
+    /// seed, one pair per turn as the Seat itself deals them. The board and
+    /// fever board, fever mode, gauge and fever chain length, the fever
+    /// chains drawn so far, turns, margin timer, chain, normal garbage due
+    /// and all clear are the snapshot's; in Endless Fever VS the fever
+    /// never ends, as for every Seat there. The seed is the rebuilt Seat's
+    /// own, for its pieces: the Match's seed does not change. The Seat
+    /// resumes where the snapshot leaves it: steering, mid-chain, waiting
+    /// for its garbage message, or in fever, waiting for its `fe` or `fc`.
     ///
-    /// The Seat shows as [catching up](super::SeatView::catching_up) until
-    /// its next placement or garbage message. Out-of-range values are
-    /// clamped or ignored; no snapshot makes this panic.
+    /// A snapshot does not hold everything, so the Seat shows as
+    /// [catching up](super::SeatView::catching_up), and raises no Desync,
+    /// while what it lacks can still matter:
+    ///
+    /// - the score and the falling piece, until its next `p`;
+    /// - the garbage in flight, and the fever garbage tray, until its next
+    ///   `g` or `n`;
+    /// - in Fever and Fever 15th, the fever time left, until a fever ends;
+    /// - in the Fever Rule Sets, how many draws an all clear outside fever
+    ///   took from the piece and fever colour streams: its next `p` shows
+    ///   whether the dealt piece is right, and if it is not, the Seat stays
+    ///   catching up for good;
+    /// - where the garbage columns stand (the Tsu bag's Mersenne Twister,
+    ///   the Fever cycle), which nothing ever tells: whole rows land the
+    ///   same anyway, but from the first drop that is not whole rows the
+    ///   board may differ, and the Seat stays catching up for good.
+    ///
+    /// Out-of-range values are clamped or ignored; no snapshot makes this
+    /// panic.
     pub fn rebuild_seat(
         &mut self,
         seat: usize,
@@ -130,7 +150,25 @@ impl Match {
             s.turns = k;
             s.prepare(&self.rules);
         }
-        s.field = field_from_string(&snapshot.field);
+        let (normal, fever) = (
+            field_from_string(&snapshot.field),
+            field_from_string(&snapshot.fever_field),
+        );
+        if !self.rules.fever {
+            s.field = normal;
+        } else if resume == Resume::FeverEnded {
+            s.restore_after_fever(normal, fever);
+        } else if snapshot.fever_mode != 0 {
+            s.restore_fever(normal, fever);
+        } else {
+            s.field = normal;
+            s.idle_field = fever;
+        }
+        if self.rules.fever {
+            s.gauge.set_count(snapshot.fever_count.clamp(0, FULL));
+            s.fever_chain = snapshot.current_fever_chain.clamp(0, MAX_CHAIN);
+            s.skip_fever_draws(snapshot.fever_rng_called.clamp(0, MAX_DEALT as i32) as u32);
+        }
         s.turns = match resume {
             // The piece locked, but its `p` is still to come and counts it.
             Resume::Locked => turns.saturating_sub(1),
@@ -140,6 +178,7 @@ impl Match {
             Resume::As(phase) => phase,
             Resume::Steering | Resume::Locked => Phase::Move,
             Resume::Chain => Phase::FallPuyo,
+            Resume::FeverEnded => Phase::WaitGarbage,
             Resume::Lost => {
                 s.lose_win = LoseWin::Lost;
                 Phase::LoseDrop
@@ -158,11 +197,20 @@ impl Match {
         s.trays[Tray::Normal as usize].gq = snapshot
             .normal_garbage_queue
             .clamp(-MAX_GARBAGE, MAX_GARBAGE);
+        s.aim_at(self.seats.iter().map(|o| o.active_tray).collect());
         s.inbox = std::mem::take(&mut self.seats[seat].inbox);
-        s.catching_up = true;
-        s.score_unknown = true;
+        s.unknown = Unknown {
+            placement: true,
+            garbage: true,
+            fever_time: self.rules.fever
+                && !self.rules.endless_fever
+                && resume != Resume::FeverEnded,
+            garbage_columns: true,
+            board: false,
+            pieces: self.rules.fever,
+            pieces_off: false,
+        };
         self.seats[seat] = s;
-        self.setup.seed = seed;
         Ok(())
     }
 }
@@ -179,6 +227,9 @@ enum Resume {
     Locked,
     /// Mid-chain: the board falls and the chain goes on from it.
     Chain,
+    /// A fever ending: back on the normal field, its garbage message still
+    /// to come.
+    FeverEnded,
     Lost,
     Won,
 }
@@ -198,7 +249,14 @@ impl Resume {
             42 | 43 | 46 => Self::As(Phase::FallGarbage),
             60 | 62 => Self::Lost,
             61 => Self::Won,
-            // PREPARE, and anything Tsu never sends: wait for the next piece.
+            50 => Self::As(Phase::CheckFever),
+            // The fever has started: its next chain falls.
+            51 | 52 => Self::As(Phase::DropFever),
+            // The turn in fever is over: `fe` or `fc` is still to come.
+            53 | 55 => Self::As(Phase::CheckEndFeverOnline),
+            54 => Self::FeverEnded,
+            // PREPARE, and anything Legacy never sends: wait for the next
+            // piece.
             _ => Self::As(Phase::Prepare),
         }
     }
@@ -254,36 +312,4 @@ fn field_string(field: &Field) -> String {
         out.truncate(kept);
     }
     out
-}
-
-/// Legacy's number for a Phase (`RuleSet.h`).
-fn legacy_phase(p: Phase) -> i32 {
-    match p {
-        Phase::PickColors => -2,
-        Phase::Idle => -1,
-        Phase::GetReady => 0,
-        Phase::Prepare => 1,
-        Phase::Move => 10,
-        Phase::CreatePuyo => 20,
-        Phase::DropPuyo => 21,
-        Phase::FallPuyo => 22,
-        Phase::SearchChain => 30,
-        Phase::DestroyPuyo => 32,
-        Phase::Garbage => 33,
-        Phase::CheckAllClear => 40,
-        Phase::DropGarbage => 41,
-        Phase::FallGarbage => 42,
-        Phase::CheckLoser => 43,
-        Phase::WaitGarbage => 45,
-        Phase::WaitConfirmGarbage => 46,
-        Phase::CheckFever => 50,
-        Phase::PrepareFever => 51,
-        Phase::DropFever => 52,
-        Phase::CheckEndFever => 53,
-        Phase::EndFever => 54,
-        Phase::CheckEndFeverOnline => 55,
-        Phase::LoseDrop => 60,
-        Phase::WinIdle => 61,
-        Phase::WaitLose => 62,
-    }
 }
