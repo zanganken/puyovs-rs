@@ -52,12 +52,17 @@ fn expectation(name: &str) -> Expectation {
         | "tsu-2p-target1-chain2"
         | "tsu-2p-target200-chain10" => Expectation::Pass,
         // Player-recorded 2-player Tsu: the recording Seat is Replayed
-        // (#41). Quick drop changes nothing this logic recomputes here,
-        // so that custom-room one passes with the same slice.
+        // (#41). Its `p` places the piece whether or not it was quick
+        // dropped, so that custom-room one passed with the same slice.
         "tsu-2p-player-standard"
         | "tsu-2p-player-heavy-garbage-big-chain"
         | "tsu-2p-2022"
         | "tsu-2p-quick-drop" => Expectation::Pass,
+        // A colour-pick handicap (`c|4`: 5 colours and 12 garbage), from
+        // the custom-room-options slice (#42).
+        "tsu-2p-5-colours" => Expectation::Pass,
+        // 10-player rooms, with inactive slots (#42).
+        "tsu-10p-room-1" | "tsu-10p-room-2" => Expectation::Pass,
         _ => Expectation::ExpectedFail,
     }
 }
