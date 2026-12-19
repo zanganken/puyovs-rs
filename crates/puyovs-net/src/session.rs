@@ -194,6 +194,13 @@ impl Session {
                 description,
             }),
             Command::RequestChannelList => self.send(ClientPacket::ChannelList { id }),
+            Command::RequestMotd => self.send_server(server::MOTD, String::new()),
+            Command::Search { name } => self.send_server(server::SEARCH, name),
+            Command::Rename { name } => {
+                if self.stage == Stage::Online {
+                    self.send(ClientPacket::Name { id, name });
+                }
+            }
         }
     }
 
@@ -281,7 +288,7 @@ impl Session {
             ServerPacket::MesServer { subchannel, text } => {
                 self.server_message(subchannel, text);
             }
-            ServerPacket::NameAccepted { name, .. } => {
+            ServerPacket::NameAccepted { name, old_name } => {
                 if let Stage::Naming { level, .. } = self.stage {
                     self.stage = Stage::Online;
                     self.emit(Event::LoggedIn {
@@ -290,10 +297,14 @@ impl Session {
                         level,
                     });
                     self.send_server(server::MOTD, String::new());
+                } else if self.stage == Stage::Online {
+                    self.emit(Event::NameChanged { name, old_name });
                 }
             }
             ServerPacket::NameDenied => {
-                if let Stage::Naming { name, level } = self.stage.clone() {
+                if self.stage == Stage::Online {
+                    self.emit(Event::NameDenied);
+                } else if let Stage::Naming { name, level } = self.stage.clone() {
                     if name.ends_with("___") {
                         self.reject(LoginRejection::NameNotAccepted);
                     } else {
@@ -393,6 +404,8 @@ impl Session {
 
     fn server_message(&mut self, subchannel: u8, text: String) {
         match (&self.stage, subchannel) {
+            (_, server::MOTD) => self.emit(Event::Motd(text)),
+            (_, server::SEARCH) => self.emit(Event::SearchResult(text)),
             (Stage::LoggingIn, server::LOGIN) => {
                 if let Some(level) = login_level(&text) {
                     let name = self.username.clone();
