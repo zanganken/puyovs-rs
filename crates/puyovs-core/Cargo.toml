@@ -7,3 +7,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+
+# No floating point outside `legacy_float` (see that module).
+[lints.clippy]
+float_arithmetic = "deny"
+disallowed_types = "deny"
