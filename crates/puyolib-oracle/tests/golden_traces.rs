@@ -30,13 +30,14 @@ fn trace(name: &str) -> Trace {
     load(&path)
 }
 
-const TRACES: [&str; 9] = [
+const TRACES: [&str; 10] = [
     "efvs-custom-options",
     "efvs-default",
     "fever-custom-options",
     "fever-default",
     "fever15-custom-options",
     "fever15-default",
+    "tsu-counter-attack",
     "tsu-custom-colours",
     "tsu-custom-options",
     "tsu-default",
@@ -93,6 +94,7 @@ trace_tests! {
     fever_default => "fever-default",
     fever15_custom_options => "fever15-custom-options",
     fever15_default => "fever15-default",
+    tsu_counter_attack => "tsu-counter-attack",
     tsu_custom_colours => "tsu-custom-colours",
     tsu_custom_options => "tsu-custom-options",
     tsu_default => "tsu-default",
@@ -100,7 +102,12 @@ trace_tests! {
 
 #[test]
 fn the_tsu_traces_cover_garbage_and_forgiveness() {
-    for name in ["tsu-default", "tsu-custom-options", "tsu-custom-colours"] {
+    for name in [
+        "tsu-default",
+        "tsu-custom-options",
+        "tsu-custom-colours",
+        "tsu-counter-attack",
+    ] {
         let t = trace(name);
         let sent = |prefix: &str| {
             t.ticks
