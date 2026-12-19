@@ -441,3 +441,77 @@ fn lowest_id_seed() {
     );
     assert_eq!(agreed_seed(&[]), None);
 }
+
+/// A Match fed with what headless Puyolib's two Seats sent, and the
+/// `spectate|` text Puyolib wrote for each Seat at a few Ticks
+/// (`tests/fixtures/spectate/tsu-seed5.txt`).
+struct LegacySpectateExample {
+    /// `(tick, seat, text)` sent by each Seat.
+    sent: Vec<(u32, usize, String)>,
+    /// `(tick, seat, spectate text)` after that Tick.
+    snapshots: Vec<(u32, usize, String)>,
+}
+
+fn legacy_spectate_example() -> LegacySpectateExample {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/spectate/tsu-seed5.txt");
+    let text = std::fs::read_to_string(path).expect("fixture");
+    let mut example = LegacySpectateExample {
+        sent: Vec::new(),
+        snapshots: Vec::new(),
+    };
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
+        let mut parts = line.splitn(3, ' ');
+        let tick = parts.next().unwrap().parse().unwrap();
+        let seat = parts.next().unwrap().parse().unwrap();
+        let message = parts.next().unwrap().to_owned();
+        if message.starts_with("spectate|") {
+            example.snapshots.push((tick, seat, message));
+        } else {
+            example.sent.push((tick, seat, message));
+        }
+    }
+    example
+}
+
+fn seed5_match() -> puyovs_core::game::Match {
+    use puyovs_core::game::{Match, MatchSetup, RuleSetKind, SeatSetup};
+    Match::new(MatchSetup {
+        rule_set: RuleSetKind::Tsu,
+        options: RoomOptions::default(),
+        seed: 5,
+        seats: vec![SeatSetup::remote(1), SeatSetup::remote(2)],
+    })
+}
+
+#[test]
+fn spectate_snapshot_format() {
+    // A fresh Match after one Tick, as Puyolib writes it: 15 fields, an
+    // empty board as all 90 cells (Legacy's trim keeps them when nothing is
+    // left to trim), Tsu's fever values, and no fever garbage queue.
+    let mut m = seed5_match();
+    m.tick(TickInput::new());
+    let empty = "0".repeat(90);
+    let text = |m: &puyovs_core::game::Match, seat| {
+        GameMessage::Spectate(Box::new(m.snapshot(seat).expect("seat"))).to_text()
+    };
+    assert_eq!(
+        text(&m, 0),
+        format!("spectate|0|{empty} |0|{empty} |0|5|0|0|4|1|0|5|0|0|0|")
+    );
+
+    // Mid-Match, byte for byte what Puyolib sent for the same Seats.
+    let example = legacy_spectate_example();
+    let mut m = seed5_match();
+    let last = example.snapshots.last().unwrap().0;
+    for t in 0..=last {
+        let mut input = TickInput::new();
+        for (_, seat, message) in example.sent.iter().filter(|(at, ..)| *at == t) {
+            input = input.receive_text(*seat, message);
+        }
+        m.tick(input);
+        for (_, seat, expected) in example.snapshots.iter().filter(|(at, ..)| *at == t) {
+            assert_eq!(&text(&m, *seat), expected, "Tick {t}, Seat {seat}");
+        }
+    }
+}

@@ -9,6 +9,7 @@ mod piece;
 mod rng;
 mod rules;
 mod seat;
+mod snapshot;
 #[rustfmt::skip]
 pub mod tables;
 
@@ -368,6 +369,9 @@ impl TickOutput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
     rules: Rules,
+    /// What the Match was set up with; the seed is the one `spectate|`
+    /// sends, and a rebuilt Seat takes the one its snapshot carries.
+    setup: MatchSetup,
     tick: u32,
     seats: Vec<Seat>,
     /// Legacy `Game::m_stopChaining`, the three-turn confirm stall.
@@ -384,6 +388,7 @@ impl Match {
             .collect();
         Self {
             rules,
+            setup,
             tick: 0,
             seats,
             stop_chaining: false,
