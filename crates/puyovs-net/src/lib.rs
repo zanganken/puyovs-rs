@@ -27,6 +27,7 @@
 
 mod handle;
 pub mod packet;
+pub mod room;
 pub mod server_list;
 mod session;
 pub mod subchannel;
@@ -34,3 +35,4 @@ pub mod transport;
 pub mod version;
 
 pub use handle::{Command, Event, LoginRejection, NetHandle, RankedRules, UserLevel};
+pub use room::{CloseReason, Room, RoomConfig, RoomEvent, RoomSeat, RoomState};
