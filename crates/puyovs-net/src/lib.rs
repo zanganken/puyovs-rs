@@ -29,6 +29,7 @@ pub mod challenge;
 pub mod friendly;
 mod handle;
 pub mod packet;
+pub mod ranked;
 pub mod room;
 pub mod server_list;
 mod session;

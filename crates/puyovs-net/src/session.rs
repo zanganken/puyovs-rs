@@ -475,17 +475,24 @@ fn ranked_reply(text: &str) -> Option<RankedReply> {
     let number = |t: &str| t.trim().parse().unwrap_or(0);
     match tokens.as_slice() {
         ["empty", ..] => Some(RankedReply::Waiting),
-        ["match", channel, opponent, rating, deviation, wins, losses, first_to] => {
-            Some(RankedReply::Matched(RankedMatch {
-                channel: (*channel).to_owned(),
-                opponent: (*opponent).to_owned(),
-                rating: (*rating).to_owned(),
-                deviation: (*deviation).to_owned(),
-                wins: number(wins),
-                losses: number(losses),
-                first_to: number(first_to),
-            }))
-        }
+        [
+            "match",
+            channel,
+            opponent,
+            rating,
+            deviation,
+            wins,
+            losses,
+            first_to,
+        ] => Some(RankedReply::Matched(RankedMatch {
+            channel: (*channel).to_owned(),
+            opponent: (*opponent).to_owned(),
+            rating: (*rating).to_owned(),
+            deviation: (*deviation).to_owned(),
+            wins: number(wins),
+            losses: number(losses),
+            first_to: number(first_to),
+        })),
         ["end"] => Some(RankedReply::SeriesEnded),
         ["result", rating, deviation] => Some(RankedReply::Rating {
             rating: (*rating).to_owned(),

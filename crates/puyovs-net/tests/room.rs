@@ -619,7 +619,9 @@ fn ranked(net: &LoopbackNetwork, addr: SocketAddr, first_to: u32) -> (Client, Cl
         c.first_to = Some(first_to);
     };
     let mut alice = join_with(net, addr, "alice", config);
-    run(&mut [&mut alice], idle, |c| c[0].room.local_seat().is_some());
+    run(&mut [&mut alice], idle, |c| {
+        c[0].room.local_seat().is_some()
+    });
     let mut bob = join_with(net, addr, "bob", config);
     run(&mut [&mut alice, &mut bob], idle, |c| {
         c[0].room.seat(1).name() == Some("bob") && c[1].room.local_seat().is_some()
@@ -674,7 +676,8 @@ fn a_ranked_series_ends_when_the_server_says_so() {
     });
     let alice_holds = |i: usize, _: &Client| if i == 0 { Buttons::DOWN } else { Buttons::NONE };
     run(&mut [&mut alice, &mut bob], alice_holds, |c| {
-        c.iter().all(|c| c.saw(|e| matches!(e, RoomEvent::SeriesWon { .. })))
+        c.iter()
+            .all(|c| c.saw(|e| matches!(e, RoomEvent::SeriesWon { .. })))
     });
     let cleared = Command::ChangeDescription {
         channel: ChannelKind::RankedTsu.channel("alice_vs_bob"),
@@ -685,9 +688,15 @@ fn a_ranked_series_ends_when_the_server_says_so() {
 
     bob.room.handle(&Event::Ranked(RankedReply::SeriesEnded));
     bob.flush();
-    assert_eq!(bob.room.state(), RoomState::Closed(CloseReason::SeriesEnded));
+    assert_eq!(
+        bob.room.state(),
+        RoomState::Closed(CloseReason::SeriesEnded)
+    );
     assert!(bob.saw(|e| *e == RoomEvent::Closed(CloseReason::SeriesEnded)));
-    assert!(matches!(bob.sent.last(), Some(Command::LeaveChannel { .. })));
+    assert!(matches!(
+        bob.sent.last(),
+        Some(Command::LeaveChannel { .. })
+    ));
 }
 
 /// The winner (here the highest peer id) updates the Room's description
@@ -714,10 +723,14 @@ fn a_friendly_rooms_description_follows_its_seats_and_wins() {
     assert!(described(&bob, "|currentscore:bob - 1\nalice - 0\n"));
 
     // The last player out takes the Room off the list.
-    run(&mut [&mut alice, &mut bob], idle, |c| c[0].room.state() == RoomState::Idle);
+    run(&mut [&mut alice, &mut bob], idle, |c| {
+        c[0].room.state() == RoomState::Idle
+    });
     bob.room.leave();
     bob.flush();
-    run(&mut [&mut alice], idle, |c| c[0].room.seat(1).name().is_none());
+    run(&mut [&mut alice], idle, |c| {
+        c[0].room.seat(1).name().is_none()
+    });
     alice.room.leave();
     alice.flush();
     assert!(matches!(

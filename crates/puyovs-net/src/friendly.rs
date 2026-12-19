@@ -96,7 +96,11 @@ impl RoomRules {
         let mut rules = Self::new(RuleSetKind::Tsu, 2);
         for item in text.split('|') {
             let parts: Vec<&str> = item.split(':').collect();
-            let value = if parts.len() == 2 { to_int(parts[1]) } else { 0 };
+            let value = if parts.len() == 2 {
+                to_int(parts[1])
+            } else {
+                0
+            };
             let o = &mut rules.options;
             match parts[0] {
                 "rules" if parts.len() > 1 => {
@@ -213,10 +217,7 @@ pub fn new_friendly_room(nick: &str, id: u32, password: Option<&str>) -> String 
 
 /// The password hash in a friendly Room's name, if it has one.
 fn password_hash_of(channel: &str) -> Option<&str> {
-    channel
-        .split(':')
-        .nth(1)
-        .filter(|hash| !hash.is_empty())
+    channel.split(':').nth(1).filter(|hash| !hash.is_empty())
 }
 
 /// Why [`RoomListing::join`] refused.

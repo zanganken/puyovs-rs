@@ -5,8 +5,9 @@
 //! channels with a status byte per member, message fan-out, the channel
 //! list), plus a stub login that accepts anyone. The real server (accounts,
 //! ranked matchmaking, moderation) is closed source and is not imitated: no
-//! accounts, no ranked. The MOTD and player search are stubs. Use it to test
-//! the Rust Client without the live server; never deploy it.
+//! accounts, no ranked pairing. The MOTD, player search and ranked queue
+//! counts are stubs. Use it to test the Rust Client without the live server;
+//! never deploy it.
 //!
 //! Where it departs from `PVS_Server` on purpose:
 //! - A join reply carries the channel's own description. `PVS_Server` sends
@@ -58,9 +59,20 @@ struct Channel {
     status: HashMap<u32, u8>,
 }
 
+/// A peer waiting in the stub ranked queue.
+struct Queued {
+    id: u32,
+    /// The wire version it queued with (`new|<version>|..`).
+    version: String,
+    /// `0` Tsu, `1` Fever.
+    rules: String,
+}
+
 /// A relay over a [`Transport`] that accepts peers.
 pub struct Relay<T> {
     transport: T,
+    /// The stub ranked queue, in arrival order.
+    queue: Vec<Queued>,
     /// Connected peers in connection order (`enetPeerList`).
     peers: Vec<(PeerId, Peer)>,
     /// Channels in creation order (`globalChannelList`).
@@ -72,6 +84,7 @@ impl<T: Transport> Relay<T> {
     pub fn new(transport: T) -> Self {
         Self {
             transport,
+            queue: Vec::new(),
             peers: Vec::new(),
             channels: Vec::new(),
             next_id: 1,
@@ -205,6 +218,7 @@ impl<T: Transport> Relay<T> {
         for channel in channels {
             self.remove_from_channel(&channel, id);
         }
+        self.queue.retain(|q| q.id != id);
         self.peers.retain(|(p, _)| *p != peer);
     }
 
@@ -316,14 +330,26 @@ impl<T: Transport> Relay<T> {
 
     /// The stub of the closed server's requests: every login and register
     /// succeeds, the MOTD is fixed, and a search lists the connected names
-    /// that contain the query (any case), one per line. The real server's
-    /// search format is not known; everything else goes unanswered.
+    /// that contain the query (any case), one per line. The ranked queue
+    /// is counted but never pairs anyone: entering it or asking for a match
+    /// is answered `empty`, and `getrankedcount|<version>` with
+    /// `<total>|<tsu>|<fever>` for that version. The real server's search
+    /// and count formats are not known beyond what the Legacy Client reads;
+    /// everything else goes unanswered.
     fn stub_server(&mut self, from: PeerId, subchannel: u8, text: &str) {
         let reply = match subchannel {
             server::LOGIN => LOGIN_OK.to_owned(),
             server::REGISTER => "ok".to_owned(),
             server::MOTD => MOTD.to_owned(),
             server::SEARCH => self.search(text),
+            server::INFO => match text.split_once('|') {
+                Some(("getrankedcount", version)) => self.ranked_count(version),
+                _ => return,
+            },
+            server::MATCH => match self.ranked(from, text) {
+                Some(reply) => reply,
+                None => return,
+            },
             _ => return,
         };
         self.send(
@@ -333,6 +359,42 @@ impl<T: Transport> Relay<T> {
                 text: reply,
             },
         );
+    }
+
+    /// A ranked queue request: `new|<version>|<rules>` and `find|<rules>`
+    /// are answered `empty`, `quit` leaves the queue, `accept` and `score`
+    /// go unanswered.
+    fn ranked(&mut self, from: PeerId, text: &str) -> Option<String> {
+        let id = self.peer(from)?.id;
+        let tokens: Vec<&str> = text.split('|').collect();
+        match tokens.as_slice() {
+            ["new", version, rules] => {
+                self.queue.retain(|q| q.id != id);
+                self.queue.push(Queued {
+                    id,
+                    version: (*version).to_owned(),
+                    rules: (*rules).to_owned(),
+                });
+                Some("empty".to_owned())
+            }
+            ["find", _] => Some("empty".to_owned()),
+            ["quit"] => {
+                self.queue.retain(|q| q.id != id);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn ranked_count(&self, version: &str) -> String {
+        let count = |rules: &str| {
+            self.queue
+                .iter()
+                .filter(|q| q.version == version && q.rules == rules)
+                .count()
+        };
+        let (tsu, fever) = (count("0"), count("1"));
+        format!("{}|{tsu}|{fever}", tsu + fever)
     }
 
     fn search(&self, query: &str) -> String {

@@ -11,8 +11,8 @@ use common::{TIMEOUT, connect, wait_for};
 use puyovs_core::game::{ColorCount, RoomOptions, RuleSetKind};
 use puyovs_net::challenge::{ChallengeEvent, Challenges};
 use puyovs_net::friendly::{JoinRefused, RoomListing, RoomRules, new_friendly_room};
-use puyovs_net::version::{ChannelKind, LOBBY};
 use puyovs_net::transport::LoopbackNetwork;
+use puyovs_net::version::{ChannelKind, LOBBY};
 use puyovs_net::{Command, Event, NetHandle, Room, RoomConfig, RoomState};
 use puyovs_relay::{Relay, RunningRelay};
 
@@ -159,7 +159,10 @@ fn an_open_room_needs_no_password() {
     let mut bob = Player::log_in(&net, addr, "bob");
 
     let channel = new_friendly_room(&alice.name, alice.id, None);
-    assert!(channel.ends_with(':'), "an open Room's name ends at the colon");
+    assert!(
+        channel.ends_with(':'),
+        "an open Room's name ends at the colon"
+    );
     let rules = RoomRules::new(RuleSetKind::Tsu, 2);
     let mut room = Room::new(rules.room_config(channel.clone(), None, alice.id));
     until(|| {
@@ -243,7 +246,11 @@ fn an_accepted_challenge_opens_a_room_with_its_rules_and_first_to_for_both() {
         seats: 2,
         ..fever_rules()
     };
-    assert!(alice.challenges.challenge(bob.player.id, rules, Some(3), None));
+    assert!(
+        alice
+            .challenges
+            .challenge(bob.player.id, rules, Some(3), None)
+    );
     alice.flush();
 
     until(|| {
@@ -266,9 +273,11 @@ fn an_accepted_challenge_opens_a_room_with_its_rules_and_first_to_for_both() {
         bob.pump();
         alice.room_to_open().is_some()
     });
-    assert!(alice
-        .events
-        .contains(&ChallengeEvent::Accepted { by: bob.player.id }));
+    assert!(
+        alice
+            .events
+            .contains(&ChallengeEvent::Accepted { by: bob.player.id })
+    );
 
     let alice_config = alice.room_to_open().unwrap();
     let bob_config = bob.room_to_open().expect("accepting opens the Room");
@@ -305,9 +314,12 @@ fn a_declined_challenge_tells_the_challenger_and_opens_nothing() {
     assert_eq!(challenge.first_to, None);
     // On the wire, exactly what a Legacy Client sends for default rules.
     let wire = format!("{}|rules:Tsu|default|Nplayers:2", challenge.room);
-    assert!(bob.player.seen.iter().any(
-        |e| matches!(e, Event::PeerMessage { subchannel: 1, text, .. } if *text == wire)
-    ));
+    assert!(
+        bob.player
+            .seen
+            .iter()
+            .any(|e| matches!(e, Event::PeerMessage { subchannel: 1, text, .. } if *text == wire))
+    );
 
     bob.challenges.decline();
     bob.flush();
@@ -339,23 +351,21 @@ fn a_busy_player_turns_a_challenge_away_by_itself() {
     // A Legacy Client would not offer the challenge now; one sent anyway is
     // turned away.
     let rules = RoomRules::new(RuleSetKind::Tsu, 2);
-    alice
-        .player
-        .handle
-        .send(Command::SendPeer {
-            channel: ChannelKind::Chatroom.channel(LOBBY),
-            peer: bob.player.id,
-            subchannel: puyovs_net::subchannel::channel::CHALLENGE,
-            text: format!("PVSM0031alice00001999:|{}", rules.to_wire()),
-        });
+    alice.player.handle.send(Command::SendPeer {
+        channel: ChannelKind::Chatroom.channel(LOBBY),
+        peer: bob.player.id,
+        subchannel: puyovs_net::subchannel::channel::CHALLENGE,
+        text: format!("PVSM0031alice00001999:|{}", rules.to_wire()),
+    });
     until(|| {
         bob.pump();
-        alice.player.drain().iter().any(|e| {
-            matches!(e, Event::PeerMessage { text, subchannel: 1, .. } if text == "autoreject")
-        })
+        alice.player.drain().iter().any(
+            |e| matches!(e, Event::PeerMessage { text, subchannel: 1, .. } if text == "autoreject"),
+        )
     });
-    assert!(!bob
-        .events
-        .iter()
-        .any(|e| matches!(e, ChallengeEvent::Challenged { .. })));
+    assert!(
+        !bob.events
+            .iter()
+            .any(|e| matches!(e, ChallengeEvent::Challenged { .. }))
+    );
 }

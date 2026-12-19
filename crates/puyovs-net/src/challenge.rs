@@ -56,8 +56,7 @@ impl Challenge {
 
     /// A [`RoomConfig`] to take a Seat in the challenge's Room.
     pub fn room_config(&self, me: u32) -> RoomConfig {
-        self.rules
-            .room_config(self.room.clone(), self.first_to, me)
+        self.rules.room_config(self.room.clone(), self.first_to, me)
     }
 
     fn locked(&self) -> bool {
@@ -70,20 +69,35 @@ impl Challenge {
 pub enum ChallengeEvent {
     /// Peer `from` challenges this client: answer with
     /// [`Challenges::accept`] or [`Challenges::decline`].
-    Challenged { from: u32, challenge: Challenge },
+    Challenged {
+        from: u32,
+        challenge: Challenge,
+    },
     /// The challenger took its challenge back.
-    Cancelled { by: u32 },
+    Cancelled {
+        by: u32,
+    },
     /// The challenged peer accepted. With Seats left to fill, another peer
     /// can be challenged, or the Match started now.
-    Accepted { by: u32 },
-    Declined { by: u32 },
+    Accepted {
+        by: u32,
+    },
+    Declined {
+        by: u32,
+    },
     /// The challenged peer was busy or turns challenges away.
-    AutoRejected { by: u32 },
+    AutoRejected {
+        by: u32,
+    },
     /// This client turned a challenge from `from` away by itself.
-    TurnedAway { from: u32 },
+    TurnedAway {
+        from: u32,
+    },
     /// The peer at the other end of the pending challenge left the
     /// chatroom; the challenge is off.
-    PeerLeft { id: u32 },
+    PeerLeft {
+        id: u32,
+    },
     /// Open this Room now.
     Play(RoomConfig),
     /// A Match from a challenge is starting in the chatroom; it can be
@@ -107,7 +121,10 @@ enum State {
         room_open: bool,
     },
     /// Peer `from` challenged this client.
-    Challenged { from: u32, challenge: Challenge },
+    Challenged {
+        from: u32,
+        challenge: Challenge,
+    },
 }
 
 #[derive(Debug, Clone)]
