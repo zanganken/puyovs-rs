@@ -193,3 +193,50 @@ pub fn garbage_sent(log: &[TickOutput], seat: usize) -> Vec<i32> {
         })
         .collect()
 }
+
+/// What headless Puyolib's two Seats sent in one Match, and the
+/// `spectate|` text Puyolib wrote for each Seat at a few Ticks
+/// (`tests/fixtures/spectate/tsu-seed5.txt`).
+pub struct LegacySpectateExample {
+    /// `(tick, seat, text)` sent by each Seat.
+    pub sent: Vec<(u32, usize, String)>,
+    /// `(tick, seat, spectate text)` after that Tick.
+    pub snapshots: Vec<(u32, usize, String)>,
+}
+
+pub fn legacy_spectate_example() -> LegacySpectateExample {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/spectate/tsu-seed5.txt");
+    let text = std::fs::read_to_string(path).expect("fixture");
+    let mut example = LegacySpectateExample {
+        sent: Vec::new(),
+        snapshots: Vec::new(),
+    };
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
+        let mut parts = line.splitn(3, ' ');
+        let tick = parts.next().unwrap().parse().unwrap();
+        let seat = parts.next().unwrap().parse().unwrap();
+        let message = parts.next().unwrap().to_owned();
+        if message.starts_with("spectate|") {
+            example.snapshots.push((tick, seat, message));
+        } else {
+            example.sent.push((tick, seat, message));
+        }
+    }
+    example
+}
+
+/// The example's Match, as its peers see it: both Seats Remote.
+pub fn seed5_match() -> Match {
+    seed5_match_with_seed(5)
+}
+
+/// The example's Seats, set up with `seed`.
+pub fn seed5_match_with_seed(seed: u32) -> Match {
+    Match::new(MatchSetup {
+        rule_set: RuleSetKind::Tsu,
+        options: RoomOptions::default(),
+        seed,
+        seats: vec![SeatSetup::remote(1), SeatSetup::remote(2)],
+    })
+}

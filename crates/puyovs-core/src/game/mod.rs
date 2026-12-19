@@ -17,6 +17,7 @@ use std::ops::BitOr;
 use std::time::Duration;
 
 pub use rules::{RoomOptions, RuleSetKind};
+pub use snapshot::SnapshotError;
 
 use crate::message::{GameMessage, MessageError};
 use rules::Rules;
@@ -568,6 +569,12 @@ impl SeatView<'_> {
     /// Messages queued for this Remote Seat and not yet used.
     pub fn queued_messages(&self) -> usize {
         self.s.inbox.queue.len()
+    }
+
+    /// Rebuilt from a `spectate|` snapshot (see [`Match::rebuild_seat`]),
+    /// so only roughly right, until its next placement or garbage message.
+    pub fn catching_up(&self) -> bool {
+        self.s.catching_up
     }
 }
 

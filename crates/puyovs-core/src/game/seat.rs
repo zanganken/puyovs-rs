@@ -248,6 +248,12 @@ pub(crate) struct Seat {
     pub(crate) lose_win: LoseWin,
     lose_win_timer: i32,
     pub(crate) inbox: Inbox,
+    /// Rebuilt from a `spectate|` snapshot and not yet confirmed by the
+    /// Seat's next placement or garbage message.
+    pub(crate) catching_up: bool,
+    /// Rebuilt from a snapshot, which has no score, and no `p` has given
+    /// one since.
+    pub(crate) score_unknown: bool,
 }
 
 impl Seat {
@@ -293,6 +299,8 @@ impl Seat {
             lose_win: LoseWin::Playing,
             lose_win_timer: 0,
             inbox: Inbox::default(),
+            catching_up: false,
+            score_unknown: false,
         };
         // `initNextList`: two 3-colour pairs, then one of the Seat's colours.
         seat.add_pair(3);
@@ -355,7 +363,7 @@ impl Seat {
         self.ready_go_timer += 1;
     }
 
-    fn prepare(&mut self, rules: &Rules) {
+    pub(crate) fn prepare(&mut self, rules: &Rules) {
         let c1 = self.next[0];
         let c2 = self.next[1];
         self.add_pair(self.colors);
@@ -714,7 +722,9 @@ fn create_puyo(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput
         };
         s.divider = active.max(2);
         let index = s.pop().expect("head");
-        receive_placement(s, i, index, &scanned, out)
+        let cells = receive_placement(s, i, index, &scanned, out);
+        s.catching_up = false;
+        cells
     } else {
         if s.piece.rotate_counter != 0 || s.piece.flip_counter != 0 {
             return;
@@ -773,6 +783,11 @@ fn receive_placement(
         ..own.clone()
     };
     let computed = Place {
+        score_val: if s.score_unknown {
+            received.score_val
+        } else {
+            computed.score_val
+        },
         positions: received.positions,
         drop_bonus: received.drop_bonus,
         margin_timer: received.margin_timer,
@@ -780,7 +795,8 @@ fn receive_placement(
         bonus_eq: received.bonus_eq,
         ..computed
     };
-    if computed != received {
+    // A Seat catching up is only roughly right: nothing to compare yet.
+    if computed != received && !s.catching_up {
         out.diagnose(
             seat,
             Some(index),
@@ -792,6 +808,7 @@ fn receive_placement(
     }
 
     s.score = received.score_val;
+    s.score_unknown = false;
     s.drop_bonus = received.drop_bonus;
     s.divider = received.divider;
     if s.margin_timer.saturating_add(MARGIN_SLACK) >= received.margin_timer {
@@ -1073,7 +1090,7 @@ fn wait_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutpu
     let mut receive = false;
     let check = |s: &mut Seat, received: GameMessage, out: &mut TickOutput| {
         let index = s.pop().expect("head");
-        if received != computed {
+        if received != computed && !s.catching_up {
             out.diagnose(
                 i,
                 Some(index),
@@ -1096,6 +1113,7 @@ fn wait_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutpu
         receive = true;
     }
     if receive {
+        s.catching_up = false;
         s.forgive_garbage = false;
         out.send(i, GameMessage::Ack);
         s.end_phase(rules);
