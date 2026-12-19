@@ -1,0 +1,199 @@
+//! When a Remote Seat's garbage came due on its peer's client, as far as this
+//! client can tell, and what that changes: only the desync check of the
+//! peer's `g`/`n`, never what drops.
+
+mod common;
+
+use common::*;
+use puyovs_core::game::{
+    Diagnostic, Event, Match, MatchSetup, Phase, Problem, RoomOptions, RuleSetKind, SeatSetup,
+    TickInput, TickOutput,
+};
+use puyovs_core::message::GameMessage;
+
+const RED: (i32, i32) = (0, 0);
+const GREEN: (i32, i32) = (1, 1);
+
+/// A Match this client only watches: Remote Seats 0 and 1. Each Seat's
+/// peer confirms the other Seat's `g`/`n` with `d`, `round_trip` Ticks
+/// after this client played it, or before it when negative.
+struct Watched {
+    m: Match,
+    round_trip: i32,
+    acks_due: Vec<(u32, usize)>,
+    log: Vec<TickOutput>,
+}
+
+impl Watched {
+    fn new(round_trip: i32) -> Self {
+        let mut w = Self {
+            m: Match::new(MatchSetup {
+                rule_set: RuleSetKind::Tsu,
+                options: RoomOptions::default(),
+                seed: 6,
+                seats: vec![SeatSetup::remote(1), SeatSetup::remote(2)],
+            }),
+            round_trip,
+            acks_due: Vec::new(),
+            log: Vec::new(),
+        };
+        w.until(|m| (0..2).all(|s| m.view().seat(s).phase() == Phase::WaitGarbage));
+        w.drop_message(0, GameMessage::NoGarbage);
+        w.drop_message(1, GameMessage::NoGarbage);
+        w
+    }
+
+    fn tick(&mut self) -> u32 {
+        self.tick_with(vec![])
+    }
+
+    /// One Tick in which each `(seat, message)` arrives. Returns the Tick.
+    fn tick_with(&mut self, messages: Vec<(usize, GameMessage)>) -> u32 {
+        let t = self.m.view().tick();
+        let mut input = TickInput::new();
+        for (seat, msg) in messages {
+            input = input.receive(seat, msg);
+        }
+        for &(_, seat) in self.acks_due.iter().filter(|(due, _)| *due == t) {
+            input = input.receive(seat, GameMessage::Ack);
+        }
+        let out = self.m.tick(input);
+        if self.round_trip >= 0 {
+            for o in out
+                .messages
+                .iter()
+                .filter(|o| o.message == GameMessage::Ack)
+            {
+                self.acks_due.push((t + self.round_trip as u32, 1 - o.seat));
+            }
+        }
+        self.log.push(out);
+        t
+    }
+
+    fn until(&mut self, done: impl Fn(&Match) -> bool) {
+        for _ in 0..2000 {
+            if done(&self.m) {
+                return;
+            }
+            self.tick();
+        }
+        panic!("never happened");
+    }
+
+    /// Seat `seat`'s `g` or `n`. With a negative round trip, the other
+    /// Seat's peer confirms it before it arrives here.
+    fn drop_message(&mut self, seat: usize, message: GameMessage) {
+        self.until(|m| m.view().seat(seat).phase() == Phase::WaitGarbage);
+        if self.round_trip < 0 {
+            self.tick_with(vec![(1 - seat, GameMessage::Ack)]);
+            for _ in 1..-self.round_trip {
+                self.tick();
+            }
+        }
+        self.tick_with(vec![(seat, message)]);
+    }
+
+    /// One turn of Seat `seat`: its `p` (a pair at two cells), then `n`.
+    fn turn(&mut self, seat: usize, colors: (i32, i32), a: (i32, i32), b: (i32, i32)) {
+        self.tick_with(vec![(seat, remote_place(colors, a, b))]);
+        self.drop_message(seat, GameMessage::NoGarbage);
+    }
+
+    /// Seat 1 places three red pairs that pop as one group of 6 on the
+    /// third `p` (180 points: 2 garbage on Seat 0, 40 left over), with a
+    /// green pair at the side so its field is never all clear. Its `n` for
+    /// that last turn is still to come.
+    fn seat_1_pops_six_reds(&mut self) {
+        self.turn(1, GREEN, (5, 0), (5, 1));
+        self.turn(1, RED, (0, 0), (0, 1));
+        self.turn(1, RED, (2, 0), (2, 1));
+        self.tick_with(vec![(1, remote_place(RED, (1, 0), (1, 1)))]);
+    }
+
+    fn ready(&self, seat: usize) -> i32 {
+        self.m.view().seat(seat).garbage().ready
+    }
+
+    /// Ticks until Seat 0's garbage is due, then `after - 1` more: the next
+    /// Tick is `after` Ticks after it came due.
+    fn after_seat_0_due(&mut self, after: u32) {
+        self.until(|m| m.view().seat(0).garbage().ready > 0);
+        for _ in 1..after {
+            self.tick();
+        }
+    }
+
+    /// The desyncs about Seat 0's `g`/`n` so far.
+    fn drop_desyncs(&self) -> Vec<Problem> {
+        events(&self.log)
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Diagnostic(Diagnostic {
+                    seat: 0, problem, ..
+                }) => Some(problem),
+                _ => None,
+            })
+            .filter(|p| {
+                matches!(
+                    p,
+                    Problem::Desync {
+                        received: GameMessage::NoGarbage | GameMessage::Garbage { .. },
+                        ..
+                    }
+                )
+            })
+            .collect()
+    }
+}
+
+/// Seat 1 pops six reds, which puts garbage due on Seat 0; Seat 0's `p`
+/// arrives `after` Ticks later, then its `n`.
+fn watched_n_after_garbage_came_due(round_trip: i32, after: u32) -> Watched {
+    let mut w = Watched::new(round_trip);
+    w.seat_1_pops_six_reds();
+    w.after_seat_0_due(after);
+    w.tick_with(vec![(0, remote_place(GREEN, (5, 0), (5, 1)))]);
+    w.drop_message(0, GameMessage::NoGarbage);
+    w
+}
+
+#[test]
+fn a_spectator_measures_each_peers_round_trip_against_the_other_seats_drops() {
+    // Each peer confirms the other Seat's drops 10 Ticks after they are
+    // played here: garbage due 9 Ticks before the `p` was not yet due on
+    // the peer's client, so its `n` is right.
+    assert_eq!(
+        watched_n_after_garbage_came_due(10, 9).drop_desyncs(),
+        vec![]
+    );
+    let late = watched_n_after_garbage_came_due(10, 10).drop_desyncs();
+    assert!(
+        matches!(
+            late.as_slice(),
+            [Problem::Desync {
+                computed: GameMessage::Garbage { amount: 2 },
+                ..
+            }]
+        ),
+        "{late:?}"
+    );
+}
+
+#[test]
+fn a_d_that_arrives_before_its_drop_is_a_negative_round_trip() {
+    // Seat 0's peer confirms each of Seat 1's drops 5 Ticks before this
+    // client hears of it: it saw the garbage come due before this client
+    // did, so garbage due 1 Tick before its `p` was due there too.
+    let early = watched_n_after_garbage_came_due(-5, 1).drop_desyncs();
+    assert!(
+        matches!(
+            early.as_slice(),
+            [Problem::Desync {
+                computed: GameMessage::Garbage { amount: 2 },
+                ..
+            }]
+        ),
+        "{early:?}"
+    );
+}

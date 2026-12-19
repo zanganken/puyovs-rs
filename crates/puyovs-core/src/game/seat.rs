@@ -588,32 +588,46 @@ impl Seat {
 /// What this client can tell of a Remote Seat's peer latency, to judge its
 /// messages the way its own client saw the Match.
 ///
-/// The peer sees the Local Seats' chains about half a round trip late, and
-/// its messages reach here about half a round trip after it sent them. So
+/// The peer sees this client's Seats about half a round trip late, and its
+/// messages reach here about half a round trip after it sent them. So
 /// garbage that came due here less than one round trip before its `p`
 /// arrived had not come due on the peer's client when it placed, and Legacy
 /// forgives it (`Field::createPuyo`). The round trip is measured from each
-/// Local Seat's `g` or `n` to the peer's `d`. Only the desync check reads
-/// this: the peer's own `g` or `n` still decides what drops.
+/// drop played here (a Local Seat's `g` or `n`; for a spectator watching two
+/// Remote Seats, the other Seat's) to the peer's `d` for it. A `d` that
+/// arrives before its drop is played here (a spectator hears the two peers
+/// with different delays) counts as a negative round trip. Only the desync
+/// check reads this: the peer's own `g` or `n` still decides what drops.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Latency {
-    /// Ticks since each drop not yet confirmed with `d` was sent, oldest
+    /// Ticks since each drop not yet confirmed with `d` was played, oldest
     /// first.
     unconfirmed: VecDeque<u32>,
+    /// Ticks since each `d` that arrived before the drop it confirms.
+    early: VecDeque<u32>,
     /// The last round trip measured, in Ticks.
-    round_trip: Option<u32>,
+    round_trip: Option<i32>,
     /// Ticks since the Seat's garbage last came due from none.
     since_due: Option<u32>,
 }
 
 impl Latency {
+    /// A drop the peer will confirm was played here.
     fn sent(&mut self) {
-        self.unconfirmed.push_back(0);
+        if let Some(age) = self.early.pop_front() {
+            self.round_trip = Some(-ticks(age));
+        } else {
+            self.unconfirmed.push_back(0);
+        }
     }
 
-    fn confirmed(&mut self) {
+    /// The peer's `d`. `every_drop_played`: every drop it can confirm is
+    /// played here too, so a `d` with none waiting confirms one to come.
+    fn confirmed(&mut self, every_drop_played: bool) {
         if let Some(age) = self.unconfirmed.pop_front() {
-            self.round_trip = Some(age);
+            self.round_trip = Some(ticks(age));
+        } else if every_drop_played {
+            self.early.push_back(0);
         }
     }
 
@@ -623,15 +637,30 @@ impl Latency {
 
     /// Garbage came due too recently for the peer to have seen it.
     fn unseen_due(&self) -> bool {
-        matches!((self.since_due, self.round_trip), (Some(age), Some(rtt)) if age < rtt)
+        matches!((self.since_due, self.round_trip), (Some(age), Some(rtt)) if ticks(age) < rtt)
     }
 
     /// One Tick passed.
     fn age(&mut self) {
-        for a in self.unconfirmed.iter_mut().chain(&mut self.since_due) {
+        for a in self
+            .unconfirmed
+            .iter_mut()
+            .chain(&mut self.early)
+            .chain(&mut self.since_due)
+        {
             *a = a.saturating_add(1);
         }
     }
+}
+
+fn ticks(age: u32) -> i32 {
+    i32::try_from(age).unwrap_or(i32::MAX)
+}
+
+/// This client watches two Remote Seats and nothing else, so each peer's
+/// `d` confirms the other Seat's drops, which are played here too.
+fn spectating_two(seats: &[Seat]) -> bool {
+    seats.iter().filter(|s| s.active).count() == 2 && seats.iter().all(|s| !s.active || s.remote())
 }
 
 /// One Tick passed for every Seat.
@@ -643,6 +672,7 @@ pub(crate) fn age(seats: &mut [Seat]) {
 
 /// Takes in one message that arrived for Seat `seat`.
 pub(crate) fn receive(seats: &mut [Seat], seat: usize, incoming: Incoming, out: &mut TickOutput) {
+    let every_drop_played = spectating_two(seats);
     let Some(s) = seats
         .get_mut(seat)
         .filter(|s| s.placed_by_message() && s.active)
@@ -673,7 +703,7 @@ pub(crate) fn receive(seats: &mut [Seat], seat: usize, incoming: Incoming, out: 
     match message {
         GameMessage::Ack => {
             s.wait_for_confirm -= 1;
-            s.latency.confirmed();
+            s.latency.confirmed(every_drop_played);
         }
         GameMessage::LoseAck => s.lose_confirm = true,
         GameMessage::Select { .. }
@@ -1222,6 +1252,13 @@ fn wait_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutpu
         s.forgive_garbage = false;
         out.send(i, GameMessage::Ack);
         s.end_phase(rules);
+        if spectating_two(seats) {
+            for (j, other) in seats.iter_mut().enumerate() {
+                if j != i && other.active {
+                    other.latency.sent();
+                }
+            }
+        }
     }
 }
 
