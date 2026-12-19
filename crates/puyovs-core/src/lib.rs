@@ -1,7 +1,10 @@
 //! Game logic. Must not depend on Bevy.
 
+pub mod conformance;
 pub mod game;
 mod legacy_float;
+pub mod message;
+pub mod rvs;
 
 /// The app's semver, shared by every crate through the workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

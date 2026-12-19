@@ -1,0 +1,467 @@
+//! The replay-conformance harness: runs game logic over a recorded [`Replay`],
+//! compares every recorded value the logic recomputes at the same Tick, and on
+//! failure renders a mismatch report that stops at the first Divergence.
+//!
+//! The game logic itself sits behind the [`GameLogic`] seam. Until a real
+//! implementation is wired in, [`UnimplementedLogic`] reports "not implemented"
+//! for every replay, so every fixture is honestly expected-fail.
+
+use std::fmt::Write as _;
+
+use crate::message::GameMessage;
+use crate::rvs::Replay;
+
+/// A recorded or recomputed value stamped with its Tick, for one Seat (the
+/// index into [`Replay::players`]).
+///
+/// Kinds and their named values: `p` (`color1`, `color2`, `color_big`,
+/// `score_val`), `g` (`amount`), and the bare `n`, `l`, `fe`, `fc`, `fo`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observation {
+    pub tick: i32,
+    pub seat: usize,
+    pub kind: &'static str,
+    pub values: Vec<(&'static str, i32)>,
+}
+
+/// What the harness compares against: the values the replay recorded.
+pub fn expected_observations(replay: &Replay) -> Vec<Observation> {
+    let mut out = Vec::new();
+    for (seat, p) in replay.players.iter().enumerate() {
+        for m in &p.messages {
+            let (kind, values) = match &m.message {
+                GameMessage::Place(p) => (
+                    "p",
+                    vec![
+                        ("color1", p.color1),
+                        ("color2", p.color2),
+                        ("color_big", p.color_big),
+                        ("score_val", p.score_val),
+                    ],
+                ),
+                GameMessage::Garbage { amount } => ("g", vec![("amount", *amount)]),
+                GameMessage::NoGarbage => ("n", vec![]),
+                GameMessage::Lose => ("l", vec![]),
+                GameMessage::FeverEnd => ("fe", vec![]),
+                GameMessage::FeverContinue => ("fc", vec![]),
+                GameMessage::FeverOffset => ("fo", vec![]),
+                _ => continue,
+            };
+            out.push(Observation {
+                tick: m.tick,
+                seat,
+                kind,
+                values,
+            });
+        }
+    }
+    out
+}
+
+/// The game logic could not run (yet).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotImplemented;
+
+/// One completed run of game logic over a replay.
+pub trait Simulation {
+    /// Everything the logic recomputed, per Seat in the order it produced it.
+    fn observations(&self) -> Vec<Observation>;
+    /// ASCII board lines for every Seat at `tick`, one entry per Seat.
+    fn boards_at(&self, tick: i32) -> Vec<Vec<String>>;
+}
+
+/// The seam between the harness and the game logic. Ticket #40 implements this
+/// on top of `Match` (feeding the replay's messages and Button edges by Tick).
+pub trait GameLogic {
+    fn simulate(&self, replay: &Replay) -> Result<Box<dyn Simulation>, NotImplemented>;
+}
+
+/// The placeholder logic: nothing exists yet, so nothing runs.
+pub struct UnimplementedLogic;
+
+impl GameLogic for UnimplementedLogic {
+    fn simulate(&self, _: &Replay) -> Result<Box<dyn Simulation>, NotImplemented> {
+        Err(NotImplemented)
+    }
+}
+
+/// The first point where the logic and the recording disagree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Divergence {
+    pub tick: i32,
+    /// Index into [`Replay::players`].
+    pub seat: usize,
+    /// For example `g.amount`, `p.score_val`, `l.tick`, or `kind`.
+    pub field: String,
+    pub expected: String,
+    pub actual: String,
+}
+
+/// The result of running one replay.
+#[derive(Debug)]
+pub enum Outcome {
+    NotImplemented,
+    Passed,
+    Diverged {
+        divergence: Divergence,
+        report: String,
+    },
+}
+
+fn describe(o: &Observation) -> String {
+    let mut s = o.kind.to_owned();
+    for (name, v) in &o.values {
+        let _ = write!(s, " {name}={v}");
+    }
+    s
+}
+
+fn compare(seat: usize, e: Option<&Observation>, a: Option<&Observation>) -> Option<Divergence> {
+    let mk = |tick: i32, field: String, expected: String, actual: String| {
+        Some(Divergence {
+            tick,
+            seat,
+            field,
+            expected,
+            actual,
+        })
+    };
+    match (e, a) {
+        (None, None) => None,
+        (Some(e), None) => mk(e.tick, "kind".into(), describe(e), "<nothing>".into()),
+        (None, Some(a)) => mk(a.tick, "kind".into(), "<nothing>".into(), describe(a)),
+        (Some(e), Some(a)) => {
+            let tick = e.tick.min(a.tick);
+            if e.kind != a.kind {
+                return mk(tick, "kind".into(), describe(e), describe(a));
+            }
+            if e.tick != a.tick {
+                return mk(
+                    tick,
+                    format!("{}.tick", e.kind),
+                    e.tick.to_string(),
+                    a.tick.to_string(),
+                );
+            }
+            for ((name, ev), (_, av)) in e.values.iter().zip(&a.values) {
+                if ev != av {
+                    return mk(
+                        tick,
+                        format!("{}.{name}", e.kind),
+                        ev.to_string(),
+                        av.to_string(),
+                    );
+                }
+            }
+            None
+        }
+    }
+}
+
+/// Finds the first Divergence (smallest Tick, then lowest Seat), if any.
+pub fn first_divergence(expected: &[Observation], actual: &[Observation]) -> Option<Divergence> {
+    let seats = expected
+        .iter()
+        .chain(actual)
+        .map(|o| o.seat)
+        .max()
+        .map_or(0, |m| m + 1);
+    (0..seats)
+        .filter_map(|seat| {
+            let e: Vec<_> = expected.iter().filter(|o| o.seat == seat).collect();
+            let a: Vec<_> = actual.iter().filter(|o| o.seat == seat).collect();
+            (0..e.len().max(a.len()))
+                .find_map(|i| compare(seat, e.get(i).copied(), a.get(i).copied()))
+        })
+        .min_by_key(|d| (d.tick, d.seat))
+}
+
+const LAST_MESSAGES: usize = 10;
+
+/// Renders the mismatch report for a Divergence.
+pub fn render_report(name: &str, replay: &Replay, sim: &dyn Simulation, d: &Divergence) -> String {
+    let mut r = String::new();
+    let _ = writeln!(r, "Divergence in {name}");
+    let _ = writeln!(r, "  Tick:     {}", d.tick);
+    let _ = writeln!(r, "  Seat:     {}", d.seat + 1);
+    let _ = writeln!(r, "  Field:    {}", d.field);
+    let _ = writeln!(r, "  Expected: {}", d.expected);
+    let _ = writeln!(r, "  Actual:   {}", d.actual);
+
+    let boards = sim.boards_at(d.tick);
+    let _ = writeln!(r, "\nBoards at Tick {} (one column per Seat):", d.tick);
+    let widths: Vec<usize> = boards
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let header = format!("Seat {}", i + 1).len();
+            b.iter()
+                .map(|l| l.chars().count())
+                .max()
+                .unwrap_or(0)
+                .max(header)
+        })
+        .collect();
+    let rows = boards.iter().map(Vec::len).max().unwrap_or(0);
+    let header: Vec<String> = widths
+        .iter()
+        .enumerate()
+        .map(|(i, w)| format!("{:<w$}", format!("Seat {}", i + 1)))
+        .collect();
+    let _ = writeln!(r, "  {}", header.join(" | ").trim_end());
+    for row in 0..rows {
+        let cells: Vec<String> = boards
+            .iter()
+            .zip(&widths)
+            .map(|(b, w)| format!("{:<w$}", b.get(row).map_or("", String::as_str)))
+            .collect();
+        let _ = writeln!(r, "  {}", cells.join(" | ").trim_end());
+    }
+
+    let mut msgs: Vec<(i32, usize, String)> = replay
+        .players
+        .iter()
+        .enumerate()
+        .flat_map(|(seat, p)| {
+            p.messages
+                .iter()
+                .map(move |m| (m.tick, seat, m.message.to_text()))
+        })
+        .filter(|(t, ..)| *t <= d.tick)
+        .collect();
+    msgs.sort_by_key(|(t, s, _)| (*t, *s));
+    let _ = writeln!(r, "\nLast {LAST_MESSAGES} messages up to Tick {}:", d.tick);
+    for (t, s, text) in msgs.iter().rev().take(LAST_MESSAGES).rev() {
+        let _ = writeln!(r, "  t={t} seat {}: {text}", s + 1);
+    }
+
+    let _ = writeln!(r, "\nRe-run: {}", rerun_command(name));
+    r
+}
+
+/// The one-line command that re-runs a single fixture.
+pub fn rerun_command(name: &str) -> String {
+    format!("cargo test -p puyovs-core --test conformance -- {name} --nocapture")
+}
+
+/// Runs `logic` over `replay` and compares it with the recording.
+pub fn run(name: &str, logic: &dyn GameLogic, replay: &Replay) -> Outcome {
+    let Ok(sim) = logic.simulate(replay) else {
+        return Outcome::NotImplemented;
+    };
+    match first_divergence(&expected_observations(replay), &sim.observations()) {
+        None => Outcome::Passed,
+        Some(divergence) => {
+            let report = render_report(name, replay, sim.as_ref(), &divergence);
+            Outcome::Diverged { divergence, report }
+        }
+    }
+}
+
+/// Whether a fixture is currently expected to pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expectation {
+    /// The slice that covers it has not landed.
+    ExpectedFail,
+    Pass,
+}
+
+/// Judges an outcome against its mark. `Ok` carries a note to print, `Err` the
+/// failure message. A fixture that unexpectedly passes is an error.
+pub fn judge(name: &str, expectation: Expectation, outcome: &Outcome) -> Result<String, String> {
+    match (expectation, outcome) {
+        (Expectation::ExpectedFail, Outcome::NotImplemented) => Ok(format!(
+            "{name}: expected-fail (game logic not implemented)"
+        )),
+        (Expectation::ExpectedFail, Outcome::Diverged { report, .. }) => {
+            Ok(format!("{name}: expected-fail\n{report}"))
+        }
+        (Expectation::ExpectedFail, Outcome::Passed) => Err(format!(
+            "{name} is marked expected-fail but UNEXPECTEDLY PASSES: switch it to Expectation::Pass"
+        )),
+        (Expectation::Pass, Outcome::Passed) => Ok(format!("{name}: pass")),
+        (Expectation::Pass, Outcome::NotImplemented) => Err(format!(
+            "{name} must pass but the game logic is not implemented"
+        )),
+        (Expectation::Pass, Outcome::Diverged { report, .. }) => Err(report.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::Place;
+    use crate::rvs::{PlayerRecord, RulesHeader, TimedMessage};
+
+    fn place(score: i32) -> GameMessage {
+        GameMessage::Place(Place {
+            color1: 1,
+            color2: 2,
+            color_big: 0,
+            positions: [(0, 0); 4],
+            score_val: score,
+            drop_bonus: 0,
+            margin_timer: 0,
+            divider: 2,
+            bonus_eq: 0,
+        })
+    }
+
+    fn player(msgs: Vec<(i32, GameMessage)>) -> PlayerRecord {
+        PlayerRecord {
+            name: String::new(),
+            wins: 0,
+            online_id: 1,
+            player_num: 1,
+            player_type: 2,
+            character: 0,
+            active: 1,
+            colors: 4,
+            edges: vec![],
+            messages: msgs
+                .into_iter()
+                .map(|(tick, message)| TimedMessage { tick, message })
+                .collect(),
+        }
+    }
+
+    fn replay() -> Replay {
+        let mut a: Vec<_> = (0..12).map(|i| (i * 10, GameMessage::Ack)).collect();
+        a.push((125, place(13)));
+        a.push((130, GameMessage::Garbage { amount: 6 }));
+        Replay {
+            date: String::new(),
+            time: String::new(),
+            duration: 200,
+            active_at_start: 2,
+            seed: 1,
+            rules: RulesHeader {
+                rule_set: 5,
+                margin_time: 0,
+                target_point: 70,
+                required_chain: 0,
+                initial_fever_count: 0,
+                fever_power: 100,
+                puyo_to_clear: 4,
+                num_players: 2,
+                quick_drop: 0,
+            },
+            players: vec![player(a), player(vec![(131, GameMessage::Lose)])],
+        }
+    }
+
+    struct Fake(Vec<Observation>);
+    impl Simulation for Fake {
+        fn observations(&self) -> Vec<Observation> {
+            self.0.clone()
+        }
+        fn boards_at(&self, _: i32) -> Vec<Vec<String>> {
+            vec![
+                vec!["..R..".into(), "..G..".into()],
+                vec!["B....".into(), "BB...".into()],
+            ]
+        }
+    }
+    struct FakeLogic(Vec<Observation>);
+    impl GameLogic for FakeLogic {
+        fn simulate(&self, _: &Replay) -> Result<Box<dyn Simulation>, NotImplemented> {
+            Ok(Box::new(Fake(self.0.clone())))
+        }
+    }
+
+    #[test]
+    fn expected_observations_come_from_the_recording() {
+        let e = expected_observations(&replay());
+        assert_eq!(e.len(), 3);
+        assert_eq!(e[0].kind, "p");
+        assert_eq!(e[0].values[3], ("score_val", 13));
+        assert_eq!((e[1].kind, e[1].tick, e[1].seat), ("g", 130, 0));
+        assert_eq!((e[2].kind, e[2].tick, e[2].seat), ("l", 131, 1));
+    }
+
+    #[test]
+    fn matching_logic_passes() {
+        let r = replay();
+        let outcome = run("x", &FakeLogic(expected_observations(&r)), &r);
+        assert!(matches!(outcome, Outcome::Passed));
+    }
+
+    #[test]
+    fn stops_at_the_first_divergence_and_reports_everything() {
+        let r = replay();
+        let mut actual = expected_observations(&r);
+        actual[1].values[0].1 = 3; // garbage 6 -> 3 at tick 130
+        actual[2].tick = 140; // a later divergence on seat 2 must not win
+        let Outcome::Diverged { divergence, report } = run("tsu-2p-demo", &FakeLogic(actual), &r)
+        else {
+            panic!("should diverge");
+        };
+        assert_eq!(
+            divergence,
+            Divergence {
+                tick: 130,
+                seat: 0,
+                field: "g.amount".into(),
+                expected: "6".into(),
+                actual: "3".into()
+            }
+        );
+        assert!(report.contains("Tick:     130"), "{report}");
+        assert!(report.contains("Seat:     1"), "{report}");
+        assert!(report.contains("Field:    g.amount"), "{report}");
+        assert!(
+            report.contains("Expected: 6") && report.contains("Actual:   3"),
+            "{report}"
+        );
+        assert!(report.contains("Seat 1 | Seat 2"), "{report}");
+        assert!(report.contains("..R..  | B...."), "{report}");
+        // The last 10 messages up to the Tick, oldest first: 9 acks + p + g = 11 in range, so 10 shown.
+        let listed = report.lines().filter(|l| l.starts_with("  t=")).count();
+        assert_eq!(listed, 10, "{report}");
+        assert!(report.contains("t=130 seat 1: g|6"), "{report}");
+        assert!(!report.contains("t=131"), "{report}");
+        assert!(
+            report.contains(
+                "Re-run: cargo test -p puyovs-core --test conformance -- tsu-2p-demo --nocapture"
+            ),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn a_missing_observation_is_a_divergence() {
+        let r = replay();
+        let mut actual = expected_observations(&r);
+        actual.remove(2);
+        let d = first_divergence(&expected_observations(&r), &actual).unwrap();
+        assert_eq!(
+            (d.tick, d.seat, d.field.as_str(), d.actual.as_str()),
+            (131, 1, "kind", "<nothing>")
+        );
+    }
+
+    #[test]
+    fn tick_mismatch_is_named_by_its_kind() {
+        let r = replay();
+        let mut actual = expected_observations(&r);
+        actual[2].tick = 140;
+        let d = first_divergence(&expected_observations(&r), &actual).unwrap();
+        assert_eq!(
+            (d.field.as_str(), d.expected.as_str(), d.actual.as_str()),
+            ("l.tick", "131", "140")
+        );
+    }
+
+    #[test]
+    fn unimplemented_logic_is_expected_fail_and_an_unexpected_pass_is_flagged() {
+        let r = replay();
+        let o = run("x", &UnimplementedLogic, &r);
+        assert!(matches!(o, Outcome::NotImplemented));
+        assert!(judge("x", Expectation::ExpectedFail, &o).is_ok());
+        assert!(judge("x", Expectation::Pass, &o).is_err());
+        let passed = run("x", &FakeLogic(expected_observations(&r)), &r);
+        let err = judge("x", Expectation::ExpectedFail, &passed).unwrap_err();
+        assert!(err.contains("UNEXPECTEDLY PASSES"));
+        assert!(judge("x", Expectation::Pass, &passed).is_ok());
+    }
+}
