@@ -1,0 +1,570 @@
+// Headless Puyolib oracle: plays a Legacy Source CPU-against-CPU match with a
+// fixed seed and writes a JSONL golden trace on stdout.
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Puyolib is compiled unmodified from the pinned Legacy Source commit (see
+// LEGACY_COMMIT). This translation unit alone reads private members, via
+// `#define private public`, and is linked with `-Wl,--wrap` on three
+// Puyolib functions to see which Seat sends a message and where the v32
+// floats could disagree with Build 31's x87 ones. Nothing here is shipped.
+//
+// Usage: oracle [--seed N] [--cpu-seed N] [--ticks N] [--ids A,B]
+//               [--characters A,B] [--colors N] [--target-point N]
+//               [--margin-time N] [--required-chain N] [--puyo-to-clear N]
+
+// Every standard header Puyolib uses comes first, so the access trick below
+// only reaches Puyolib's own classes.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <list>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <unistd.h>
+
+#define private public
+#define protected public
+#include "PVS_ENet/PVS_Client.h"
+#include "Puyolib/AI.h"
+#include "Puyolib/Game.h"
+#include "Puyolib/OtherObjects.h"
+#include "Puyolib/Player.h"
+#include "Puyolib/RNG/MersenneTwister.h"
+#undef private
+#undef protected
+
+using namespace ppvs;
+
+// ---------------------------------------------------------------- frontend
+
+namespace {
+
+struct NullImage final : FeImage {
+	int width() override { return 512; }
+	int height() override { return 512; }
+	FePixel pixel(int, int) override { return { 0, 0, 0, 0 }; }
+	bool error() override { return false; }
+	void setFilter(FilterType) override { }
+};
+
+struct NullSound final : FeSound {
+	void play() override { }
+	void stop() override { }
+};
+
+struct NullText final : FeText {
+	void draw(float, float) override { }
+};
+
+struct NullFont final : FeFont {
+	FeText* render(const char*) override { return new NullText; }
+};
+
+// A frontend with no screen, no speakers and no buttons: the CPU players
+// steer through their AI, not through `inputState`.
+struct NullFrontend final : Frontend {
+	FeImage* loadImage(const char*) override { return new NullImage; }
+	FeImage* loadImage(const std::string&) override { return new NullImage; }
+	FeFont* loadFont(const char*, double) override { return new NullFont; }
+	void pushMatrix() override { }
+	void popMatrix() override { }
+	void identity() override { }
+	void translate(float, float, float) override { }
+	void rotate(float, float, float, float) override { }
+	void scale(float, float, float) override { }
+	ViewportGeometry viewport() override { return { 640, 480 }; }
+	bool hasShaders() override { return false; }
+	FeShader* loadShader(const char*) override { return nullptr; }
+	void setBlendMode(BlendingMode) override { }
+	void setColor(int, int, int, int) override { }
+	void unsetColor() override { }
+	void setDepthFunction(DepthFunction) override { }
+	void clearDepth() override { }
+	void enableAlphaTesting(float) override { }
+	void disableAlphaTesting() override { }
+	void drawRect(FeImage*, double, double, double, double) override { }
+	void clear() override { }
+	void swapBuffers() override { }
+	FeSound* loadSound(const char*) override { return new NullSound; }
+	FeSound* loadSound(const std::string&) override { return new NullSound; }
+	void musicEvent(FeMusicEvent) override { }
+	void musicVolume(float, bool) override { }
+	FeInput inputState(int) override { return { false, false, false, false, false, false, false }; }
+};
+
+// ------------------------------------------------------------ trace state
+
+Game* g_game = nullptr;
+// The Seat whose `Player::play` is running, or -1.
+int g_playing = -1;
+// What happened this Tick: outbound messages and x87 notes.
+std::vector<std::pair<int, std::string>> g_out;
+std::vector<std::pair<int, std::string>> g_x87;
+
+int seatOf(const Player* p)
+{
+	for (size_t i = 0; i < g_game->m_players.size(); i++) {
+		if (g_game->m_players[i] == p)
+			return static_cast<int>(i);
+	}
+	return -1;
+}
+
+} // namespace
+
+// ------------------------------------------------------- network stand-in
+//
+// Puyolib only uses the concrete `PVS_Client` for these calls, all behind
+// `Game::m_connected`. Game messages are captured; the rest is lobby
+// traffic a match never needs.
+
+PVS_Client::PVS_Client() = default;
+PVS_Client::~PVS_Client() = default;
+
+void PVS_Client::sendToChannel(unsigned char, const std::string& message, const std::string&) const
+{
+	g_out.emplace_back(g_playing, message);
+}
+
+void PVS_Client::sendToChannel(unsigned char, const char* message, const char*) const
+{
+	g_out.emplace_back(g_playing, message);
+}
+
+void PVS_Client::sendToServer(unsigned char, const char*) const { }
+void PVS_Client::sendToPeer(unsigned char, const std::string&, const std::string&, unsigned int) const { }
+void PVS_Client::requestChannelDescription(const std::string&, const std::string&) const { }
+PVS_Peer* PVS_Client::getPVS_Peer() const { return nullptr; }
+PVS_ChannelManager::PVS_ChannelManager()
+	: useReferences(false)
+{
+}
+PVS_Channel* PVS_ChannelManager::getChannel(const std::string&) const { return nullptr; }
+int PVS_ChannelManager::getStatus(const std::string&, PVS_Peer*) const { return 0; }
+
+namespace {
+
+struct Network final : PVS_Client {
+	void onConnect() override { }
+	void onDisconnect() override { }
+	void onNameSet() override { }
+	void onNameDenied() override { }
+	void onChannelJoined() override { }
+	void onChannelDenied() override { }
+	void onChannelLeft() override { }
+	void onGetPeerList(std::vector<std::string>*) override { }
+	void onGetChannelList(std::vector<std::string>*, std::vector<std::string>*) override { }
+	void onMessageServer() override { }
+	void onMessageChannel() override { }
+	void onMessageChannelPeer() override { }
+	void onRawMessageChannel() override { }
+	void onRawMessageChannelPeer() override { }
+	void onPeerJoinedChannel() override { }
+	void onPeerLeftChannel() override { }
+	void onChannelCreated() override { }
+	void onChannelDestroyed() override { }
+	void onChannelDescription() override { }
+	void onPeerStatus() override { }
+	void onError() override { }
+};
+
+} // namespace
+
+// ------------------------------------------------------------------ wraps
+//
+// Linked with -Wl,--wrap=<symbol>: Puyolib's calls from other translation
+// units land here first.
+
+extern "C" {
+
+// `Player::play` calls this first for every Seat that is not ONLINE, so it
+// marks whose messages follow.
+void __real__ZN4ppvs5Field15animateParticleEv(Field*);
+void __wrap__ZN4ppvs5Field15animateParticleEv(Field* f)
+{
+	g_playing = seatOf(f->m_player);
+	__real__ZN4ppvs5Field15animateParticleEv(f);
+}
+
+// `Player::destroyPuyos` shows the chain word in the same Tick, just before
+// it works out the link's attack (`m_eq`). The v32 source computes it in
+// `float`; Build 31's x87 code keeps the intermediates in extended
+// precision, which the Rust port does in `double`. Note every link where
+// the two disagree.
+void __real__ZN4ppvs9ChainWord6showAtEffi(ChainWord*, float, float, int);
+void __wrap__ZN4ppvs9ChainWord6showAtEffi(ChainWord* w, float x, float y, int n)
+{
+	for (size_t i = 0; i < g_game->m_players.size(); i++) {
+		Player* p = g_game->m_players[i];
+		if (p->m_chainWord != w || p->m_chain < g_game->m_currentRuleSet->m_requiredChain)
+			continue;
+		const int div = g_game->m_players.size() > 1 ? std::max(2, p->m_divider) : 2;
+		const int units = p->m_currentScore / p->m_targetPoint;
+		const int v32 = static_cast<int>(static_cast<float>(units) * 1.f * 3.f / static_cast<float>(div + 1));
+		const int x87 = static_cast<int>(static_cast<double>(units) * 1.0 * 3.0 / static_cast<double>(div + 1));
+		if (v32 != x87) {
+			g_x87.emplace_back(static_cast<int>(i), "attack v32=" + std::to_string(v32) + " x87=" + std::to_string(x87));
+		}
+	}
+	__real__ZN4ppvs9ChainWord6showAtEffi(w, x, y, n);
+}
+
+// The garbage column draw, `int(n * genrand_real1())`. Build 31's x87 code
+// gives one less when `y * n` is an exact multiple of 2^32 - 1 (y > 0).
+double __real__ZN15MersenneTwister13genrand_real1Ev(MersenneTwister*);
+double __wrap__ZN15MersenneTwister13genrand_real1Ev(MersenneTwister* mt)
+{
+	const double r = __real__ZN15MersenneTwister13genrand_real1Ev(mt);
+	if (g_game == nullptr)
+		return r;
+	for (size_t i = 0; i < g_game->m_players.size(); i++) {
+		Player* p = g_game->m_players[i];
+		if (p->m_rngNuisanceDrop != mt)
+			continue;
+		const uint64_t y = static_cast<uint64_t>(std::llround(r * 4294967295.0));
+		const uint64_t n = p->m_nuisanceList.empty() ? 6 : p->m_nuisanceList.size();
+		if (y > 0 && (y * n) % 4294967295ULL == 0) {
+			g_x87.emplace_back(static_cast<int>(i), "nuisance y=" + std::to_string(y) + " n=" + std::to_string(n));
+		}
+	}
+	return r;
+}
+
+} // extern "C"
+
+// ----------------------------------------------------------------- output
+
+namespace {
+
+std::string jsonString(const std::string& s)
+{
+	std::string out = "\"";
+	for (const char c : s) {
+		if (c == '"' || c == '\\') {
+			out += '\\';
+			out += c;
+		} else if (static_cast<unsigned char>(c) < 0x20) {
+			char buf[8];
+			std::snprintf(buf, sizeof buf, "\\u%04x", c);
+			out += buf;
+		} else {
+			out += c;
+		}
+	}
+	return out + "\"";
+}
+
+// Rows bottom first, 6 cells each: `.` empty, `RGBYP` colours 0-4, `o`
+// nuisance, `#` hard. Trailing empty cells are trimmed.
+std::string board(Player* p)
+{
+	Field* f = p->m_activeField;
+	std::string out;
+	for (int y = 0; y < f->m_properties.gridY; y++) {
+		for (int x = 0; x < f->m_properties.gridX; x++) {
+			char c = '.';
+			if (f->isPuyo(x, y)) {
+				Puyo* puyo = f->get(x, y);
+				switch (puyo->getType()) {
+				case COLORPUYO:
+					c = "RGBYP"[std::clamp(puyo->getColor(), 0, 4)];
+					break;
+				case NUISANCEPUYO:
+					c = 'o';
+					break;
+				case HARDPUYO:
+					c = '#';
+					break;
+				default:
+					c = '?';
+				}
+			}
+			out += c;
+		}
+	}
+	out.erase(out.find_last_not_of('.') + 1);
+	return out;
+}
+
+std::string nextList(Player* p)
+{
+	std::string out;
+	for (const int c : p->m_nextList)
+		out += "RGBYP"[std::clamp(c, 0, 4)];
+	return out;
+}
+
+int loseWin(Player* p)
+{
+	return static_cast<int>(p->m_loseWin);
+}
+
+std::string seatState(Player* p)
+{
+	std::ostringstream o;
+	o << "{\"phase\":" << static_cast<int>(p->m_currentPhase)
+	  << ",\"board\":" << jsonString(board(p))
+	  << ",\"next\":" << jsonString(nextList(p))
+	  << ",\"score\":" << p->m_scoreVal
+	  << ",\"cq\":" << p->m_normalGarbage.cq
+	  << ",\"gq\":" << p->m_normalGarbage.gq
+	  << ",\"lose_win\":" << loseWin(p)
+	  << "}";
+	return o.str();
+}
+
+struct Options {
+	unsigned seed = 1;
+	unsigned cpuSeed = 1;
+	int ticks = 20000;
+	std::vector<unsigned> ids { 1, 2 };
+	std::vector<int> characters { ARLE, ARLE };
+	int colors = 4;
+	int targetPoint = 70;
+	int marginTime = 192;
+	int requiredChain = 0;
+	int puyoToClear = 4;
+};
+
+std::vector<int> intList(const char* s)
+{
+	std::vector<int> out;
+	std::stringstream ss(s);
+	std::string item;
+	while (std::getline(ss, item, ','))
+		out.push_back(std::stoi(item));
+	return out;
+}
+
+Options parse(int argc, char** argv)
+{
+	Options o;
+	for (int i = 1; i + 1 < argc; i += 2) {
+		const std::string k = argv[i];
+		const char* v = argv[i + 1];
+		if (k == "--seed")
+			o.seed = static_cast<unsigned>(std::stoul(v));
+		else if (k == "--cpu-seed")
+			o.cpuSeed = static_cast<unsigned>(std::stoul(v));
+		else if (k == "--ticks")
+			o.ticks = std::stoi(v);
+		else if (k == "--ids") {
+			o.ids.clear();
+			for (int id : intList(v))
+				o.ids.push_back(static_cast<unsigned>(id));
+		} else if (k == "--characters")
+			o.characters = intList(v);
+		else if (k == "--colors")
+			o.colors = std::stoi(v);
+		else if (k == "--target-point")
+			o.targetPoint = std::stoi(v);
+		else if (k == "--margin-time")
+			o.marginTime = std::stoi(v);
+		else if (k == "--required-chain")
+			o.requiredChain = std::stoi(v);
+		else if (k == "--puyo-to-clear")
+			o.puyoToClear = std::stoi(v);
+		else {
+			std::fprintf(stderr, "unknown option %s\n", k.c_str());
+			std::exit(2);
+		}
+	}
+	if (o.ids.size() != 2 || o.characters.size() != 2) {
+		std::fprintf(stderr, "--ids and --characters take two values\n");
+		std::exit(2);
+	}
+	return o;
+}
+
+} // namespace
+
+#ifndef LEGACY_COMMIT
+#define LEGACY_COMMIT "unknown"
+#endif
+
+int main(int argc, char** argv)
+{
+	const Options opt = parse(argc, argv);
+
+	// Puyolib prints asset misses to stdout; the trace goes to stdout, so
+	// keep a handle on it and send everything else to stderr.
+	std::FILE* trace = fdopen(dup(fileno(stdout)), "w");
+	std::fflush(stdout);
+	dup2(fileno(stderr), fileno(stdout));
+
+	RuleSetInfo rules(Rules::TSU_ONLINE);
+	rules.numPlayers = 2;
+	rules.colors = opt.colors;
+	rules.targetPoint = opt.targetPoint;
+	rules.marginTime = opt.marginTime;
+	rules.requiredChain = opt.requiredChain;
+	rules.puyoToClear = opt.puyoToClear;
+
+	auto* settings = new GameSettings(rules);
+	settings->numPlayers = 2;
+	settings->numHumans = 2; // HUMAN Seats are the ones that send messages
+	settings->useCpuPlayers = false;
+	settings->pickColors = false;
+	settings->startWithCharacterSelect = false;
+	settings->playSound = false;
+	settings->playMusic = false;
+	settings->recording = RecordState::NOT_RECORDING;
+	settings->baseAssetDir = "/nonexistent/";
+	settings->defaultPuyoCharacter = static_cast<PuyoCharacter>(opt.characters[0]);
+
+	auto* debug = new DebugLog();
+	auto* frontend = new NullFrontend;
+	auto* game = new Game(settings, debug);
+	g_game = game;
+	auto* assets = new AssetManager(frontend, debug);
+	assets->loadBundle(new FolderAssetBundle(frontend, new GameAssetSettings(settings)));
+	game->initGame(frontend, assets);
+
+	// The CPU AI and the cosmetic effects draw from `gRng`, which the Game
+	// constructor seeds from the clock.
+	gRng.init_genrand(opt.cpuSeed);
+
+	Network network;
+	game->m_network = &network;
+	game->m_connected = true;
+	game->m_channelName = "oracle";
+
+	for (size_t i = 0; i < 2; i++) {
+		Player* p = game->m_players[i];
+		p->bindPlayer("cpu" + std::to_string(i + 1), opt.ids[i], true);
+		p->m_proposedRandomSeed = static_cast<int>(opt.seed);
+		p->m_character = static_cast<PuyoCharacter>(opt.characters[i]);
+		// Steered by Legacy's own AI. The controller is marked ONLINE so
+		// `Game::playGame` leaves its counters to the AI, as it does for CPU
+		// Seats; the Seat itself stays HUMAN, so it sends what a player's
+		// client sends.
+		p->m_cpuAi = new AI(p);
+		p->m_controls.m_type = ONLINE;
+	}
+	game->m_currentGameStatus = GameStatus::PLAYING;
+	game->resetPlayers();
+
+	std::fprintf(trace,
+		"{\"oracle\":\"puyolib\",\"legacy_commit\":\"%s\",\"rule_set\":\"tsu\",\"seed\":%u,\"cpu_seed\":%u,"
+		"\"options\":{\"target_point\":%d,\"margin_time\":%d,\"required_chain\":%d,\"puyo_to_clear\":%d},"
+		"\"seats\":[{\"character\":%d,\"colors\":%d,\"peer_id\":%u},{\"character\":%d,\"colors\":%d,\"peer_id\":%u}]}\n",
+		LEGACY_COMMIT, opt.seed, opt.cpuSeed, opt.targetPoint, opt.marginTime, opt.requiredChain, opt.puyoToClear,
+		opt.characters[0], game->m_players[0]->m_colors, opt.ids[0],
+		opt.characters[1], game->m_players[1]->m_colors, opt.ids[1]);
+
+	// Each Seat's state as last written; `null` stands for it unchanged.
+	std::vector<std::string> last(2);
+	int endTimer = -1;
+	for (int t = 0; t < opt.ticks; t++) {
+		g_out.clear();
+		g_x87.clear();
+		const int tick = game->m_data->matchTimer;
+		std::vector<int> gqBefore;
+		for (Player* p : game->m_players)
+			gqBefore.push_back(p->m_normalGarbage.gq);
+
+		g_playing = -1;
+		game->playGame();
+		g_playing = -1;
+
+		// Each peer confirms a garbage drop at once with `d`, so the
+		// three-turn confirm stall never holds a Seat back.
+		for (Player* p : game->m_players)
+			p->m_waitForConfirm = 0;
+		// Likewise every peer confirms a loss with `o` as soon as it hears `l`.
+		for (auto& m : g_out) {
+			if (m.second != "l")
+				continue;
+			for (size_t i = 0; i < game->m_players.size(); i++) {
+				if (static_cast<int>(i) != m.first)
+					game->m_players[i]->m_loseConfirm = true;
+			}
+		}
+
+		// Stop a little after someone has lost.
+		bool finish = false;
+		if (endTimer < 0) {
+			for (Player* p : game->m_players) {
+				if (p->m_loseWin != LoseWinState::NOWIN)
+					endTimer = 120;
+			}
+		} else {
+			finish = --endTimer == 0;
+		}
+
+		std::vector<std::string> now { seatState(game->m_players[0]), seatState(game->m_players[1]) };
+		std::vector<std::pair<int, std::string>> out;
+		// What a Remote Seat re-simulates from; `m` and `q` only move the
+		// piece on screen.
+		for (auto& m : g_out) {
+			const std::string& s = m.second;
+			if (s.rfind("p|", 0) == 0 || s.rfind("g|", 0) == 0 || s == "n" || s == "l"
+				|| s == "fe" || s == "fc" || s == "fo")
+				out.push_back(m);
+		}
+		if (now == last && out.empty() && g_x87.empty()) {
+			if (finish)
+				break;
+			continue;
+		}
+		std::string seats = "[";
+		for (size_t i = 0; i < now.size(); i++)
+			seats += (i ? "," : "") + (now[i] == last[i] ? std::string("null") : now[i]);
+		seats += "]";
+		last = now;
+
+		std::ostringstream o;
+		o << "{\"t\":" << tick;
+		if (!out.empty()) {
+			o << ",\"out\":[";
+			for (size_t i = 0; i < out.size(); i++) {
+				o << (i ? "," : "") << "[" << out[i].first << "," << jsonString(out[i].second) << "]";
+			}
+			o << "]";
+			// A Seat that sends `n` with garbage due was forgiven: its piece
+			// landed with nothing due, and the garbage came during its chain.
+			std::vector<int> forgiven;
+			for (auto& m : out) {
+				if (m.second == "n" && m.first >= 0 && gqBefore[m.first] > 0)
+					forgiven.push_back(m.first);
+			}
+			if (!forgiven.empty()) {
+				o << ",\"forgiven\":[";
+				for (size_t i = 0; i < forgiven.size(); i++)
+					o << (i ? "," : "") << forgiven[i];
+				o << "]";
+			}
+		}
+		if (!g_x87.empty()) {
+			o << ",\"x87\":[";
+			for (size_t i = 0; i < g_x87.size(); i++) {
+				o << (i ? "," : "") << "[" << g_x87[i].first << "," << jsonString(g_x87[i].second) << "]";
+			}
+			o << "]";
+		}
+		o << ",\"seats\":" << seats << "}\n";
+		std::fputs(o.str().c_str(), trace);
+		if (finish)
+			break;
+	}
+	std::fclose(trace);
+	// Puyolib's teardown is not exercised by its clients; skip it.
+	std::_Exit(0);
+}
