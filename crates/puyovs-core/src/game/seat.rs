@@ -316,12 +316,51 @@ pub(crate) struct Seat {
     pub(crate) lose_win: LoseWin,
     lose_win_timer: i32,
     pub(crate) inbox: Inbox,
-    /// Rebuilt from a `spectate|` snapshot and not yet confirmed by the
-    /// Seat's next placement or garbage message.
-    pub(crate) catching_up: bool,
-    /// Rebuilt from a snapshot, which has no score, and no `p` has given
-    /// one since.
-    pub(crate) score_unknown: bool,
+    /// What this Seat, rebuilt from a `spectate|` snapshot, does not know
+    /// (all clear for any other Seat).
+    pub(crate) unknown: Unknown,
+}
+
+/// What a Seat rebuilt from a `spectate|` snapshot does not know, because
+/// the snapshot does not hold it (see `Match::rebuild_seat`). The Seat is
+/// catching up while any of it can still make what it shows differ from
+/// its peer's own client.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Unknown {
+    /// The score and the falling piece: until its next `p`.
+    pub(crate) placement: bool,
+    /// The garbage in flight: until its next `g` or `n`.
+    pub(crate) garbage: bool,
+    /// Fever time left, in the Fever Rule Sets that run it down: until a
+    /// fever ends and the time starts over.
+    pub(crate) fever_time: bool,
+    /// Where the garbage columns stand: the Tsu bag's Mersenne Twister or
+    /// the Fever cycle. Never learned, and harmless while every drop is
+    /// whole rows, which land the same wherever the columns stand.
+    pub(crate) garbage_columns: bool,
+    /// A drop that was not whole rows fell with the columns unknown: the
+    /// board may differ from the peer's for the rest of the Match.
+    pub(crate) board: bool,
+    /// In the Fever Rule Sets, an all clear outside fever draws from the
+    /// piece stream (and the fever colour stream), and the snapshot does not
+    /// count those draws: until the next `p` shows whether the dealt piece
+    /// is the peer's.
+    pub(crate) pieces: bool,
+    /// That `p` had other colours: the piece and fever colour streams are
+    /// off for the rest of the Match.
+    pub(crate) pieces_off: bool,
+}
+
+impl Unknown {
+    /// Anything not known that still matters.
+    pub(crate) fn any(&self) -> bool {
+        self.placement
+            || self.garbage
+            || self.fever_time
+            || self.board
+            || self.pieces
+            || self.pieces_off
+    }
 }
 
 impl Seat {
@@ -398,8 +437,7 @@ impl Seat {
             lose_win: LoseWin::Playing,
             lose_win_timer: 0,
             inbox: Inbox::default(),
-            catching_up: false,
-            score_unknown: false,
+            unknown: Unknown::default(),
         };
         if rules.endless_fever {
             seat.start_endless_fever();
@@ -446,6 +484,60 @@ impl Seat {
 
     fn remote(&self) -> bool {
         self.driver == Driver::Remote
+    }
+
+    /// Rebuilt from a snapshot and not yet sure to show what its peer's
+    /// client shows.
+    pub(crate) fn catching_up(&self) -> bool {
+        self.unknown.any()
+    }
+
+    /// The Match seed this Seat's pieces come from.
+    pub(crate) fn seed(&self) -> u32 {
+        self.seed
+    }
+
+    /// Takes `draws` fever chains' worth from the fever chain type and
+    /// colour streams, as `Player::getUpdate` does for a snapshot's
+    /// `m_calledRandomFeverChain`.
+    pub(crate) fn skip_fever_draws(&mut self, draws: u32) {
+        for _ in 0..draws {
+            self.fever_rng_chain.next_u32();
+            self.fever_rng_color.next_u32();
+        }
+        self.fever_draws = draws;
+    }
+
+    /// The state a fever leaves once it has started (`startFever` past its
+    /// transition): the fever field and tray in play, and fever's timings.
+    /// `normal` and `fever` are the two fields.
+    pub(crate) fn restore_fever(&mut self, normal: Field, fever: Field) {
+        self.fever_mode = true;
+        self.fever_end = false;
+        self.field = fever;
+        self.idle_field = normal;
+        self.active_tray = Tray::Fever;
+        self.transition_timer = 150;
+        self.pop_speed = 11;
+        self.garbage_speed = 80;
+        self.garbage_end = 800;
+        self.bounce_end = 40;
+    }
+
+    /// The state a fever leaves once it has ended (`endFever` past its
+    /// transition): fever time starts over.
+    pub(crate) fn restore_after_fever(&mut self, normal: Field, fever: Field) {
+        self.fever_mode = false;
+        self.field = normal;
+        self.idle_field = fever;
+        self.active_tray = Tray::Normal;
+        self.gauge.seconds = FEVER_SECONDS;
+    }
+
+    /// Aims this Seat's attacks at each other Seat's tray in play, as
+    /// `Player::getUpdate` does.
+    pub(crate) fn aim_at(&mut self, trays: Vec<Tray>) {
+        self.targets = trays;
     }
 
     fn replayed(&self) -> bool {
@@ -817,6 +909,9 @@ impl Seat {
             self.field
                 .drop_garbage_puyo(x, i / super::BOARD_WIDTH as i32);
             self.garbage_cycle = self.garbage_cycle.wrapping_add(1);
+        }
+        if self.unknown.garbage_columns && dropped % super::BOARD_WIDTH as i32 != 0 {
+            self.unknown.board = true;
         }
         self.active().gq -= dropped;
         out.events.push(Event::GarbageDropped {
@@ -1250,9 +1345,7 @@ fn create_puyo(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput
         s.divider = active.max(2);
         s.award_bonus_eq(rules);
         let index = s.pop().expect("head");
-        let cells = receive_placement(s, i, index, &scanned, out);
-        s.catching_up = false;
-        cells
+        receive_placement(s, i, index, &scanned, out)
     } else {
         if s.piece.rotate_counter != 0 || s.piece.flip_counter != 0 {
             return;
@@ -1337,7 +1430,7 @@ fn receive_placement(
         ..own.clone()
     };
     let computed = Place {
-        score_val: if s.score_unknown {
+        score_val: if s.unknown.placement {
             received.score_val
         } else {
             computed.score_val
@@ -1350,7 +1443,14 @@ fn receive_placement(
         ..computed
     };
     // A Seat catching up is only roughly right: nothing to compare yet.
-    if computed != received && !s.catching_up {
+    let catching_up = s.catching_up();
+    if s.unknown.pieces {
+        s.unknown.pieces = false;
+        // The dealt colours; a big piece's own colour is the player's pick.
+        s.unknown.pieces_off =
+            (received.color1, received.color2) != (computed.color1, computed.color2);
+    }
+    if computed != received && !catching_up {
         out.diagnose(
             seat,
             Some(index),
@@ -1363,7 +1463,7 @@ fn receive_placement(
     }
 
     s.score = received.score_val;
-    s.score_unknown = false;
+    s.unknown.placement = false;
     s.drop_bonus = received.drop_bonus;
     s.divider = received.divider;
     if s.margin_timer.saturating_add(MARGIN_SLACK) >= received.margin_timer {
@@ -1719,7 +1819,7 @@ fn wait_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutpu
     let mut receive = false;
     let check = |s: &mut Seat, received: GameMessage, out: &mut TickOutput| {
         let index = s.pop().expect("head");
-        if received != computed && !s.catching_up {
+        if received != computed && !s.catching_up() {
             let round_trip_margin = s.latency.margin(s.due(), s.forgive_garbage, &received);
             out.diagnose(
                 i,
@@ -1744,7 +1844,7 @@ fn wait_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutpu
         receive = true;
     }
     if receive {
-        s.catching_up = false;
+        s.unknown.garbage = false;
         s.forgive_garbage = false;
         s.latency.offset();
         out.send(i, GameMessage::Ack);
@@ -2045,7 +2145,7 @@ impl Seat {
         } else {
             GameMessage::FeverContinue
         };
-        if received != computed && !self.catching_up {
+        if received != computed && !self.catching_up() {
             out.diagnose(
                 i,
                 Some(index),
@@ -2095,6 +2195,7 @@ fn end_fever(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) 
     normal.gq += fever.gq;
     normal.accumulator.extend(fever.accumulator);
     s.gauge.seconds = FEVER_SECONDS;
+    s.unknown.fever_time = false;
     s.gauge.set_count(rules.initial_fever_count);
     out.events.push(Event::FeverEnded { seat: i });
     for (j, other) in seats.iter_mut().enumerate() {

@@ -763,9 +763,10 @@ impl SeatView<'_> {
     }
 
     /// Rebuilt from a `spectate|` snapshot (see [`Match::rebuild_seat`]),
-    /// so only roughly right, until its next placement or garbage message.
+    /// and not yet sure to show what its peer's client shows. A Seat
+    /// catching up raises no Desync.
     pub fn catching_up(&self) -> bool {
-        self.s.catching_up
+        self.s.catching_up()
     }
 }
 

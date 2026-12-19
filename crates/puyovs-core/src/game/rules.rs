@@ -125,6 +125,8 @@ pub(crate) struct Rules {
     /// A Local Seat placing a piece with garbage on its way earns one more
     /// garbage on its next link (`m_bonusEq`).
     pub(crate) bonus_eq: bool,
+    /// The Rule Set has fevers: a gauge, fever time, a fever field and tray.
+    pub(crate) fever: bool,
     /// Every Seat starts in a fever that never ends (Endless Fever VS).
     pub(crate) endless_fever: bool,
     /// An all clear pays its bonus with the next chain's first link (Tsu's
@@ -192,6 +194,7 @@ impl Rules {
             // Legacy's base `RuleSet` default; only Fever clears it.
             fever_death: matches!(kind, RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs),
             bonus_eq: kind == RuleSetKind::Fever,
+            fever: !tsu,
             endless_fever: kind == RuleSetKind::EndlessFeverVs,
             all_clear_pays_with_chain: tsu,
             offset_fills_gauge: !tsu,
