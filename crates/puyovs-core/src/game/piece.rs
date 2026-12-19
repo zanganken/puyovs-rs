@@ -32,11 +32,14 @@ pub(crate) struct Controls {
     pub(crate) right: i32,
     pub(crate) a: i32,
     pub(crate) b: i32,
+    /// Down was held at the previous sample (`m_delayDown`).
+    pub(crate) down_before: bool,
 }
 
 impl Controls {
     /// `Controller::setState`, once per Tick before the Seat plays.
     pub(crate) fn sample(&mut self, held: Buttons) {
+        self.down_before = self.down > 0;
         fn count(c: &mut i32, on: bool) {
             *c = if on { *c + 1 } else { 0 };
         }
@@ -74,6 +77,8 @@ pub(crate) struct Piece {
     pub(crate) rotate_counter: i32,
     pub(crate) flip_counter: i32,
     flip: bool,
+    /// Prepared and not yet announced with `m` (`m_initCalled`).
+    pub(crate) fresh: bool,
     drop_counter: i32,
     hold_counter: i32,
 }
@@ -102,6 +107,7 @@ impl Piece {
             rotate_counter: 0,
             flip_counter: 0,
             flip: false,
+            fresh: false,
             drop_counter: 0,
             hold_counter: 0,
         }
@@ -137,6 +143,7 @@ impl Piece {
         self.color1 = color1;
         self.color2 = color2;
         self.color_big = color1;
+        self.fresh = true;
     }
 
     /// Legacy Rule `own-piece-orientation`: rotation 0 puts the second puyo
@@ -145,7 +152,9 @@ impl Piece {
     /// of the axis at rotation 0, above it at 1, right at 2, below at 3. A
     /// quadruplet or big piece is a square with the axis bottom left, the
     /// second cell right of it, the third above it and the fourth above
-    /// the second, whatever its rotation.
+    /// the second, whatever its rotation. Which colour goes where is
+    /// [`Piece::layout`]'s; a quadruplet's rotation reaches peers only in
+    /// `m` ([`Piece::announce`]), not in `p`.
     fn set_rotation(&mut self) {
         let (x, y) = self.pos[0];
         match self.shape {
@@ -651,12 +660,52 @@ impl Piece {
         self.fall_counter = m.fall_counter.clamp(0, 100);
     }
 
+    /// A Local Seat's `m` this Tick, as `MovePuyo::move` sends it: when the
+    /// piece first moves, and on each turn, sideways step, and press or
+    /// release of Down.
+    ///
+    /// A peer lays out a quadruplet's colours by the rotation in the last
+    /// `m` before its `p` (see [`Piece::set_rotation`]).
+    pub(crate) fn announce(
+        &mut self,
+        ctl: &Controls,
+        tick: u32,
+        score: i32,
+        turns: u32,
+    ) -> Option<Move> {
+        let pressed = ctl.a == 2
+            || ctl.b == 2
+            || ctl.left == 1
+            || ctl.right == 1
+            || (ctl.right > DAS_REPEAT_AFTER && ctl.right % 2 == 0 && ctl.left == 0)
+            || (ctl.left > DAS_REPEAT_AFTER && ctl.left % 2 == 0 && ctl.right == 0)
+            || (ctl.down == 1 && !ctl.down_before)
+            || (ctl.down == 0 && ctl.down_before);
+        if !(pressed || self.fresh) {
+            return None;
+        }
+        self.fresh = false;
+        Some(Move {
+            match_timer: tick as i32,
+            positions: self.pos,
+            big_color: self.color_big as i32,
+            rotation: self.rotation as i32,
+            rotate_counter: self.rotate_counter,
+            fall_counter: self.fall_counter,
+            flip_counter: self.flip_counter,
+            score_val: score,
+            turns: turns as i32,
+            down: i32::from(ctl.down > 0),
+        })
+    }
+
     /// Cells and colours of the piece as `createPuyo` places it.
     pub(crate) fn cells(&self) -> Vec<(i32, i32, Color)> {
         self.layout(self.pos, self.color1, self.color2, self.color_big)
     }
 
-    /// Legacy Rule `own-piece-orientation`, the colours: a doublet's axis
+    /// The colours, as `own-piece-orientation` (see [`Piece::set_rotation`])
+    /// lays them out: a doublet's axis
     /// takes colour 1 and its second puyo colour 2. A triplet's axis and
     /// third puyo take colour 1 and its second colour 2; transposed, the
     /// axis and second take colour 1 and the third colour 2. A quadruplet's

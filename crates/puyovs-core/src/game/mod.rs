@@ -512,6 +512,7 @@ impl Match {
                 i,
                 &self.rules,
                 &mut self.stop_chaining,
+                self.tick,
                 &mut out,
             );
         }

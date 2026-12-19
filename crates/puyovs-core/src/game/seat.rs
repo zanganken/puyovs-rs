@@ -568,7 +568,14 @@ impl Seat {
     /// `MovePuyo::move`. A Local Seat steers with its Buttons. A Remote Seat
     /// shows the head `m`, drops a head `q`, falls on its own, and leaves
     /// MOVE when a `p` reaches the head.
-    fn move_piece(&mut self, seat: usize, rules: &Rules, out: &mut TickOutput) {
+    fn move_piece(
+        &mut self,
+        seat: usize,
+        rules: &Rules,
+        seats: usize,
+        tick: u32,
+        out: &mut TickOutput,
+    ) {
         let moving = self.phase == Phase::Move;
         if !self.remote() {
             let moved = self.piece.tick(
@@ -594,6 +601,16 @@ impl Seat {
                 // Legacy Rule `own-piece-turns`: one turn per piece locked.
                 self.turns += 1;
                 self.end_phase(rules);
+            }
+            // Rooms of more than 10 send no `m`.
+            if self.driver == Driver::Local
+                && self.phase == Phase::Move
+                && seats <= 10
+                && let Some(m) = self
+                    .piece
+                    .announce(&self.controls, tick, self.score, self.turns)
+            {
+                out.send(seat, GameMessage::Move(m));
             }
             return;
         }
@@ -709,14 +726,16 @@ impl Seat {
     /// (30 times the target point) with the first link of the next chain
     /// (`TsuOnlineRuleSet::onAllClearPop`), and draws nothing from the piece
     /// stream, so the coming pieces are the same as without it. The Fever
-    /// Rule Sets draw from it instead: see [`check_fever`].
+    /// Rule Sets draw from it instead: an all clear outside fever drops a
+    /// 4-link fever chain whose type is drawn from the piece stream, so
+    /// every piece after it is one draw later ([`Seat::check_fever`]).
     fn all_clear_bonus(&mut self) -> i32 {
         self.all_clear = false;
         30 * self.target_point
     }
 
-    /// Legacy Rule `fever-timings`: a group pops 24 Ticks after it is
-    /// found, 10 in fever (`m_chainPopSpeed`).
+    /// A group pops 24 Ticks after it is found, 10 in fever
+    /// (`m_chainPopSpeed`, see [`Seat::start_fever`]).
     fn destroy_puyos(&mut self, seats: usize, rules: &Rules) {
         self.destroy_timer += 1;
         if self.destroy_timer != self.pop_speed {
@@ -935,6 +954,7 @@ pub(crate) fn play(
     i: usize,
     rules: &Rules,
     stop_chaining: &mut bool,
+    tick: u32,
     out: &mut TickOutput,
 ) {
     let n = seats.len();
@@ -963,7 +983,7 @@ pub(crate) fn play(
     if s.phase == Phase::Prepare {
         s.prepare(rules);
     }
-    s.move_piece(i, rules, out);
+    s.move_piece(i, rules, n, tick, out);
     if s.phase == Phase::Move {
         s.has_moved = true;
     }
@@ -1343,8 +1363,7 @@ fn on_offset(seats: &mut [Seat], i: usize, rules: &Rules) {
 }
 
 /// `Player::garbagePhase`: the garbage animation of a link, 21 Ticks (11
-/// in fever, Legacy Rule `fever-timings`). Skipped entirely while the
-/// confirm stall holds.
+/// in fever). Skipped entirely while the confirm stall holds.
 fn garbage_phase(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
     if seats[i].garbage_timer == 0 {
         seats[i].has_moved = false;
@@ -1705,8 +1724,8 @@ impl Seat {
     /// (an all clear meanwhile adds 2 links to the first fever chain and 5
     /// seconds).
     ///
-    /// Legacy Rule `all-clear-draw`, the Fever half: an all clear with the
-    /// gauge not full drops a 4-link fever chain on the field, its type
+    /// The Fever half of `all-clear-draw` (see [`Seat::all_clear_bonus`]):
+    /// an all clear with the gauge not full drops a 4-link fever chain on the field, its type
     /// drawn from the piece stream (so every piece after it is one draw
     /// later) and its colours from the fever colour stream, and adds 5
     /// seconds of fever time; the Seat is forgiven its garbage this turn.
@@ -1741,8 +1760,11 @@ impl Seat {
     }
 
     /// `Player::startFever`: the field turns over to the fever field
-    /// halfway through, with the fever garbage tray. Then fever's faster
-    /// timings apply (Legacy Rule `fever-timings`).
+    /// halfway through, with the fever garbage tray.
+    ///
+    /// Legacy Rule `fever-timings`: then fever's faster timings apply until
+    /// the fever ends: a group pops 10 Ticks after it is found instead of
+    /// 24, and its garbage animation takes 11 Ticks instead of 21.
     fn start_fever(&mut self, rules: &Rules) {
         if (50..150).contains(&self.transition_timer) {
             self.transition_timer += 3;
@@ -1824,8 +1846,13 @@ impl Seat {
         self.end_phase(rules);
     }
 
-    /// `Player::checkEndFeverOnline`: a Remote Seat in fever waits for its
-    /// peer's `fe` or `fc`, and checks it against its own fever time.
+    /// `Player::checkEndFeverOnline`.
+    ///
+    /// Legacy Rule `fever-end-messages`: after each turn in fever a Remote
+    /// Seat waits for its peer's `fe` (the fever ends) or `fc` (it goes on)
+    /// at the head of its queue, and only then checks the fever chain as a
+    /// Local Seat does, a Tick later. The message is checked against the
+    /// Seat's own fever time, and applied either way.
     fn check_end_fever_online(&mut self, i: usize, rules: &Rules, out: &mut TickOutput) {
         let received = match self.head() {
             Some(Head::FeverEnd) => GameMessage::FeverEnd,

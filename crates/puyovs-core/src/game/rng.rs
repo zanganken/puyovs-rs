@@ -165,7 +165,7 @@ impl MersenneTwister {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PieceRng {
     /// The Tsu Rule Set's pools.
-    Classic(ClassicPuyoRng),
+    Classic(Box<ClassicPuyoRng>),
     /// The Fever Rule Sets' Mersenne Twister.
     Legacy(MersenneTwister),
 }
@@ -175,7 +175,7 @@ impl PieceRng {
         if legacy {
             Self::Legacy(MersenneTwister::new(seed))
         } else {
-            Self::Classic(ClassicPuyoRng::new(seed))
+            Self::Classic(Box::new(ClassicPuyoRng::new(seed)))
         }
     }
 

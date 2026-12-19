@@ -12,11 +12,15 @@
 //! [`check`] feeds each Legacy Seat's messages to a Rust Remote Seat at the
 //! Tick they were sent, and compares what [`SeatView`] shows: the Phase, the
 //! board, the next queue, the score, the garbage queue and whether the Seat
-//! won or lost. A Seat is compared on every Tick from its `p` to its `g` or
-//! `n`, while the Remote Seat re-simulates the turn in step with Legacy, and
-//! on every Tick it sends something. Between turns the Legacy Seat steers its
-//! piece while the Remote Seat waits for the `p`, so they are not compared
-//! there. Who won and who lost is compared at the end. A Remote Seat's own idea of what the
+//! won or lost, and in a Fever trace the fever mode, gauge and chain length
+//! and the fever garbage tray. A Seat is compared on every Tick from its `p`
+//! to its `g` or `n`, while the Remote Seat re-simulates the turn in step
+//! with Legacy, and on every Tick it sends something. Between turns the
+//! Legacy Seat steers its piece while the Remote Seat waits for the `p`, so
+//! they are not compared there; nor, in fever, from its `fe` or `fc` to its
+//! next `p`, since a Remote Seat runs that part a Tick behind (Legacy Rule
+//! `fever-end-messages`). A Fever trace also carries each Seat's `m`, whose
+//! rotation lays out a quadruplet's colours. Who won and who lost is compared at the end. A Remote Seat's own idea of what the
 //! peer should have sent (a desync [`Diagnostic`]) is a divergence too: that
 //! is how rules that only the sender applies, such as forgiven garbage, are
 //! checked.
