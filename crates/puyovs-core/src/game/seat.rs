@@ -2,6 +2,9 @@
 //! couplings between Seats within a Tick: garbage sent, offset and dropped,
 //! the confirm stall, and losing and winning.
 //!
+//! The Seat's fields and handlers follow Legacy's `Player` on purpose, so
+//! that Conformance stays traceable to Puyolib line by line (the exception
+//! recorded in ADR 0003, `docs/adr/0003-clean-simulation-with-explicit-quirks.md`).
 //! Handlers that touch other Seats take the whole `&mut [Seat]` and an
 //! index, as Legacy's `Player` reaches into `m_currentGame->m_players`.
 
