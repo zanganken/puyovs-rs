@@ -4,9 +4,9 @@
 //! and `PVS_Channel.cpp` in puyonexus/puyovs (peer ids, unique names,
 //! channels with a status byte per member, message fan-out, the channel
 //! list), plus a stub login that accepts anyone. The real server (accounts,
-//! ranked matchmaking, MOTD, search, moderation) is closed source and is not
-//! imitated: no accounts, no ranked. Use it to test the Rust Client without
-//! the live server; never deploy it.
+//! ranked matchmaking, moderation) is closed source and is not imitated: no
+//! accounts, no ranked. The MOTD and player search are stubs. Use it to test
+//! the Rust Client without the live server; never deploy it.
 //!
 //! Where it departs from `PVS_Server` on purpose:
 //! - A join reply carries the channel's own description. `PVS_Server` sends
@@ -35,6 +35,9 @@ const IDLE: Duration = Duration::from_millis(1);
 /// The stub login's reply: a plain player account (`ok:0`, which the Legacy
 /// Source also accepts).
 const LOGIN_OK: &str = "ok:0";
+
+/// The stub MOTD.
+const MOTD: &str = "Welcome to the dev relay.";
 
 struct Peer {
     id: u32,
@@ -312,20 +315,34 @@ impl<T: Transport> Relay<T> {
     }
 
     /// The stub of the closed server's requests: every login and register
-    /// succeeds; everything else goes unanswered.
-    fn stub_server(&mut self, from: PeerId, subchannel: u8, _text: &str) {
+    /// succeeds, the MOTD is fixed, and a search lists the connected names
+    /// that contain the query (any case), one per line. The real server's
+    /// search format is not known; everything else goes unanswered.
+    fn stub_server(&mut self, from: PeerId, subchannel: u8, text: &str) {
         let reply = match subchannel {
-            server::LOGIN => LOGIN_OK,
-            server::REGISTER => "ok",
+            server::LOGIN => LOGIN_OK.to_owned(),
+            server::REGISTER => "ok".to_owned(),
+            server::MOTD => MOTD.to_owned(),
+            server::SEARCH => self.search(text),
             _ => return,
         };
         self.send(
             from,
             &ServerPacket::MesServer {
                 subchannel,
-                text: reply.into(),
+                text: reply,
             },
         );
+    }
+
+    fn search(&self, query: &str) -> String {
+        let query = query.to_lowercase();
+        self.peers
+            .iter()
+            .map(|(_, p)| p.name.as_str())
+            .filter(|n| !n.is_empty() && n.to_lowercase().contains(&query))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn name(&mut self, from: PeerId, id: u32, name: String) {

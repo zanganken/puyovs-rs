@@ -80,6 +80,18 @@ pub enum Command {
         description: String,
     },
     RequestChannelList,
+    /// Asks for the message of the day again. [`Event::Motd`] follows. The
+    /// session asks once by itself after login.
+    RequestMotd,
+    /// Searches for a player by name. [`Event::SearchResult`] follows.
+    Search {
+        name: String,
+    },
+    /// Asks the server for another nickname once logged in.
+    /// [`Event::NameChanged`] or [`Event::NameDenied`] follows.
+    Rename {
+        name: String,
+    },
 }
 
 /// The two ranked queues.
@@ -143,8 +155,22 @@ pub enum Event {
     Disconnected {
         requested: bool,
     },
-    /// A server message the session doesn't handle itself (MOTD, ranked,
-    /// search, info, kicks, ...).
+    /// The message of the day, as the server sent it (the Legacy Client shows
+    /// it as HTML).
+    Motd(String),
+    /// The reply to [`Command::Search`], as the server sent it. The closed
+    /// server's format is unknown; the dev relay sends one name per line, and
+    /// an empty text for no match.
+    SearchResult(String),
+    /// The server accepted a [`Command::Rename`].
+    NameChanged {
+        name: String,
+        old_name: String,
+    },
+    /// The server refused a [`Command::Rename`]: the name is in use.
+    NameDenied,
+    /// A server message the session doesn't handle itself (ranked, info,
+    /// kicks, ...).
     ServerMessage {
         subchannel: u8,
         text: String,
