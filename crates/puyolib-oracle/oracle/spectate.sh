@@ -50,3 +50,19 @@ fixture fever-seed1 "Fever, seed 1, CPU seed 1, Arle and Arle, target point 120,
 	--rule-set fever --seed 1 --cpu-seed 1 --target-point 120 --characters 2,2 \
 	--initial-fever-count 6 \
 	--spectate 2140,2254,2300,2650,2700,2799,3130,3226,3265,3299,3780,3795,3809
+# Before the first Match (--pregame): Tick 0 is each Seat's snapshot as the
+# Game is created and its players bound, in IDLE (-1) with the Game's own
+# next-list seed. The Room fixes 3 colours, yet the snapshot says 4: only
+# `Player::reset` at the Match's start applies the Room's colours.
+fixture pregame-tsu "Tsu before the first Match, 3 colours, CPU seed 1." \
+	--colors 3 --pregame 0
+fixture pregame-fever "Fever before the first Match, gauge from 3, CPU seed 1." \
+	--rule-set fever --initial-fever-count 3 --pregame 0
+fixture pregame-efvs "Endless Fever VS before the first Match, CPU seed 1." \
+	--rule-set efvs --pregame 0
+# A Room where players choose: Tick 0 as above, then the first colour pick
+# (PICKCOLORS, -2) from seed 5, Seat 0's menu on 4 (5 colours and 12
+# garbage), Seat 1's on 0 (3 colours). At Tick 30 nobody has picked; at
+# Tick 600 Seat 0's pick has made itself and its 12 garbage are due.
+fixture pregame-colour-pick "Tsu, the first colour pick, seed 5, CPU seed 1." \
+	--seed 5 --colors 0 --highlights 4,0 --pregame 0,30,600

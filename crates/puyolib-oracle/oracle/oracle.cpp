@@ -14,7 +14,8 @@
 //               [--target-point N] [--margin-time N] [--required-chain N]
 //               [--puyo-to-clear N] [--fever-power N]
 //               [--initial-fever-count N] [--spectate T1,T2,...]
-//               [--hold-confirms T]
+//               [--hold-confirms T] [--pregame T1,T2,...]
+//               [--highlights A,B]
 //
 // With --hold-confirms, no peer confirms a garbage drop before Tick T, so
 // a Seat more than three drops ahead waits in WAITCONFIRMGARBAGE until
@@ -24,6 +25,19 @@
 // tests/fixtures/spectate/): one line `<tick> <seat> <text>` per message a
 // Seat sent, the same messages a trace lists, and after each listed Tick
 // each Seat's `spectate|` snapshot, as `Game::sendUpdate` writes it.
+//
+// With --pregame, the output is a spectate fixture of the Game before its
+// first Match: at Tick 0 each Seat's snapshot as the Game is created and
+// its players are bound (a Room waiting for its first Match, in character
+// select, or a Spectator just bound to a Seat: none of these touches the
+// Player). The Game's next-list seed is still Puyolib's own draw from the
+// CPU seed (`Game::initGame`), not an agreed one. In a Room where players
+// choose their colours (--colors outside 3-5), `Game::resetPlayers` then
+// starts the colour pick and each listed Tick T >= 1 gives the snapshots
+// after the T-th `Game::playGame` of the pick. --highlights sets where
+// each Seat's colour menu stands (default 2, 4 colours), as a player who
+// moved it there; it shows from the pick's 25th frame. Seat 0 makes its
+// pick by itself when the colour timer runs out; Seat 1 never picks.
 
 // Every standard header Puyolib uses comes first, so the access trick below
 // only reaches Puyolib's own classes.
@@ -385,6 +399,8 @@ struct Options {
 	int initialFeverCount = 0;
 	std::vector<int> spectate;
 	int holdConfirms = 0;
+	std::vector<int> pregame;
+	std::vector<int> highlights { 2, 2 };
 };
 
 std::vector<int> intList(const char* s)
@@ -435,6 +451,10 @@ Options parse(int argc, char** argv)
 			o.spectate = intList(v);
 		else if (k == "--hold-confirms")
 			o.holdConfirms = std::stoi(v);
+		else if (k == "--pregame")
+			o.pregame = intList(v);
+		else if (k == "--highlights")
+			o.highlights = intList(v);
 		else {
 			std::fprintf(stderr, "unknown option %s\n", k.c_str());
 			std::exit(2);
@@ -444,8 +464,8 @@ Options parse(int argc, char** argv)
 		std::fprintf(stderr, "--rule-set is tsu, fever, fever15 or efvs\n");
 		std::exit(2);
 	}
-	if (o.ids.size() != 2 || o.characters.size() != 2) {
-		std::fprintf(stderr, "--ids and --characters take two values\n");
+	if (o.ids.size() != 2 || o.characters.size() != 2 || o.highlights.size() != 2) {
+		std::fprintf(stderr, "--ids, --characters and --highlights take two values\n");
 		std::exit(2);
 	}
 	return o;
@@ -485,7 +505,10 @@ int main(int argc, char** argv)
 	settings->numPlayers = 2;
 	settings->numHumans = 2; // HUMAN Seats are the ones that send messages
 	settings->useCpuPlayers = false;
-	settings->pickColors = false;
+	const bool pregame = !opt.pregame.empty();
+	// A Room where players choose their colours; the match traces always
+	// set the colours.
+	settings->pickColors = pregame && (opt.colors < 3 || opt.colors > 5);
 	settings->startWithCharacterSelect = false;
 	settings->playSound = false;
 	settings->playMusic = false;
@@ -499,6 +522,10 @@ int main(int argc, char** argv)
 	g_game = game;
 	auto* assets = new AssetManager(frontend, debug);
 	assets->loadBundle(new FolderAssetBundle(frontend, new GameAssetSettings(settings)));
+	// The Game draws its first next-list seed from `gRng` (`initGame`),
+	// which its constructor seeded from the clock.
+	if (pregame)
+		gRng.init_genrand(opt.cpuSeed);
 	game->initGame(frontend, assets);
 
 	// The CPU AI and the cosmetic effects draw from `gRng`, which the Game
@@ -509,6 +536,43 @@ int main(int argc, char** argv)
 	game->m_network = &network;
 	game->m_connected = true;
 	game->m_channelName = "oracle";
+
+	// `sendUpdate` writes the snapshot of `m_players[0]`, the player's own
+	// Seat: each Seat takes that place in turn.
+	auto snapshots = [&](int tick) {
+		for (size_t s = 0; s < game->m_players.size(); s++) {
+			std::swap(game->m_players[0], game->m_players[s]);
+			const std::string snap = game->sendUpdate();
+			std::swap(game->m_players[0], game->m_players[s]);
+			std::fprintf(trace, "%d %zu %s\n", tick, s, snap.c_str());
+		}
+	};
+
+	if (pregame) {
+		for (size_t i = 0; i < 2; i++) {
+			Player* p = game->m_players[i];
+			p->bindPlayer("player" + std::to_string(i + 1), opt.ids[i], true);
+			p->m_proposedRandomSeed = static_cast<int>(opt.seed);
+			p->setCharacter(static_cast<PuyoCharacter>(opt.characters[i]));
+		}
+		if (std::find(opt.pregame.begin(), opt.pregame.end(), 0) != opt.pregame.end())
+			snapshots(0);
+		if (settings->pickColors) {
+			for (size_t i = 0; i < 2; i++)
+				game->m_players[i]->m_spiceSelect = opt.highlights[i];
+			game->m_currentGameStatus = GameStatus::PLAYING;
+			game->resetPlayers();
+			const int last = *std::max_element(opt.pregame.begin(), opt.pregame.end());
+			for (int t = 1; t <= last; t++) {
+				g_out.clear();
+				game->playGame();
+				if (std::find(opt.pregame.begin(), opt.pregame.end(), t) != opt.pregame.end())
+					snapshots(t);
+			}
+		}
+		std::fclose(trace);
+		std::_Exit(0);
+	}
 
 	for (size_t i = 0; i < 2; i++) {
 		Player* p = game->m_players[i];
@@ -606,16 +670,8 @@ int main(int argc, char** argv)
 		if (spectate) {
 			for (auto& m : out)
 				std::fprintf(trace, "%d %d %s\n", tick, m.first, m.second.c_str());
-			// `sendUpdate` writes the snapshot of `m_players[0]`, the
-			// player's own Seat: each Seat takes that place in turn.
-			if (std::find(opt.spectate.begin(), opt.spectate.end(), tick) != opt.spectate.end()) {
-				for (size_t s = 0; s < game->m_players.size(); s++) {
-					std::swap(game->m_players[0], game->m_players[s]);
-					const std::string snap = game->sendUpdate();
-					std::swap(game->m_players[0], game->m_players[s]);
-					std::fprintf(trace, "%d %zu %s\n", tick, s, snap.c_str());
-				}
-			}
+			if (std::find(opt.spectate.begin(), opt.spectate.end(), tick) != opt.spectate.end())
+				snapshots(tick);
 			if (finish)
 				break;
 			continue;
