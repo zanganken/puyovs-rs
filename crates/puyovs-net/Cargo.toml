@@ -9,3 +9,6 @@ publish.workspace = true
 [dependencies]
 md5 = { package = "md-5", version = "0.11" }
 rusty_enet = "0.4.1"
+
+[dev-dependencies]
+puyovs-relay = { path = "../puyovs-relay" }

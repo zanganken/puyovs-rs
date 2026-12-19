@@ -4519,12 +4519,16 @@ name = "puyovs-net"
 version = "0.1.0"
 dependencies = [
  "md-5",
+ "puyovs-relay",
  "rusty_enet",
 ]
 
 [[package]]
 name = "puyovs-relay"
 version = "0.1.0"
+dependencies = [
+ "puyovs-net",
+]
 
 [[package]]
 name = "pxfm"
