@@ -7,6 +7,8 @@ use super::tables::FEVER_CHAINS;
 pub(crate) const FEVER_SECONDS: i32 = 15 * 60;
 /// Fever time never goes past this, in seconds (`m_maxSeconds`).
 const MAX_SECONDS: i32 = 30;
+/// Endless Fever VS's fever time, which never runs down, in Ticks.
+pub(crate) const ENDLESS_SECONDS: i32 = 99 * 60;
 /// A full gauge.
 pub(crate) const FULL: i32 = 7;
 
@@ -22,6 +24,8 @@ pub(crate) struct FeverGauge {
     update_timer: i32,
     /// `m_seconds`: fever time left, in Ticks.
     pub(crate) seconds: i32,
+    /// `m_endless`: fever time never runs down (Endless Fever VS).
+    pub(crate) endless: bool,
 }
 
 impl FeverGauge {
@@ -31,6 +35,7 @@ impl FeverGauge {
             shown: count,
             update_timer: 0,
             seconds: FEVER_SECONDS,
+            endless: false,
         }
     }
 

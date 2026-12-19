@@ -37,3 +37,7 @@ scenario fever-default --rule-set fever --seed 1 --cpu-seed 1 \
 # Fever 15th, the same Characters.
 scenario fever15-default --rule-set fever15 --seed 2 --cpu-seed 2 \
 	--target-point 120 --characters 0,17 --initial-fever-count 6
+# Endless Fever VS: every Seat in fever from the first piece, for good. The
+# match outlasts the 99 seconds of fever time it starts with.
+scenario efvs-default --rule-set efvs --seed 6 --cpu-seed 6 \
+	--target-point 120 --characters 0,17

@@ -16,6 +16,9 @@ pub enum RuleSetKind {
     Fever,
     /// Legacy's online Fever 15th (`Fever15OnlineRuleSet`).
     Fever15,
+    /// Legacy's online Endless Fever VS (`EndlessFeverVsOnlineRuleSet`):
+    /// Fever 15th with every Seat in fever from the start, for good.
+    EndlessFeverVs,
 }
 
 /// Room options that adjust a Rule Set, as typed values. The defaults are
@@ -163,9 +166,10 @@ impl Rules {
             legacy_rng: !tsu,
             double_spawn: !tsu,
             all_clear_start: tsu,
-            fever_death: kind == RuleSetKind::Fever15,
+            // Legacy's base `RuleSet` default; only Fever clears it.
+            fever_death: matches!(kind, RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs),
             bonus_eq: kind == RuleSetKind::Fever,
-            fever_chain_types: if kind == RuleSetKind::Fever15 { 12 } else { 4 },
+            fever_chain_types: if kind == RuleSetKind::Fever { 4 } else { 12 },
             delayed_fall: !tsu,
             add_drop_bonus: tsu,
             chain_pop_speed: 25,
@@ -206,13 +210,17 @@ impl Rules {
                 Phase::CheckLoser => Phase::Prepare,
                 _ => Phase::Idle,
             },
-            RuleSetKind::Fever | RuleSetKind::Fever15 => {
+            RuleSetKind::Fever | RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs => {
                 let garbage = if remote {
                     Phase::WaitGarbage
                 } else {
                     Phase::DropGarbage
                 };
                 match phase {
+                    // Legacy Rule `endless-fever-vs`: straight to the fever.
+                    Phase::GetReady if self.kind == RuleSetKind::EndlessFeverVs => {
+                        Phase::CheckFever
+                    }
                     Phase::GetReady => garbage,
                     Phase::Prepare => Phase::Move,
                     Phase::Move => Phase::CreatePuyo,
@@ -281,7 +289,8 @@ impl Rules {
     /// Legacy Rule `character-chain-power`: in the Fever Rule Sets the
     /// bonus is the Character's own, from one table outside fever and
     /// another in fever, 999 past 24 links. Fever scales it by 699/999 and
-    /// gives the first link none; Fever 15th uses the tables as they are.
+    /// gives the first link none; Fever 15th and Endless Fever VS use the
+    /// tables as they are.
     pub(crate) fn chain_bonus(&self, chain: u32, character: u8, fever_mode: bool) -> i32 {
         if chain == 0 {
             return 0;
@@ -299,7 +308,7 @@ impl Rules {
             RuleSetKind::Fever if n == 0 => 0,
             _ if n > 23 => 999,
             RuleSetKind::Fever => table[character][n] * 699 / 999,
-            RuleSetKind::Fever15 => table[character][n],
+            RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs => table[character][n],
         }
     }
 

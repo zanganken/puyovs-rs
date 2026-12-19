@@ -239,11 +239,13 @@ fn rule_set(name: &str) -> Result<RuleSetKind, String> {
         "tsu" => Ok(RuleSetKind::Tsu),
         "fever" => Ok(RuleSetKind::Fever),
         "fever15" => Ok(RuleSetKind::Fever15),
+        "efvs" => Ok(RuleSetKind::EndlessFeverVs),
         other => Err(format!("rule set {other} is not supported")),
     }
 }
 
 /// Ticks played after the last record, so that the last messages are used.
+/// Nothing is compared during them but who won and who lost.
 const SLACK: u32 = 300;
 
 /// Replays `trace` through Rust Remote Seats. `Ok` carries a one-line
@@ -300,7 +302,11 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
             *compare &= !fever_checked[seat];
         }
         let out = m.tick(input);
-        let Some(expected) = legacy else { continue };
+        // Past the last record Legacy's state is unknown: the Seats only
+        // play on to use the last messages.
+        let Some(expected) = legacy.filter(|_| t <= last) else {
+            continue;
+        };
         let view = m.view();
         let mut found = None;
         for e in &out.events {

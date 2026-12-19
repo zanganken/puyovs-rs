@@ -30,7 +30,8 @@ fn trace(name: &str) -> Trace {
     load(&path)
 }
 
-const TRACES: [&str; 4] = [
+const TRACES: [&str; 5] = [
+    "efvs-default",
     "fever-default",
     "fever15-default",
     "tsu-custom-options",
@@ -56,6 +57,7 @@ macro_rules! trace_tests {
 }
 
 trace_tests! {
+    efvs_default => "efvs-default",
     fever_default => "fever-default",
     fever15_default => "fever15-default",
     tsu_custom_options => "tsu-custom-options",
@@ -109,6 +111,36 @@ fn the_fever_traces_cover_fevers_offsets_and_every_shape() {
     }
 }
 
+#[test]
+fn the_endless_fever_vs_trace_outlasts_its_fever_time() {
+    let t = trace("efvs-default");
+    assert_eq!(t.header.rule_set, "efvs");
+    // Both Seats start with a full gauge and 270 garbage on the normal tray.
+    let first = &t.ticks[0];
+    for s in &first.seats {
+        assert_eq!((s.fever_count, s.gq), (Some(7), 270));
+    }
+    // 99 seconds of fever time, which never run down: no fever ends, though
+    // the match goes on past them, and everyone stays in fever.
+    let started = t
+        .ticks
+        .iter()
+        .find(|r| r.seats.iter().all(|s| s.fever == Some(1)))
+        .expect("both Seats in fever")
+        .t;
+    let last = t.ticks.last().expect("records").t;
+    assert!(last > started + 99 * 60, "ends at Tick {last}");
+    let sent = |m: &str| {
+        t.ticks
+            .iter()
+            .flat_map(|r| &r.out)
+            .filter(|(_, s)| s == m)
+            .count()
+    };
+    assert_eq!(sent("fe"), 0);
+    assert!(sent("fc") > 0 && sent("fo") > 0 && sent("l") > 0);
+}
+
 /// The `tsu-default` trace with seat 2's score raised by 1000 on the first
 /// record after Tick 1000 where it has scored, and optionally an x87 note
 /// there. Returns the trace and the record's Tick.
@@ -158,6 +190,26 @@ fn a_tampered_trace_reports_the_first_divergence() {
         ),
         "{report}"
     );
+}
+
+#[test]
+fn a_trace_that_ends_mid_turn_is_compared_up_to_its_end() {
+    // Cut `tsu-default` just after a Seat's `p`: Legacy's last state is that
+    // Tick's, while the Rust Seat plays the rest of the turn.
+    let (_, path) = traces()
+        .into_iter()
+        .find(|(n, _)| n == "tsu-default")
+        .expect("trace exists");
+    let text = std::fs::read_to_string(path).expect("readable trace");
+    let lines: Vec<&str> = text.lines().collect();
+    let cut = lines
+        .iter()
+        .skip(200)
+        .position(|l| l.contains("\"p|"))
+        .expect("a placement")
+        + 201;
+    let t = Trace::parse(&lines[..=cut].join("\n")).expect("valid trace");
+    check("tsu-default", &t).expect("compared only up to the last record");
 }
 
 #[test]

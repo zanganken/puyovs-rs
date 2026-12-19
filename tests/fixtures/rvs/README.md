@@ -35,7 +35,7 @@ These are unchanged: format version, date, duration, seed, rules header, peer id
 | `tsu-2p-target200-chain10.rvs` | TSU_ONLINE | spectator | 2 / 2 | 2025/03/09 | 6667 | 30 | custom room: target point 200, required chain 10 |
 | `tsu-2p-unread-at-match-end.rvs` | TSU_ONLINE | player | 2 / 2 | 2025/10/25 | 1028 | 0 | regression: the peer's last `p` arrives with its `o`, after the Match is decided, and is never read |
 
-Not covered, because the corpus has none: Endless Fever VS Online, offline replays, and format versions 1 and 2.
+Not covered, because the corpus has none: Endless Fever VS Online (the golden trace `crates/puyolib-oracle/traces/efvs-default.jsonl` covers it instead), offline replays, and format versions 1 and 2.
 
 ## Running the local corpus
 

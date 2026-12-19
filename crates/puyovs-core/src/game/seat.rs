@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use super::fever::{self, FEVER_SECONDS, FULL, FeverGauge};
+use super::fever::{self, ENDLESS_SECONDS, FEVER_SECONDS, FULL, FeverGauge};
 use super::field::Field;
 use super::piece::{Controls, Piece, SPAWN};
 use super::rng::{MersenneTwister, NuisanceBag, PieceRng, fever_garbage_column};
@@ -25,6 +25,8 @@ const GET_READY_TICKS: i32 = 120;
 /// Legacy Rule `garbage-drop-cap`: at most 30 garbage puyos (5 rows) fall
 /// in one drop, whatever is queued or announced.
 const MAX_DROP: i32 = 30;
+/// Garbage on an Endless Fever VS Seat's normal tray at the start.
+const ENDLESS_GARBAGE: i32 = 270;
 /// A Local Seat stalls while a peer is more than this many drops behind.
 const MAX_UNCONFIRMED: i32 = 3;
 /// A received `p` margin timer is adopted unless it is more than this far
@@ -389,13 +391,28 @@ impl Seat {
             catching_up: false,
             score_unknown: false,
         };
+        if rules.kind == RuleSetKind::EndlessFeverVs {
+            seat.start_endless_fever();
+        }
         if rules.fixed_colors.is_none() {
-            seat.trays[Tray::Normal as usize].gq = setup.handicap.max(0);
+            seat.trays[Tray::Normal as usize].gq += setup.handicap.max(0);
         }
         seat.turns = setup.previous_turns;
         seat.init_next_list(rules);
         seat.turns = 0;
         seat
+    }
+
+    /// Legacy Rule `endless-fever-vs` (`EndlessFeverVsOnlineRuleSet::onInit`):
+    /// a full gauge, so the fever starts right after the get-ready, 99
+    /// seconds of fever time that never run down, so it never ends, and
+    /// 270 garbage on the normal tray, which stays there while the Seat is
+    /// in fever.
+    fn start_endless_fever(&mut self) {
+        self.gauge.set_count(FULL);
+        self.gauge.seconds = ENDLESS_SECONDS;
+        self.gauge.endless = true;
+        self.trays[Tray::Normal as usize].gq = ENDLESS_GARBAGE;
     }
 
     /// `initNextList`: two 3-colour pairs, then one of the Seat's colours.
@@ -1092,7 +1109,11 @@ pub(crate) fn play(
     // time runs out while the Seat plays on and no stall holds the Match.
     s.gauge.update();
     if s.fever_mode {
-        if s.gauge.seconds > 0 && s.lose_win == LoseWin::Playing && !*stop_chaining {
+        if s.gauge.seconds > 0
+            && !s.gauge.endless
+            && s.lose_win == LoseWin::Playing
+            && !*stop_chaining
+        {
             s.gauge.seconds -= 1;
         }
         s.gauge.update();
@@ -1590,7 +1611,12 @@ fn end_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput
         // `onAttack`: in Fever 15th a Seat out of fever earns a second of
         // fever time (up to 30) with every attack.
         let s = &mut seats[i];
-        if rules.kind == RuleSetKind::Fever15 && !s.fever_mode && s.gauge.below_max() {
+        if matches!(
+            rules.kind,
+            RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs
+        ) && !s.fever_mode
+            && s.gauge.below_max()
+        {
             s.gauge.add_time(60);
         }
         s.attack_state = AttackState::None;
