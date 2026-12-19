@@ -32,7 +32,7 @@ pub(crate) fn fed(message: &GameMessage) -> bool {
 pub enum Unsupported {
     /// A Rule Set other than online Tsu (the `.rvs` rules number).
     RuleSet(i32),
-    /// A Seat that is not active, or played by a CPU.
+    /// A Seat played by a CPU.
     Seat(usize),
 }
 
@@ -40,7 +40,7 @@ impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::RuleSet(r) => write!(f, "rule set {r} is not supported yet"),
-            Self::Seat(s) => write!(f, "seat {} is not an active human or online seat", s + 1),
+            Self::Seat(s) => write!(f, "seat {} is not a human or online seat", s + 1),
         }
     }
 }
@@ -65,8 +65,10 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
         .iter()
         .enumerate()
         .map(|(i, p)| {
+            if p.active == 0 {
+                return Ok(SeatSetup::empty());
+            }
             let driver = match p.player_type {
-                _ if p.active == 0 => return Err(Unsupported::Seat(i)),
                 HUMAN => Driver::Replayed,
                 ONLINE => Driver::Remote,
                 _ => return Err(Unsupported::Seat(i)),
@@ -76,6 +78,7 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
                 colors: p.colors,
                 peer_id: p.online_id as u32,
                 driver,
+                active: true,
             })
         })
         .collect::<Result<_, _>>()?;

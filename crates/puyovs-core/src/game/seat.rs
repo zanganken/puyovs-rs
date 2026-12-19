@@ -259,14 +259,18 @@ pub(crate) struct Seat {
 }
 
 impl Seat {
-    /// `Player::reset` for an active Seat: field cleared, values initialised,
-    /// next list drawn, Phase GETREADY.
+    /// `Player::reset`: field cleared, values initialised, next list drawn,
+    /// and Phase GETREADY for an active Seat. An inactive slot stays IDLE.
     pub(crate) fn new(rules: &Rules, seed: u32, setup: &SeatSetup) -> Self {
         let colors = setup.colors.clamp(3, 5);
         let mut seat = Self {
             driver: setup.driver,
-            active: true,
-            phase: Phase::GetReady,
+            active: setup.active,
+            phase: if setup.active {
+                Phase::GetReady
+            } else {
+                Phase::Idle
+            },
             field: Field::new(),
             piece: Piece::new(),
             controls: Controls::default(),

@@ -58,6 +58,8 @@ fn expectation(name: &str) -> Expectation {
         | "tsu-2p-player-heavy-garbage-big-chain"
         | "tsu-2p-2022"
         | "tsu-2p-quick-drop" => Expectation::Pass,
+        // 10-player rooms, with inactive slots (#42).
+        "tsu-10p-room-1" | "tsu-10p-room-2" => Expectation::Pass,
         _ => Expectation::ExpectedFail,
     }
 }

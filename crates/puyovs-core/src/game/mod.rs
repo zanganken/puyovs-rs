@@ -145,6 +145,9 @@ pub struct SeatSetup {
     /// The server-assigned peer id.
     pub peer_id: u32,
     pub driver: Driver,
+    /// Someone sits here. An inactive slot of the Room keeps its place in
+    /// the Seat order but never plays (Legacy `m_active`).
+    pub active: bool,
 }
 
 impl SeatSetup {
@@ -155,6 +158,17 @@ impl SeatSetup {
             colors: 4,
             peer_id: 0,
             driver: Driver::Local,
+            active: true,
+        }
+    }
+
+    /// An inactive slot: nobody sits here.
+    pub fn empty() -> Self {
+        Self {
+            peer_id: 0,
+            driver: Driver::Remote,
+            active: false,
+            ..Self::local()
         }
     }
 
