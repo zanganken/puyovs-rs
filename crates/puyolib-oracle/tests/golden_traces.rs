@@ -1,0 +1,132 @@
+//! Every committed golden trace replays through Rust Remote Seats and shows
+//! the same board, next queue, score, garbage queues and Phase as headless
+//! Puyolib at every Tick.
+
+use std::path::{Path, PathBuf};
+
+use puyolib_oracle::{Trace, check};
+
+fn traces() -> Vec<(String, PathBuf)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("traces");
+    let mut found: Vec<_> = std::fs::read_dir(&dir)
+        .expect("traces folder")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), p))
+        .collect();
+    found.sort();
+    found
+}
+
+fn load(path: &Path) -> Trace {
+    Trace::parse(&std::fs::read_to_string(path).expect("readable trace")).expect("valid trace")
+}
+
+fn trace(name: &str) -> Trace {
+    let (_, path) = traces()
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .expect("trace exists");
+    load(&path)
+}
+
+const TRACES: [&str; 2] = ["tsu-custom-options", "tsu-default"];
+
+#[test]
+fn trace_list_is_the_committed_set() {
+    let on_disk: Vec<String> = traces().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(on_disk, TRACES);
+}
+
+macro_rules! trace_tests {
+    ($($test:ident => $name:literal),* $(,)?) => {$(
+        #[test]
+        fn $test() {
+            match check($name, &trace($name)) {
+                Ok(summary) => println!("{}: pass ({summary})", $name),
+                Err(report) => panic!("{report}"),
+            }
+        }
+    )*};
+}
+
+trace_tests! {
+    tsu_custom_options => "tsu-custom-options",
+    tsu_default => "tsu-default",
+}
+
+#[test]
+fn the_tsu_traces_cover_garbage_and_forgiveness() {
+    for name in ["tsu-default", "tsu-custom-options"] {
+        let t = trace(name);
+        let sent = |prefix: &str| {
+            t.ticks
+                .iter()
+                .flat_map(|r| &r.out)
+                .filter(|(_, m)| m.starts_with(prefix))
+                .count()
+        };
+        assert!(sent("g|") > 0, "{name}: no garbage dropped");
+        assert!(sent("l") > 0, "{name}: nobody lost");
+        let forgiven: usize = t.ticks.iter().map(|r| r.forgiven.len()).sum();
+        assert!(forgiven > 0, "{name}: no garbage forgiven");
+    }
+}
+
+/// The `tsu-default` trace with seat 2's score raised by 1000 on the first
+/// record after Tick 1000 where it has scored, and optionally an x87 note
+/// there. Returns the trace and the record's Tick.
+fn tampered(x87: bool) -> (Trace, u64) {
+    let (_, path) = traces()
+        .into_iter()
+        .find(|(n, _)| n == "tsu-default")
+        .expect("trace exists");
+    let text = std::fs::read_to_string(path).expect("readable trace");
+    let mut tick = None;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let mut v: serde_json::Value = serde_json::from_str(line).expect("json line");
+            let t = v.get("t").and_then(|t| t.as_u64());
+            if let Some(t) = t
+                && tick.is_none()
+                && t > 1000
+                && v["seats"][1]["score"].as_i64() > Some(0)
+            {
+                tick = Some(t);
+                let score = v["seats"][1]["score"].as_i64().unwrap();
+                v["seats"][1]["score"] = (score + 1000).into();
+                if x87 {
+                    v["x87"] = serde_json::json!([[1, "attack v32=1 x87=2"]]);
+                }
+            }
+            v.to_string()
+        })
+        .collect();
+    let trace = Trace::parse(&lines.join("\n")).expect("valid trace");
+    (trace, tick.expect("a record to tamper with"))
+}
+
+#[test]
+fn a_tampered_trace_reports_the_first_divergence() {
+    let (t, tick) = tampered(false);
+    let report = check("tsu-default", &t).expect_err("must diverge");
+    assert!(report.contains(&format!("Tick:     {tick}")), "{report}");
+    assert!(report.contains("Seat:     2"), "{report}");
+    assert!(report.contains("Field:    score"), "{report}");
+    assert!(report.contains("Seat 2 Legacy | Seat 2 Rust"), "{report}");
+    assert!(report.contains("Last 10 messages"), "{report}");
+    assert!(
+        report.contains(
+            "Re-run: cargo test -p puyolib-oracle --test golden_traces -- tsu_default --nocapture"
+        ),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_x87_note_ends_the_comparison_for_that_seat() {
+    let (t, _) = tampered(true);
+    let summary = check("tsu-default", &t).expect("not compared past the x87 note");
+    assert!(summary.contains("x87"), "{summary}");
+}
