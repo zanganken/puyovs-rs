@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::game::{
-    Buttons, ColourCount, Driver, Match, MatchSetup, MatchView, RoomOptions, RuleSetKind,
+    Buttons, ColourCount, Driver, Match, MatchSetup, MatchView, RoomOptions, RuleSetKind, Rules,
     SeatSetup, TickInput, TickOutput,
 };
 use crate::message::GameMessage;
@@ -116,7 +116,8 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
         seed: replay.seed,
         seats,
     };
-    if rule_set != RuleSetKind::Tsu {
+    // Only a drop pattern makes the opening depend on the turn count.
+    if Rules::resolve(rule_set, &setup.options).drop_pattern {
         infer_previous_turns(&mut setup, replay);
     }
     Ok(setup)

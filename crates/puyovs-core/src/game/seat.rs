@@ -14,7 +14,7 @@ use super::fever::{self, ENDLESS_SECONDS, FEVER_SECONDS, FULL, FeverGauge};
 use super::field::Field;
 use super::piece::{Controls, Piece, SPAWN};
 use super::rng::{MersenneTwister, NuisanceBag, PieceRng, fever_garbage_column};
-use super::rules::{PhaseContext, RuleSetKind, Rules};
+use super::rules::{PhaseContext, Rules};
 use super::tables::DROP_PATTERNS;
 use super::{
     Color, Driver, Event, Incoming, Outbound, Phase, PieceShape, PoppedGroup, Problem, PuyoKind,
@@ -394,7 +394,7 @@ impl Seat {
             catching_up: false,
             score_unknown: false,
         };
-        if rules.kind == RuleSetKind::EndlessFeverVs {
+        if rules.endless_fever {
             seat.start_endless_fever();
         }
         if rules.fixed_colors.is_none() {
@@ -718,7 +718,7 @@ impl Seat {
         }
         // The Fever Rule Sets pay an all clear later, from `CHECKFEVER` or
         // `CHECKENDFEVER`.
-        if self.chain > 0 && self.all_clear && rules.kind == RuleSetKind::Tsu {
+        if self.chain > 0 && self.all_clear && rules.all_clear_pays_with_chain {
             self.current_score += self.all_clear_bonus();
         }
         if self.found_chain {
@@ -1516,13 +1516,13 @@ fn check_any_attacker(seats: &mut [Seat], j: usize, tray: Tray) {
 /// gets a second more fever time (up to 30).
 fn on_offset(seats: &mut [Seat], i: usize, rules: &Rules) {
     let s = &mut seats[i];
-    if rules.kind == RuleSetKind::Tsu {
+    if !rules.offset_fills_gauge {
         s.forgive_garbage = false;
         return;
     }
     s.forgive_garbage = true;
     s.gauge.add_count();
-    if rules.kind == RuleSetKind::Fever
+    if rules.offset_rewards_attacker
         && let Some(a) = s.last_attacker
         && !seats[a].fever_mode
         && seats[a].gauge.below_max()
@@ -1629,12 +1629,7 @@ fn end_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput
         // `onAttack`: in Fever 15th a Seat out of fever earns a second of
         // fever time (up to 30) with every attack.
         let s = &mut seats[i];
-        if matches!(
-            rules.kind,
-            RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs
-        ) && !s.fever_mode
-            && s.gauge.below_max()
-        {
+        if rules.attack_adds_fever_time && !s.fever_mode && s.gauge.below_max() {
             s.gauge.add_time(60);
         }
         s.attack_state = AttackState::None;

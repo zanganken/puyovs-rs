@@ -21,7 +21,7 @@ pub use rules::{ColourCount, RoomOptions, RuleSetKind};
 pub use snapshot::SnapshotError;
 
 use crate::message::{GameMessage, MessageError};
-use rules::Rules;
+pub(crate) use rules::Rules;
 use seat::{LoseWin, Seat};
 
 /// Legacy Rule `tick-16ms`: one Tick is the integer `1000 / 60` = 16 ms, so

@@ -119,6 +119,22 @@ pub(crate) struct Rules {
     /// A Local Seat placing a piece with garbage on its way earns one more
     /// garbage on its next link (`m_bonusEq`).
     pub(crate) bonus_eq: bool,
+    /// Every Seat starts in a fever that never ends (Endless Fever VS).
+    pub(crate) endless_fever: bool,
+    /// An all clear pays its bonus with the next chain's first link (Tsu's
+    /// `onAllClearPop`); the Fever Rule Sets pay it from `CHECKFEVER` or
+    /// `CHECKENDFEVER` instead.
+    pub(crate) all_clear_pays_with_chain: bool,
+    /// An offset forgives the Seat its garbage this turn and fills its fever
+    /// gauge (the Fever Rule Sets' `onOffset`); otherwise it takes back the
+    /// turn's forgiveness (Tsu).
+    pub(crate) offset_fills_gauge: bool,
+    /// An offset gives the Seat's last attacker, out of fever, a second of
+    /// fever time (Fever's `onOffset`).
+    pub(crate) offset_rewards_attacker: bool,
+    /// Every attack out of fever gives the attacker a second of fever time
+    /// (Fever 15th's `onAttack`).
+    pub(crate) attack_adds_fever_time: bool,
     /// How many fever chain types the draw picks from (`m_nFeverChains`).
     pub(crate) fever_chain_types: u32,
     /// Puyos above a gap fall one after another (`m_delayedFall`).
@@ -170,6 +186,14 @@ impl Rules {
             // Legacy's base `RuleSet` default; only Fever clears it.
             fever_death: matches!(kind, RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs),
             bonus_eq: kind == RuleSetKind::Fever,
+            endless_fever: kind == RuleSetKind::EndlessFeverVs,
+            all_clear_pays_with_chain: tsu,
+            offset_fills_gauge: !tsu,
+            offset_rewards_attacker: kind == RuleSetKind::Fever,
+            attack_adds_fever_time: matches!(
+                kind,
+                RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs
+            ),
             fever_chain_types: if kind == RuleSetKind::Fever { 4 } else { 12 },
             delayed_fall: !tsu,
             add_drop_bonus: tsu,
@@ -219,9 +243,7 @@ impl Rules {
                 };
                 match phase {
                     // Legacy Rule `endless-fever-vs`: straight to the fever.
-                    Phase::GetReady if self.kind == RuleSetKind::EndlessFeverVs => {
-                        Phase::CheckFever
-                    }
+                    Phase::GetReady if self.endless_fever => Phase::CheckFever,
                     Phase::GetReady => garbage,
                     Phase::Prepare => Phase::Move,
                     Phase::Move => Phase::CreatePuyo,
