@@ -30,3 +30,10 @@ scenario tsu-default --seed 5 --cpu-seed 5
 scenario tsu-custom-options --seed 4 --cpu-seed 4 \
 	--target-point 30 --margin-time 16 --required-chain 2 \
 	--characters 0,17 --ids 7,3
+# Fever: Accord (every piece shape) against Rulue (quadruplets and big
+# pieces), with the gauge starting at 6 so that fevers come early.
+scenario fever-default --rule-set fever --seed 1 --cpu-seed 1 \
+	--target-point 120 --characters 0,17 --initial-fever-count 6
+# Fever 15th, the same Characters.
+scenario fever15-default --rule-set fever15 --seed 2 --cpu-seed 2 \
+	--target-point 120 --characters 0,17 --initial-fever-count 6

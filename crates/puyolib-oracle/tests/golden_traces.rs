@@ -30,7 +30,12 @@ fn trace(name: &str) -> Trace {
     load(&path)
 }
 
-const TRACES: [&str; 2] = ["tsu-custom-options", "tsu-default"];
+const TRACES: [&str; 4] = [
+    "fever-default",
+    "fever15-default",
+    "tsu-custom-options",
+    "tsu-default",
+];
 
 #[test]
 fn trace_list_is_the_committed_set() {
@@ -51,6 +56,8 @@ macro_rules! trace_tests {
 }
 
 trace_tests! {
+    fever_default => "fever-default",
+    fever15_default => "fever15-default",
     tsu_custom_options => "tsu-custom-options",
     tsu_default => "tsu-default",
 }

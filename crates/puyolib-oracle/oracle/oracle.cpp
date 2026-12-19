@@ -9,9 +9,11 @@
 // Puyolib functions to see which Seat sends a message and where the v32
 // floats could disagree with Build 31's x87 ones. Nothing here is shipped.
 //
-// Usage: oracle [--seed N] [--cpu-seed N] [--ticks N] [--ids A,B]
-//               [--characters A,B] [--colors N] [--target-point N]
-//               [--margin-time N] [--required-chain N] [--puyo-to-clear N]
+// Usage: oracle [--rule-set tsu|fever|fever15] [--seed N] [--cpu-seed N]
+//               [--ticks N] [--ids A,B] [--characters A,B] [--colors N]
+//               [--target-point N] [--margin-time N] [--required-chain N]
+//               [--puyo-to-clear N] [--fever-power N]
+//               [--initial-fever-count N]
 
 // Every standard header Puyolib uses comes first, so the access trick below
 // only reaches Puyolib's own classes.
@@ -46,6 +48,7 @@
 #include "Puyolib/Game.h"
 #include "Puyolib/OtherObjects.h"
 #include "Puyolib/Player.h"
+#include "Puyolib/RNG/LegacyPuyoRng.h"
 #include "Puyolib/RNG/MersenneTwister.h"
 #undef private
 #undef protected
@@ -217,8 +220,9 @@ void __wrap__ZN4ppvs9ChainWord6showAtEffi(ChainWord* w, float x, float y, int n)
 			continue;
 		const int div = g_game->m_players.size() > 1 ? std::max(2, p->m_divider) : 2;
 		const int units = p->m_currentScore / p->m_targetPoint;
-		const int v32 = static_cast<int>(static_cast<float>(units) * 1.f * 3.f / static_cast<float>(div + 1));
-		const int x87 = static_cast<int>(static_cast<double>(units) * 1.0 * 3.0 / static_cast<double>(div + 1));
+		const float power = p->m_feverMode ? g_game->m_currentRuleSet->m_feverPower : 1.f;
+		const int v32 = static_cast<int>(static_cast<float>(units) * power * 3.f / static_cast<float>(div + 1));
+		const int x87 = static_cast<int>(static_cast<double>(units) * static_cast<double>(power) * 3.0 / static_cast<double>(div + 1));
 		if (v32 != x87) {
 			g_x87.emplace_back(static_cast<int>(i), "attack v32=" + std::to_string(v32) + " x87=" + std::to_string(x87));
 		}
@@ -226,22 +230,34 @@ void __wrap__ZN4ppvs9ChainWord6showAtEffi(ChainWord* w, float x, float y, int n)
 	__real__ZN4ppvs9ChainWord6showAtEffi(w, x, y, n);
 }
 
-// The garbage column draw, `int(n * genrand_real1())`. Build 31's x87 code
-// gives one less when `y * n` is an exact multiple of 2^32 - 1 (y > 0).
+// Every Mersenne Twister draw, `int(n * genrand_real1())`: the garbage
+// column bag, and in the Fever Rule Sets the piece, fever chain and fever
+// colour streams. Build 31's x87 code gives one less when `y * n` is an
+// exact multiple of 2^32 - 1 (y > 0). A piece or fever stream draw does not
+// say its `n` here, so every `n` it could use is checked.
 double __real__ZN15MersenneTwister13genrand_real1Ev(MersenneTwister*);
 double __wrap__ZN15MersenneTwister13genrand_real1Ev(MersenneTwister* mt)
 {
 	const double r = __real__ZN15MersenneTwister13genrand_real1Ev(mt);
 	if (g_game == nullptr)
 		return r;
+	const uint64_t y = static_cast<uint64_t>(std::llround(r * 4294967295.0));
+	const auto exact = [y](uint64_t n) { return y > 0 && (y * n) % 4294967295ULL == 0; };
+	const auto owns = [mt](PuyoRng* rng) {
+		auto* legacy = dynamic_cast<LegacyPuyoRng*>(rng);
+		return legacy != nullptr && legacy->m_mt == mt;
+	};
 	for (size_t i = 0; i < g_game->m_players.size(); i++) {
 		Player* p = g_game->m_players[i];
-		if (p->m_rngNuisanceDrop != mt)
-			continue;
-		const uint64_t y = static_cast<uint64_t>(std::llround(r * 4294967295.0));
-		const uint64_t n = p->m_nuisanceList.empty() ? 6 : p->m_nuisanceList.size();
-		if (y > 0 && (y * n) % 4294967295ULL == 0) {
-			g_x87.emplace_back(static_cast<int>(i), "nuisance y=" + std::to_string(y) + " n=" + std::to_string(n));
+		if (p->m_rngNuisanceDrop == mt) {
+			const uint64_t n = p->m_nuisanceList.empty() ? 6 : p->m_nuisanceList.size();
+			if (exact(n))
+				g_x87.emplace_back(static_cast<int>(i), "nuisance y=" + std::to_string(y) + " n=" + std::to_string(n));
+		} else if (owns(p->m_rngNextList) || owns(p->m_rngFeverChain) || owns(p->m_rngFeverColor)) {
+			for (const uint64_t n : { 3, 4, 5, 12 }) {
+				if (exact(n))
+					g_x87.emplace_back(static_cast<int>(i), "stream y=" + std::to_string(y) + " n=" + std::to_string(n));
+			}
 		}
 	}
 	return r;
@@ -316,6 +332,8 @@ int loseWin(Player* p)
 	return static_cast<int>(p->m_loseWin);
 }
 
+bool g_fever = false;
+
 std::string seatState(Player* p)
 {
 	std::ostringstream o;
@@ -325,12 +343,24 @@ std::string seatState(Player* p)
 	  << ",\"score\":" << p->m_scoreVal
 	  << ",\"cq\":" << p->m_normalGarbage.cq
 	  << ",\"gq\":" << p->m_normalGarbage.gq
-	  << ",\"lose_win\":" << loseWin(p)
-	  << "}";
+	  << ",\"lose_win\":" << loseWin(p);
+	// The Fever Rule Sets' own state: fever mode, the gauge (`realCount`,
+	// what offsets have earned), the fever chain length and the fever
+	// garbage tray. The fever seconds are left out: they change every Tick
+	// of a fever, and `fe` already tells when they ran out.
+	if (g_fever) {
+		o << ",\"fever\":" << (p->m_feverMode ? 1 : 0)
+		  << ",\"fever_count\":" << p->m_feverGauge.getCount()
+		  << ",\"fever_chain\":" << p->m_currentFeverChainAmount
+		  << ",\"fever_cq\":" << p->m_feverGarbage.cq
+		  << ",\"fever_gq\":" << p->m_feverGarbage.gq;
+	}
+	o << "}";
 	return o.str();
 }
 
 struct Options {
+	std::string ruleSet = "tsu";
 	unsigned seed = 1;
 	unsigned cpuSeed = 1;
 	int ticks = 20000;
@@ -341,6 +371,8 @@ struct Options {
 	int marginTime = 192;
 	int requiredChain = 0;
 	int puyoToClear = 4;
+	int feverPower = 100;
+	int initialFeverCount = 0;
 };
 
 std::vector<int> intList(const char* s)
@@ -359,7 +391,9 @@ Options parse(int argc, char** argv)
 	for (int i = 1; i + 1 < argc; i += 2) {
 		const std::string k = argv[i];
 		const char* v = argv[i + 1];
-		if (k == "--seed")
+		if (k == "--rule-set")
+			o.ruleSet = v;
+		else if (k == "--seed")
 			o.seed = static_cast<unsigned>(std::stoul(v));
 		else if (k == "--cpu-seed")
 			o.cpuSeed = static_cast<unsigned>(std::stoul(v));
@@ -381,10 +415,18 @@ Options parse(int argc, char** argv)
 			o.requiredChain = std::stoi(v);
 		else if (k == "--puyo-to-clear")
 			o.puyoToClear = std::stoi(v);
+		else if (k == "--fever-power")
+			o.feverPower = std::stoi(v);
+		else if (k == "--initial-fever-count")
+			o.initialFeverCount = std::stoi(v);
 		else {
 			std::fprintf(stderr, "unknown option %s\n", k.c_str());
 			std::exit(2);
 		}
+	}
+	if (o.ruleSet != "tsu" && o.ruleSet != "fever" && o.ruleSet != "fever15") {
+		std::fprintf(stderr, "--rule-set is tsu, fever or fever15\n");
+		std::exit(2);
 	}
 	if (o.ids.size() != 2 || o.characters.size() != 2) {
 		std::fprintf(stderr, "--ids and --characters take two values\n");
@@ -409,13 +451,18 @@ int main(int argc, char** argv)
 	std::fflush(stdout);
 	dup2(fileno(stderr), fileno(stdout));
 
-	RuleSetInfo rules(Rules::TSU_ONLINE);
+	g_fever = opt.ruleSet != "tsu";
+	RuleSetInfo rules(opt.ruleSet == "fever" ? Rules::FEVER_ONLINE
+			: opt.ruleSet == "fever15"     ? Rules::FEVER15_ONLINE
+										   : Rules::TSU_ONLINE);
 	rules.numPlayers = 2;
 	rules.colors = opt.colors;
 	rules.targetPoint = opt.targetPoint;
 	rules.marginTime = opt.marginTime;
 	rules.requiredChain = opt.requiredChain;
 	rules.puyoToClear = opt.puyoToClear;
+	rules.feverPower = opt.feverPower;
+	rules.initialFeverCount = opt.initialFeverCount;
 
 	auto* settings = new GameSettings(rules);
 	settings->numPlayers = 2;
@@ -461,11 +508,19 @@ int main(int argc, char** argv)
 	game->m_currentGameStatus = GameStatus::PLAYING;
 	game->resetPlayers();
 
+	// The Fever options only appear in Fever traces, so the Tsu traces stay
+	// as they were.
+	std::string feverOptions;
+	if (g_fever) {
+		feverOptions = ",\"fever_power\":" + std::to_string(opt.feverPower)
+			+ ",\"initial_fever_count\":" + std::to_string(opt.initialFeverCount);
+	}
 	std::fprintf(trace,
-		"{\"oracle\":\"puyolib\",\"legacy_commit\":\"%s\",\"rule_set\":\"tsu\",\"seed\":%u,\"cpu_seed\":%u,"
-		"\"options\":{\"target_point\":%d,\"margin_time\":%d,\"required_chain\":%d,\"puyo_to_clear\":%d},"
+		"{\"oracle\":\"puyolib\",\"legacy_commit\":\"%s\",\"rule_set\":\"%s\",\"seed\":%u,\"cpu_seed\":%u,"
+		"\"options\":{\"target_point\":%d,\"margin_time\":%d,\"required_chain\":%d,\"puyo_to_clear\":%d%s},"
 		"\"seats\":[{\"character\":%d,\"colors\":%d,\"peer_id\":%u},{\"character\":%d,\"colors\":%d,\"peer_id\":%u}]}\n",
-		LEGACY_COMMIT, opt.seed, opt.cpuSeed, opt.targetPoint, opt.marginTime, opt.requiredChain, opt.puyoToClear,
+		LEGACY_COMMIT, opt.ruleSet.c_str(), opt.seed, opt.cpuSeed, opt.targetPoint, opt.marginTime, opt.requiredChain,
+		opt.puyoToClear, feverOptions.c_str(),
 		opt.characters[0], game->m_players[0]->m_colors, opt.ids[0],
 		opt.characters[1], game->m_players[1]->m_colors, opt.ids[1]);
 
@@ -511,12 +566,13 @@ int main(int argc, char** argv)
 
 		std::vector<std::string> now { seatState(game->m_players[0]), seatState(game->m_players[1]) };
 		std::vector<std::pair<int, std::string>> out;
-		// What a Remote Seat re-simulates from; `m` and `q` only move the
-		// piece on screen.
+		// What a Remote Seat re-simulates from. In Tsu `m` and `q` only move
+		// the piece on screen; in the Fever Rule Sets the last `m` of a turn
+		// also turns a quadruplet, whose colours its `p` cannot place alone.
 		for (auto& m : g_out) {
 			const std::string& s = m.second;
 			if (s.rfind("p|", 0) == 0 || s.rfind("g|", 0) == 0 || s == "n" || s == "l"
-				|| s == "fe" || s == "fc" || s == "fo")
+				|| s == "fe" || s == "fc" || s == "fo" || (g_fever && s.rfind("m|", 0) == 0))
 				out.push_back(m);
 		}
 		if (now == last && out.empty() && g_x87.empty()) {
