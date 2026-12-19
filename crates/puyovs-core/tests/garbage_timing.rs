@@ -237,3 +237,39 @@ fn garbage_due_less_than_a_round_trip_before_a_g_is_not_in_it() {
         "{late:?}"
     );
 }
+
+fn margins(problems: &[Problem]) -> Vec<Option<u32>> {
+    problems
+        .iter()
+        .map(|p| match p {
+            Problem::Desync {
+                round_trip_margin, ..
+            } => *round_trip_margin,
+            _ => unreachable!(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_desync_says_how_far_the_round_trip_is_from_explaining_it() {
+    // Garbage due 10 Ticks before the `p`, with a round trip of 10: one
+    // more Tick of round trip and it was forgiven; 12 Ticks, three more.
+    let n_at = |after| margins(&watched_n_after_garbage_came_due(10, after).drop_desyncs());
+    assert_eq!(n_at(10), [Some(1)]);
+    assert_eq!(n_at(12), [Some(3)]);
+    // The same for the garbage left out of a `g`.
+    let g_at = |after| margins(&watched_g_after_more_came_due(after).drop_desyncs());
+    assert_eq!(g_at(10), [Some(1)]);
+    assert_eq!(g_at(13), [Some(4)]);
+}
+
+#[test]
+fn a_desync_no_round_trip_explains_has_no_margin() {
+    // The peer dropped 4 when 2 was all that was ever due.
+    let mut w = Watched::new(10);
+    w.seat_1_pops_six_reds();
+    w.after_seat_0_due(30);
+    w.tick_with(vec![(0, remote_place(GREEN, (5, 0), (5, 1)))]);
+    w.drop_message(0, GameMessage::Garbage { amount: 4 });
+    assert_eq!(margins(&w.drop_desyncs()), [None]);
+}

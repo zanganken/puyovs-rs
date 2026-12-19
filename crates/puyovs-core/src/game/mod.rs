@@ -386,6 +386,13 @@ pub enum Problem {
     Desync {
         received: GameMessage,
         computed: GameMessage,
+        /// For a `g` or `n`: by how many Ticks the measured round trip to
+        /// the peer would have to be off for `received` to be right, when
+        /// some change of it would do. Whether garbage was forgiven, and
+        /// how much of it the peer had seen come due, hang on when it came
+        /// due on the peer's client, which this client only knows to within
+        /// a round trip. `None` for anything else.
+        round_trip_margin: Option<u32>,
     },
     /// The text is not a valid message. It is queued and read the way
     /// Legacy reads it.
