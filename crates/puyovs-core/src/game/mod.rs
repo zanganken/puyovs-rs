@@ -9,6 +9,7 @@ mod piece;
 mod rng;
 mod rules;
 mod seat;
+mod snapshot;
 #[rustfmt::skip]
 pub mod tables;
 
@@ -16,6 +17,7 @@ use std::ops::BitOr;
 use std::time::Duration;
 
 pub use rules::{RoomOptions, RuleSetKind};
+pub use snapshot::SnapshotError;
 
 use crate::message::{GameMessage, MessageError};
 use rules::Rules;
@@ -389,6 +391,9 @@ impl TickOutput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
     rules: Rules,
+    /// What the Match was set up with; the seed is the one `spectate|`
+    /// sends, and a rebuilt Seat takes the one its snapshot carries.
+    setup: MatchSetup,
     tick: u32,
     seats: Vec<Seat>,
     /// Legacy `Game::m_stopChaining`, the three-turn confirm stall.
@@ -405,6 +410,7 @@ impl Match {
             .collect();
         Self {
             rules,
+            setup,
             tick: 0,
             seats,
             stop_chaining: false,
@@ -585,6 +591,12 @@ impl SeatView<'_> {
     /// Messages queued for this Remote Seat and not yet used.
     pub fn queued_messages(&self) -> usize {
         self.s.inbox.queue.len()
+    }
+
+    /// Rebuilt from a `spectate|` snapshot (see [`Match::rebuild_seat`]),
+    /// so only roughly right, until its next placement or garbage message.
+    pub fn catching_up(&self) -> bool {
+        self.s.catching_up
     }
 }
 

@@ -1,0 +1,271 @@
+//! Legacy's `spectate|` snapshot of one Seat, in both directions: written
+//! exactly as Legacy writes it, and read back into a best-effort Seat.
+
+use std::fmt;
+
+use super::field::Field;
+use super::seat::{LoseWin, Seat};
+use super::{BOARD_HEIGHT, BOARD_WIDTH, Color, Driver, Match, Phase, PuyoKind, SeatSetup};
+use crate::message::SpectateState;
+
+/// Tsu's `m_currentFeverChainAmount`, which Legacy starts at 5 whatever the
+/// Rule Set.
+const FEVER_CHAIN_START: i32 = 5;
+
+/// Bounds for a rebuilt Seat's counters, far past anything a real Match
+/// reaches, so that no later arithmetic on them can overflow.
+const MAX_CHAIN: i32 = 99;
+const MAX_GARBAGE: i32 = 1 << 20;
+const MAX_MARGIN_TIMER: i32 = 1 << 30;
+
+impl Match {
+    /// Legacy Rule `spectate-snapshot-format`: the `spectate|` snapshot of
+    /// Seat `seat`, which a player sends a peer that joins the Room
+    /// (`Game::sendUpdate`). Its text, through
+    /// [`GameMessage::Spectate`](crate::message::GameMessage::Spectate), is
+    /// Legacy's byte for byte: 15 fields, the normal garbage queue but no
+    /// fever one, although Legacy's reader expects 16 (`Player::getUpdate`
+    /// reads the predicted chain as the fever garbage queue, the all clear
+    /// flag as the predicted chain, and leaves the all clear unset). A board
+    /// is one digit per cell from the bottom row up (0 empty, colour + 1,
+    /// 6 nuisance) with trailing empty cells trimmed, except that an empty
+    /// board keeps all 90. `None` when there is no such Seat.
+    pub fn snapshot(&self, seat: usize) -> Option<SpectateState> {
+        let s = self.seats.get(seat)?;
+        Some(SpectateState {
+            phase: legacy_phase(s.phase),
+            field: field_string(&s.field),
+            fever_mode: 0,
+            fever_field: field_string(&Field::new()),
+            fever_count: 0,
+            seed: self.setup.seed as i32,
+            fever_rng_called: 0,
+            turns: s.turns as i32,
+            colors: i32::from(s.colors),
+            margin_timer: s.margin_timer,
+            chain: s.chain as i32,
+            current_fever_chain: FEVER_CHAIN_START,
+            normal_garbage_queue: s.garbage.gq,
+            predicted_chain: s.predicted_chain as i32,
+            all_clear: i32::from(s.all_clear),
+        })
+    }
+}
+
+/// Why a snapshot could not be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotError {
+    /// The Match has no such Seat.
+    NoSuchSeat,
+    /// Only a Remote Seat is rebuilt; this client plays the others.
+    NotRemote,
+}
+
+impl fmt::Display for SnapshotError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchSeat => write!(f, "no such Seat"),
+            Self::NotRemote => write!(f, "not a Remote Seat"),
+        }
+    }
+}
+
+impl std::error::Error for SnapshotError {}
+
+impl Match {
+    /// Rebuilds Remote Seat `seat` from the `spectate|` snapshot its peer
+    /// sent, on a best-effort basis, as a Spectator joining a Legacy-only
+    /// Match does (`Player::getUpdate`).
+    ///
+    /// The fields are read in the order Legacy writes them (not the order
+    /// its reader expects). The pieces are dealt again from the snapshot's
+    /// seed, one pair per turn as the Seat itself deals them, so the coming
+    /// pieces are exact. The board, turns, margin timer, chain, garbage due
+    /// and all clear are the snapshot's; the score, garbage in flight and
+    /// the falling piece are not in it. The Seat resumes where the snapshot
+    /// leaves it: steering, mid-chain, or waiting for its garbage message.
+    ///
+    /// The Seat shows as [catching up](super::SeatView::catching_up) until
+    /// its next placement or garbage message. Out-of-range values are
+    /// clamped or ignored; no snapshot makes this panic.
+    pub fn rebuild_seat(
+        &mut self,
+        seat: usize,
+        snapshot: &SpectateState,
+    ) -> Result<(), SnapshotError> {
+        let setup = self
+            .setup
+            .seats
+            .get(seat)
+            .ok_or(SnapshotError::NoSuchSeat)?;
+        if setup.driver != Driver::Remote {
+            return Err(SnapshotError::NotRemote);
+        }
+        let seed = snapshot.seed as u32;
+        let setup = SeatSetup {
+            colors: snapshot.colors.clamp(3, 5) as u8,
+            ..setup.clone()
+        };
+        let mut s = Seat::new(&self.rules, seed, &setup);
+        let turns = snapshot.turns.max(0) as u32;
+        let resume = Resume::from_legacy(snapshot.phase);
+        // The pieces already dealt: one per turn, plus the one in hand.
+        let dealt = match resume {
+            Resume::Steering => turns + 1,
+            Resume::Locked => turns.max(1),
+            _ => turns,
+        };
+        for _ in 0..cycle(dealt) {
+            s.prepare(&self.rules);
+        }
+        s.field = field_from_string(&snapshot.field);
+        s.turns = match resume {
+            // The piece locked, but its `p` is still to come and counts it.
+            Resume::Locked => turns.saturating_sub(1),
+            _ => turns,
+        };
+        s.phase = match resume {
+            Resume::As(phase) => phase,
+            Resume::Steering | Resume::Locked => Phase::Move,
+            Resume::Chain => Phase::FallPuyo,
+            Resume::Lost => {
+                s.lose_win = LoseWin::Lost;
+                Phase::LoseDrop
+            }
+            Resume::Won => {
+                s.lose_win = LoseWin::Win;
+                Phase::WinIdle
+            }
+        };
+        s.margin_timer = snapshot
+            .margin_timer
+            .clamp(-MAX_MARGIN_TIMER, MAX_MARGIN_TIMER);
+        s.chain = snapshot.chain.clamp(0, MAX_CHAIN) as u32;
+        s.predicted_chain = snapshot.predicted_chain.clamp(0, MAX_CHAIN) as u32;
+        s.all_clear = snapshot.all_clear != 0;
+        s.garbage.gq = snapshot
+            .normal_garbage_queue
+            .clamp(-MAX_GARBAGE, MAX_GARBAGE);
+        s.inbox = std::mem::take(&mut self.seats[seat].inbox);
+        s.catching_up = true;
+        s.score_unknown = true;
+        self.seats[seat] = s;
+        self.setup.seed = seed;
+        Ok(())
+    }
+}
+
+/// Where a rebuilt Seat picks up, from the Phase its peer was in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resume {
+    /// In that Phase, as it is.
+    As(Phase),
+    /// Steering a piece: its `p` is the next message.
+    Steering,
+    /// The piece locked but its `p` is not sent yet: steering, as far as a
+    /// Remote Seat can tell.
+    Locked,
+    /// Mid-chain: the board falls and the chain goes on from it.
+    Chain,
+    Lost,
+    Won,
+}
+
+impl Resume {
+    fn from_legacy(phase: i32) -> Self {
+        match phase {
+            -2 => Self::As(Phase::PickColors),
+            -1 => Self::As(Phase::Idle),
+            0 => Self::As(Phase::GetReady),
+            10 => Self::Steering,
+            20 => Self::Locked,
+            21 | 22 | 30 | 32 | 33 | 40 => Self::Chain,
+            // `g` or `n` is still to come.
+            41 | 45 => Self::As(Phase::WaitGarbage),
+            // Garbage already dropped: it falls, then the next piece.
+            42 | 43 | 46 => Self::As(Phase::FallGarbage),
+            60 | 62 => Self::Lost,
+            61 => Self::Won,
+            // PREPARE, and anything Tsu never sends: wait for the next piece.
+            _ => Self::As(Phase::Prepare),
+        }
+    }
+}
+
+/// Dealing a pair draws twice from a 256-entry pool, so the coming pieces
+/// repeat every 128 pairs once the first two (always 3 colours) are gone.
+fn cycle(dealt: u32) -> u32 {
+    if dealt < 2 {
+        dealt
+    } else {
+        2 + (dealt - 2) % 128
+    }
+}
+
+/// `Field::setFieldFromString`: one digit per cell from the bottom row up;
+/// 1-5 a colour, 6 nuisance, anything else empty. Each puyo drops to the
+/// lowest free cell below it. Cells past the board are ignored.
+fn field_from_string(text: &str) -> Field {
+    let mut field = Field::new();
+    for (i, c) in text.bytes().take(BOARD_WIDTH * BOARD_HEIGHT).enumerate() {
+        let kind = match c {
+            b'1' => PuyoKind::Color(Color::Red),
+            b'2' => PuyoKind::Color(Color::Green),
+            b'3' => PuyoKind::Color(Color::Blue),
+            b'4' => PuyoKind::Color(Color::Yellow),
+            b'5' => PuyoKind::Color(Color::Purple),
+            b'6' => PuyoKind::Nuisance,
+            _ => continue,
+        };
+        let (x, y) = ((i % BOARD_WIDTH) as i32, (i / BOARD_WIDTH) as i32);
+        field.add(x, y, kind);
+    }
+    field.drop_puyos();
+    field
+}
+
+/// `Field::getFieldString`. Its trim looks for the last non-zero digit and
+/// keeps everything when it finds none.
+fn field_string(field: &Field) -> String {
+    let mut out = String::with_capacity(BOARD_WIDTH * BOARD_HEIGHT);
+    for y in 0..BOARD_HEIGHT as i32 {
+        for x in 0..BOARD_WIDTH as i32 {
+            out.push(match field.get(x, y).map(|p| p.kind) {
+                None => '0',
+                Some(PuyoKind::Color(c)) => char::from(b'1' + c as u8),
+                Some(PuyoKind::Nuisance) => '6',
+            });
+        }
+    }
+    let kept = out.trim_end_matches('0').len();
+    if kept > 0 {
+        out.truncate(kept);
+    }
+    out
+}
+
+/// Legacy's number for a Phase (`RuleSet.h`).
+fn legacy_phase(p: Phase) -> i32 {
+    match p {
+        Phase::PickColors => -2,
+        Phase::Idle => -1,
+        Phase::GetReady => 0,
+        Phase::Prepare => 1,
+        Phase::Move => 10,
+        Phase::CreatePuyo => 20,
+        Phase::DropPuyo => 21,
+        Phase::FallPuyo => 22,
+        Phase::SearchChain => 30,
+        Phase::DestroyPuyo => 32,
+        Phase::Garbage => 33,
+        Phase::CheckAllClear => 40,
+        Phase::DropGarbage => 41,
+        Phase::FallGarbage => 42,
+        Phase::CheckLoser => 43,
+        Phase::WaitGarbage => 45,
+        Phase::WaitConfirmGarbage => 46,
+        Phase::LoseDrop => 60,
+        Phase::WinIdle => 61,
+        Phase::WaitLose => 62,
+    }
+}
