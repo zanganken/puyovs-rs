@@ -26,6 +26,7 @@ const UNUSED: (i32, i32) = (-10, -10);
 /// 0 when released. A count of 1 is a press.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Controls {
+    pub(crate) up: i32,
     pub(crate) down: i32,
     pub(crate) left: i32,
     pub(crate) right: i32,
@@ -39,6 +40,7 @@ impl Controls {
         fn count(c: &mut i32, on: bool) {
             *c = if on { *c + 1 } else { 0 };
         }
+        count(&mut self.up, held.contains(Buttons::UP));
         count(&mut self.down, held.contains(Buttons::DOWN));
         count(&mut self.left, held.contains(Buttons::LEFT));
         count(&mut self.right, held.contains(Buttons::RIGHT));
@@ -78,6 +80,8 @@ pub(crate) struct MoveResult {
     pub(crate) drop_points: i32,
     /// The piece locked: end the MOVE Phase.
     pub(crate) locked: bool,
+    /// The piece was quick-dropped from these two cells.
+    pub(crate) quick_dropped: Option<[(i32, i32); 2]>,
 }
 
 impl Piece {
@@ -148,10 +152,20 @@ impl Piece {
 
     /// `MovePuyo::move` for a Local Seat: runs every Tick, steering only in
     /// the MOVE Phase.
-    pub(crate) fn tick(&mut self, field: &Field, ctl: &mut Controls, moving: bool) -> MoveResult {
+    pub(crate) fn tick(
+        &mut self,
+        field: &Field,
+        ctl: &mut Controls,
+        moving: bool,
+        quick_drop: bool,
+    ) -> MoveResult {
         let mut drop_points = 0;
+        let mut quick_dropped = None;
         if moving {
             self.shift(field, ctl);
+            if quick_drop && ctl.up == 1 {
+                quick_dropped = Some(self.quick_drop(field));
+            }
             drop_points = self.fall(field, ctl);
         }
         if ctl.down == 0 || !moving {
@@ -178,7 +192,28 @@ impl Piece {
         MoveResult {
             drop_points,
             locked,
+            quick_dropped,
         }
+    }
+
+    /// Legacy Rule `quick-drop`: with the room option on, pressing Up drops
+    /// the piece straight to the floor, scoring nothing, and locks it this
+    /// Tick. All four of Legacy's cells fall, so a doublet's unused cells
+    /// leave (-10, -10) and go below it in its `p`
+    /// (`MovePuyo::setSpriteY`). Returns the cells it fell from, for `q`.
+    fn quick_drop(&mut self, field: &Field) -> [(i32, i32); 2] {
+        self.set_rotation();
+        let from = [self.pos[0], self.pos[1]];
+        self.drop_counter = 100;
+        self.hold_counter = 1;
+        for _ in 0..super::BOARD_HEIGHT {
+            if !self.touching(field, 0, -1) {
+                for p in &mut self.pos {
+                    p.1 -= 1;
+                }
+            }
+        }
+        from
     }
 
     /// Legacy Rule `das`: a direction moves on the Tick it is pressed, then

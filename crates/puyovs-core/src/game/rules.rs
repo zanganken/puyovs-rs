@@ -11,8 +11,9 @@ pub enum RuleSetKind {
     Tsu,
 }
 
-/// Room options that adjust a Rule Set. The defaults are Legacy's
-/// (`RuleSetInfo::setRules` for Tsu).
+/// Room options that adjust a Rule Set, as typed values. The defaults are
+/// Legacy's (`GameSettings`, `RuleSetInfo::setRules` for Tsu). The Room
+/// description string they travel in is read and written outside the core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomOptions {
     /// Score per garbage puyo sent.
@@ -23,6 +24,12 @@ pub struct RoomOptions {
     pub required_chain: i32,
     /// Group size that pops.
     pub puyo_to_clear: i32,
+    /// Pressing Up drops the piece straight down and locks it.
+    pub quick_drop: bool,
+    /// How many colours each Seat plays with.
+    pub colour_count: ColourCount,
+    /// Fever attack power, in percent. Only the Fever Rule Sets read it.
+    pub fever_power: i32,
 }
 
 impl Default for RoomOptions {
@@ -32,8 +39,24 @@ impl Default for RoomOptions {
             margin_time: 192,
             required_chain: 0,
             puyo_to_clear: 4,
+            quick_drop: false,
+            colour_count: ColourCount::PlayersChoose,
+            fever_power: 100,
         }
     }
+}
+
+/// The Room's colours option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColourCount {
+    /// Each player picks before the Match, possibly with a handicap; the
+    /// choice arrives in [`SeatSetup`](super::SeatSetup).
+    PlayersChoose,
+    /// Every Seat plays with this many colours, whatever its
+    /// [`SeatSetup`](super::SeatSetup) says, and nobody gets a handicap.
+    /// Outside 3-5 it means [`PlayersChoose`](Self::PlayersChoose), as in
+    /// Legacy.
+    Fixed(u8),
 }
 
 /// Everything a Seat needs to know about the rules, resolved once.
@@ -45,6 +68,12 @@ pub(crate) struct Rules {
     pub(crate) margin_time: i32,
     pub(crate) required_chain: i32,
     pub(crate) puyo_to_clear: i32,
+    pub(crate) quick_drop: bool,
+    /// Every Seat's colours, when the Room fixes them.
+    pub(crate) fixed_colors: Option<u8>,
+    /// Fever attack power in percent (`m_feverPower`, 1.0 unless the Room
+    /// sets a positive value).
+    pub(crate) fever_power: i32,
     /// Puyos above a gap fall one after another (`m_delayedFall`).
     pub(crate) delayed_fall: bool,
     /// Soft drop points join the next chain's attack (`m_addDropBonus`).
@@ -76,6 +105,16 @@ impl Rules {
                     options.puyo_to_clear
                 } else {
                     4
+                },
+                quick_drop: options.quick_drop,
+                fixed_colors: match options.colour_count {
+                    ColourCount::Fixed(n @ 3..=5) => Some(n),
+                    _ => None,
+                },
+                fever_power: if options.fever_power > 0 {
+                    options.fever_power
+                } else {
+                    100
                 },
                 delayed_fall: false,
                 add_drop_bonus: true,

@@ -10,11 +10,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::game::{
-    Buttons, Driver, Match, MatchSetup, MatchView, RoomOptions, RuleSetKind, SeatSetup, TickInput,
-    TickOutput,
+    Buttons, ColourCount, Driver, Match, MatchSetup, MatchView, RoomOptions, RuleSetKind,
+    SeatSetup, TickInput, TickOutput,
 };
 use crate::message::GameMessage;
-use crate::rvs::{ControllerEdge, Replay};
+use crate::rvs::{ControllerEdge, PlayerRecord, Replay};
 
 /// Ticks between cached `Match` clones.
 const CACHE_EVERY: u32 = 600;
@@ -73,12 +73,20 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
                 ONLINE => Driver::Remote,
                 _ => return Err(Unsupported::Seat(i)),
             };
-            Ok(SeatSetup {
+            let seat = SeatSetup {
                 character: p.character,
                 colors: p.colors,
+                handicap: 0,
                 peer_id: p.online_id as u32,
                 driver,
                 active: true,
+            };
+            // The colour pick is made before the first Tick; Legacy's
+            // replay feed skips the `c|` it was recorded with, so it is
+            // read here instead.
+            Ok(match picked_colours(p) {
+                Some(index) => seat.pick_colours(index),
+                None => seat,
             })
         })
         .collect::<Result<_, _>>()?;
@@ -89,9 +97,22 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
             margin_time: r.margin_time,
             required_chain: r.required_chain,
             puyo_to_clear: r.puyo_to_clear,
+            quick_drop: r.quick_drop != 0,
+            // The header has no colours option: each Seat's own colours
+            // stand.
+            colour_count: ColourCount::PlayersChoose,
+            fever_power: r.fever_power,
         },
         seed: replay.seed,
         seats,
+    })
+}
+
+/// The last colour pick recorded for a Seat played on another client.
+fn picked_colours(p: &PlayerRecord) -> Option<i32> {
+    p.messages.iter().rev().find_map(|m| match m.message {
+        GameMessage::ColourSelect { index } => Some(index),
+        _ => None,
     })
 }
 
