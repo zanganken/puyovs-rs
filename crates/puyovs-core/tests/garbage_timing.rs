@@ -22,6 +22,8 @@ struct Watched {
     round_trip: i32,
     acks_due: Vec<(u32, usize)>,
     log: Vec<TickOutput>,
+    /// Both Seats' game state after each Tick.
+    states: Vec<String>,
 }
 
 impl Watched {
@@ -36,6 +38,7 @@ impl Watched {
             round_trip,
             acks_due: Vec::new(),
             log: Vec::new(),
+            states: Vec::new(),
         };
         w.until(|m| (0..2).all(|s| m.view().seat(s).phase() == Phase::WaitGarbage));
         w.drop_message(0, GameMessage::NoGarbage);
@@ -68,6 +71,7 @@ impl Watched {
             }
         }
         self.log.push(out);
+        self.states.push(game_state(&self.m));
         t
     }
 
@@ -202,7 +206,11 @@ fn a_d_that_arrives_before_its_drop_is_a_negative_round_trip() {
 /// long after (not forgiven), then 3 more while it waits to drop. Its `g|2`
 /// arrives `after` Ticks after the 3 came due.
 fn watched_g_after_more_came_due(after: u32) -> Watched {
-    let mut w = Watched::new(10);
+    watched_g_with_round_trip(10, after)
+}
+
+fn watched_g_with_round_trip(round_trip: i32, after: u32) -> Watched {
+    let mut w = Watched::new(round_trip);
     w.seat_1_pops_six_reds();
     w.after_seat_0_due(30);
     w.tick_with(vec![(0, remote_place(GREEN, (5, 0), (5, 1)))]);
@@ -272,4 +280,67 @@ fn a_desync_no_round_trip_explains_has_no_margin() {
     w.tick_with(vec![(0, remote_place(GREEN, (5, 0), (5, 1)))]);
     w.drop_message(0, GameMessage::Garbage { amount: 4 });
     assert_eq!(margins(&w.drop_desyncs()), [None]);
+}
+
+/// Every Seat's Phase, board, piece, next pairs, score, garbage and result.
+fn game_state(m: &Match) -> String {
+    let v = m.view();
+    (0..v.seat_count())
+        .map(|i| {
+            let s = v.seat(i);
+            let cells: Vec<_> = (0..6)
+                .flat_map(|x| (0..14).map(move |y| (x, y)))
+                .map(|(x, y)| s.cell(x, y))
+                .collect();
+            format!(
+                "{:?} {:?} {:?} {:?} {} {:?} {} {} {} {} {:?}",
+                s.phase(),
+                cells,
+                s.piece(),
+                s.next_pairs(),
+                s.score(),
+                s.garbage(),
+                s.turns(),
+                s.chain(),
+                s.won(),
+                s.lost(),
+                s.queued_messages(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn the_round_trip_changes_only_the_desync_check_never_the_game() {
+    // The same messages at the same Ticks, with `d` at once, soon or late:
+    // the round trip moves the desyncs, and nothing else. Seat 0's `g|2`
+    // comes 5 Ticks after 3 more came due, and its `p` came 30 Ticks after
+    // the first 2 did.
+    let runs: Vec<Watched> = [0, 10, 40]
+        .into_iter()
+        .map(|rtt| watched_g_with_round_trip(rtt, 5))
+        .collect();
+    let computed: Vec<_> = runs
+        .iter()
+        .map(|w| match w.drop_desyncs().as_slice() {
+            [] => None,
+            [Problem::Desync { computed, .. }] => Some(computed.clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        computed,
+        [
+            Some(GameMessage::Garbage { amount: 5 }),
+            None,
+            Some(GameMessage::NoGarbage)
+        ]
+    );
+    for w in &runs[1..] {
+        assert_eq!(w.states.len(), runs[0].states.len());
+        for (t, (a, b)) in w.states.iter().zip(&runs[0].states).enumerate() {
+            assert_eq!(a, b, "Tick {t}");
+        }
+    }
 }
