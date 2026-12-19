@@ -2,6 +2,9 @@ name: CI
 
 on:
   push:
+    # Implementer branches are tested through a PR into the integration branch,
+    # which can restore its cache; a push run on them would build cold.
+    branches: [main, 'spec/**']
     paths-ignore: ['**/*.md', 'docs/**', '.agents/**', '.claude/**', 'skills-lock.json', 'tools/**', 'NOTICE']
   pull_request:
     paths-ignore: ['**/*.md', 'docs/**', '.agents/**', '.claude/**', 'skills-lock.json', 'tools/**', 'NOTICE']
