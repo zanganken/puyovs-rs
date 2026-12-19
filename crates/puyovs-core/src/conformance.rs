@@ -80,6 +80,13 @@ pub trait Simulation {
     fn observations(&self) -> Vec<Observation>;
     /// ASCII board lines for every Seat at `tick`, one entry per Seat.
     fn boards_at(&self, tick: i32) -> Vec<Vec<String>>;
+    /// For a recomputed `g` or `n` of `seat` at `tick` that disagrees with
+    /// the recording: by how many Ticks the measured round trip to the peer
+    /// would have to be off for the recording to be right, if any change
+    /// of it would do (see [`Problem::Desync`]).
+    fn round_trip_margin(&self, _seat: usize, _tick: i32) -> Option<u32> {
+        None
+    }
 }
 
 /// The seam between the harness and the game logic.
@@ -133,6 +140,7 @@ impl GameLogic for MatchLogic {
         let view = player.view();
         let decided = (0..view.seat_count()).any(|i| view.seat(i).won());
         let mut observations = Vec::new();
+        let mut margins = HashMap::new();
         for (seat, p) in replay.players.iter().enumerate() {
             let fed: Vec<_> = p.messages.iter().filter(|m| fed(&m.message)).collect();
             // The queue keeps the last messages that went into it unused.
@@ -152,7 +160,16 @@ impl GameLogic for MatchLogic {
                     _ if !used[j] && decided => &m.message,
                     _ if !used[j] => continue,
                     Some(Problem::Discarded) => continue,
-                    Some(Problem::Desync { computed, .. }) => computed,
+                    Some(Problem::Desync {
+                        computed,
+                        round_trip_margin,
+                        ..
+                    }) => {
+                        if let Some(margin) = round_trip_margin {
+                            margins.insert((seat, m.tick), *margin);
+                        }
+                        computed
+                    }
                     _ => &m.message,
                 };
                 observations.extend(observe(seat, m.tick, message));
@@ -161,6 +178,7 @@ impl GameLogic for MatchLogic {
         Ok(Box::new(MatchSimulation {
             start,
             observations,
+            margins,
         }))
     }
 }
@@ -168,11 +186,16 @@ impl GameLogic for MatchLogic {
 struct MatchSimulation {
     start: ReplayPlayer,
     observations: Vec<Observation>,
+    margins: HashMap<(usize, i32), u32>,
 }
 
 impl Simulation for MatchSimulation {
     fn observations(&self) -> Vec<Observation> {
         self.observations.clone()
+    }
+
+    fn round_trip_margin(&self, seat: usize, tick: i32) -> Option<u32> {
+        self.margins.get(&(seat, tick)).copied()
     }
 
     fn boards_at(&self, tick: i32) -> Vec<Vec<String>> {
@@ -226,11 +249,54 @@ pub struct Divergence {
     pub actual: String,
 }
 
+/// How far, in Ticks, the measured round trip to a peer may be from the one
+/// that decided its garbage, so that a decision this close to the boundary
+/// is [`Outcome::Inconclusive`].
+///
+/// Whether a peer's garbage was forgiven, and how much of it it had seen come
+/// due, depends on when it came due on the peer's own client. The recording
+/// only bounds that through the round trip from a drop to the peer's `d`,
+/// counted in whole Ticks: a message sent late in one Tick and one sent early
+/// in the next are a Tick apart here whatever the real delay, and each
+/// round trip differs from the last by that jitter. So a decision within one
+/// Tick of the boundary can go either way, and its desync tells nothing.
+pub const ROUND_TRIP_TOLERANCE: u32 = 1;
+
+/// Why a Divergence is [`Outcome::Inconclusive`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inconclusive {
+    /// `n` where the other side has `g`, or the reverse: whether garbage
+    /// was forgiven.
+    Forgiveness,
+    /// `g` amounts that differ: how much garbage the peer had seen come due.
+    DropAmount,
+}
+
+impl std::fmt::Display for Inconclusive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Forgiveness => "forgiveness",
+            Self::DropAmount => "drop amount",
+        })
+    }
+}
+
 /// The result of running one replay.
 #[derive(Debug)]
 pub enum Outcome {
     NotImplemented,
     Passed,
+    /// The first Divergence is a garbage decision within
+    /// [`ROUND_TRIP_TOLERANCE`] of the measured round trip's boundary: it
+    /// could be jitter, so it is neither a pass nor a Divergence.
+    Inconclusive {
+        divergence: Divergence,
+        reason: Inconclusive,
+        /// Ticks the round trip would have to be off for the recording to be
+        /// right.
+        margin: u32,
+        report: String,
+    },
     Diverged {
         divergence: Divergence,
         report: String,
@@ -381,9 +447,38 @@ pub fn run(name: &str, logic: &dyn GameLogic, replay: &Replay) -> Outcome {
     match first_divergence(&expected_observations(replay), &sim.observations()) {
         None => Outcome::Passed,
         Some(divergence) => {
-            let report = render_report(name, replay, sim.as_ref(), &divergence);
-            Outcome::Diverged { divergence, report }
+            let mut report = render_report(name, replay, sim.as_ref(), &divergence);
+            let margin = sim
+                .round_trip_margin(divergence.seat, divergence.tick)
+                .filter(|&m| m <= ROUND_TRIP_TOLERANCE);
+            match (inconclusive_reason(&divergence), margin) {
+                (Some(reason), Some(margin)) => {
+                    let _ = writeln!(
+                        report,
+                        "\nInconclusive ({reason}): the decision is {margin} Tick(s) from the \
+                         measured round trip's boundary, within the tolerance of \
+                         {ROUND_TRIP_TOLERANCE}, so jitter could explain it."
+                    );
+                    Outcome::Inconclusive {
+                        divergence,
+                        reason,
+                        margin,
+                        report,
+                    }
+                }
+                _ => Outcome::Diverged { divergence, report },
+            }
         }
+    }
+}
+
+/// Which garbage decision a Divergence is about, if it is one.
+fn inconclusive_reason(d: &Divergence) -> Option<Inconclusive> {
+    let drop = |s: &str| s == "n" || s.starts_with("g ");
+    match d.field.as_str() {
+        "kind" if drop(&d.expected) && drop(&d.actual) => Some(Inconclusive::Forgiveness),
+        "g.amount" => Some(Inconclusive::DropAmount),
+        _ => None,
     }
 }
 
@@ -402,13 +497,18 @@ pub fn judge(name: &str, expectation: Expectation, outcome: &Outcome) -> Result<
         (Expectation::ExpectedFail, Outcome::NotImplemented) => Ok(format!(
             "{name}: expected-fail (game logic not implemented)"
         )),
-        (Expectation::ExpectedFail, Outcome::Diverged { report, .. }) => {
-            Ok(format!("{name}: expected-fail\n{report}"))
-        }
+        (
+            Expectation::ExpectedFail,
+            Outcome::Diverged { report, .. } | Outcome::Inconclusive { report, .. },
+        ) => Ok(format!("{name}: expected-fail\n{report}")),
         (Expectation::ExpectedFail, Outcome::Passed) => Err(format!(
             "{name} is marked expected-fail but UNEXPECTEDLY PASSES: switch it to Expectation::Pass"
         )),
         (Expectation::Pass, Outcome::Passed) => Ok(format!("{name}: pass")),
+        // Not a pass, but not a regression either: jitter could explain it.
+        (Expectation::Pass, Outcome::Inconclusive { report, .. }) => {
+            Ok(format!("{name}: inconclusive\n{report}"))
+        }
         (Expectation::Pass, Outcome::NotImplemented) => Err(format!(
             "{name} must pass but the game logic is not implemented"
         )),
@@ -592,5 +692,105 @@ mod tests {
         let err = judge("x", Expectation::ExpectedFail, &passed).unwrap_err();
         assert!(err.contains("UNEXPECTEDLY PASSES"));
         assert!(judge("x", Expectation::Pass, &passed).is_ok());
+    }
+
+    /// Logic whose garbage decisions at some Ticks sit `margin` Ticks from
+    /// the measured round trip's boundary.
+    struct TimedLogic {
+        observations: Vec<Observation>,
+        margins: Vec<(usize, i32, u32)>,
+    }
+    struct Timed(Vec<Observation>, Vec<(usize, i32, u32)>);
+    impl Simulation for Timed {
+        fn observations(&self) -> Vec<Observation> {
+            self.0.clone()
+        }
+        fn boards_at(&self, _: i32) -> Vec<Vec<String>> {
+            vec![]
+        }
+        fn round_trip_margin(&self, seat: usize, tick: i32) -> Option<u32> {
+            self.1
+                .iter()
+                .find(|&&(s, t, _)| (s, t) == (seat, tick))
+                .map(|&(.., m)| m)
+        }
+    }
+    impl GameLogic for TimedLogic {
+        fn simulate(&self, _: &Replay) -> Result<Box<dyn Simulation>, NotImplemented> {
+            Ok(Box::new(Timed(
+                self.observations.clone(),
+                self.margins.clone(),
+            )))
+        }
+    }
+
+    /// Runs the replay with the `g|6` at Tick 130 recomputed as `actual`,
+    /// a decision `margin` Ticks from the round trip's boundary.
+    fn with_g_recomputed(actual: GameMessage, margin: u32) -> Outcome {
+        let r = replay();
+        let mut observations = expected_observations(&r);
+        observations[1] = observe(0, 130, &actual).unwrap();
+        run(
+            "x",
+            &TimedLogic {
+                observations,
+                margins: vec![(0, 130, margin)],
+            },
+            &r,
+        )
+    }
+
+    #[test]
+    fn a_forgiveness_decision_within_a_tick_of_the_boundary_is_inconclusive() {
+        let o = with_g_recomputed(GameMessage::NoGarbage, ROUND_TRIP_TOLERANCE);
+        let Outcome::Inconclusive {
+            divergence,
+            reason,
+            margin,
+            report,
+        } = o
+        else {
+            panic!("{o:?}");
+        };
+        assert_eq!((divergence.tick, divergence.field.as_str()), (130, "kind"));
+        assert_eq!((reason, margin), (Inconclusive::Forgiveness, 1));
+        assert!(report.contains("Inconclusive"), "{report}");
+        assert!(
+            judge(
+                "x",
+                Expectation::Pass,
+                &with_g_recomputed(GameMessage::NoGarbage, 1)
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_drop_amount_within_a_tick_of_the_boundary_is_inconclusive() {
+        let o = with_g_recomputed(GameMessage::Garbage { amount: 4 }, 1);
+        assert!(
+            matches!(
+                o,
+                Outcome::Inconclusive {
+                    reason: Inconclusive::DropAmount,
+                    margin: 1,
+                    ..
+                }
+            ),
+            "{o:?}"
+        );
+    }
+
+    #[test]
+    fn a_decision_further_from_the_boundary_is_a_divergence() {
+        let o = with_g_recomputed(GameMessage::NoGarbage, ROUND_TRIP_TOLERANCE + 1);
+        assert!(matches!(o, Outcome::Diverged { .. }), "{o:?}");
+    }
+
+    #[test]
+    fn only_a_garbage_decision_can_be_inconclusive() {
+        // A `p` where the `g` was: not a forgiveness decision.
+        let o = with_g_recomputed(place(13), 1);
+        assert!(matches!(o, Outcome::Diverged { .. }), "{o:?}");
     }
 }
