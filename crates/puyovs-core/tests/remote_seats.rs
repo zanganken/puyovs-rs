@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use common::*;
 use puyovs_core::game::{
-    Diagnostic, Event, Phase, Problem, PuyoKind, Recipient, RoomOptions, TickInput, TickOutput,
+    Buttons, Diagnostic, Event, Match, Phase, Problem, PuyoKind, Recipient, RoomOptions, TickInput,
+    TickOutput,
 };
 use puyovs_core::message::GameMessage;
 use puyovs_core::replay::ReplayPlayer;
@@ -322,4 +323,147 @@ fn replay_player_reports_what_it_cannot_play_yet() {
     // Inactive slots (#42) and Fever (#45).
     assert!(ReplayPlayer::new(&fixture("tsu-10p-room-1")).is_err());
     assert!(ReplayPlayer::new(&fixture("fever-2p-1")).is_err());
+}
+
+/// The peer of Remote Seat 1, confirming each `g`/`n` of Local Seat 0 with
+/// `d` a fixed round trip later.
+struct Peer {
+    round_trip: u32,
+    acks_due: Vec<u32>,
+}
+
+impl Peer {
+    fn tick(&mut self, m: &mut Match, held: Buttons) -> TickOutput {
+        self.tick_with(m, held, [])
+    }
+
+    /// One Tick in which Seat 1 also receives `messages`.
+    fn tick_with(
+        &mut self,
+        m: &mut Match,
+        held: Buttons,
+        messages: impl IntoIterator<Item = GameMessage>,
+    ) -> TickOutput {
+        let t = m.view().tick();
+        let mut input = TickInput::new().hold(0, held);
+        for msg in messages {
+            input = input.receive(1, msg);
+        }
+        for _ in self.acks_due.iter().filter(|&&due| due == t) {
+            input = input.receive(1, GameMessage::Ack);
+        }
+        let out = m.tick(input);
+        for o in &out.messages {
+            if o.seat == 0
+                && matches!(
+                    o.message,
+                    GameMessage::Garbage { .. } | GameMessage::NoGarbage
+                )
+            {
+                self.acks_due.push(t + self.round_trip);
+            }
+        }
+        out
+    }
+
+    /// Steers Local Seat 0's piece to `column` and `rotation` and holds Down
+    /// until it locks, as `place` does.
+    fn place(&mut self, m: &mut Match, column: i32, rotation: u32) {
+        while phase(m) != Phase::Move {
+            self.tick(m, Buttons::NONE);
+        }
+        let turns: &[Buttons] = match rotation {
+            0 => &[],
+            1 => &[Buttons::A],
+            2 => &[Buttons::A, Buttons::A],
+            _ => &[Buttons::B],
+        };
+        for &b in turns {
+            self.tick(m, b);
+            self.tick(m, Buttons::NONE);
+        }
+        while axis(m).0 != column {
+            let dir = if axis(m).0 < column {
+                Buttons::RIGHT
+            } else {
+                Buttons::LEFT
+            };
+            self.tick(m, dir);
+            self.tick(m, Buttons::NONE);
+        }
+        while phase(m) == Phase::Move {
+            self.tick(m, Buttons::DOWN);
+        }
+    }
+}
+
+/// Seat 0 plays the two-chain while Remote Seat 1 waits for its first `p`,
+/// with a round trip of 10 Ticks. The chain's garbage comes due on Seat 1;
+/// its `p` arrives `after` Ticks later, then its `n`. Returns the
+/// diagnostics about that `n`.
+fn n_after_garbage_came_due(after: u32) -> Vec<Diagnostic> {
+    let mut m = two_seat(6, RoomOptions::default());
+    let mut peer = Peer {
+        round_trip: 10,
+        acks_due: Vec::new(),
+    };
+    while m.view().seat(1).phase() != Phase::WaitGarbage {
+        peer.tick(&mut m, Buttons::NONE);
+    }
+    peer.tick_with(&mut m, Buttons::NONE, [GameMessage::NoGarbage]);
+    for (column, rotation) in TWO_CHAIN {
+        if m.view().seat(1).garbage().ready > 0 {
+            break;
+        }
+        peer.place(&mut m, column, rotation);
+    }
+    while m.view().seat(1).garbage().ready <= 0 {
+        peer.tick(&mut m, Buttons::NONE);
+    }
+    for _ in 1..after {
+        peer.tick(&mut m, Buttons::NONE);
+    }
+    let mut log = vec![peer.tick_with(
+        &mut m,
+        Buttons::NONE,
+        [remote_place((1, 0), (0, 0), (0, 1))],
+    )];
+    log.extend(run_until(&mut m, 200, |m| {
+        m.view().seat(1).phase() == Phase::WaitGarbage
+    }));
+    log.push(send_remote(&mut m, [GameMessage::NoGarbage]));
+    diagnostics(&log)
+        .into_iter()
+        .filter(|d| {
+            matches!(
+                &d.problem,
+                Problem::Desync {
+                    received: GameMessage::NoGarbage,
+                    ..
+                }
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn garbage_due_less_than_a_round_trip_before_a_p_is_forgiven() {
+    // The peer had not yet seen the chain end when it placed: forgiven, so
+    // its `n` is what it should send.
+    assert_eq!(n_after_garbage_came_due(9), vec![]);
+    // A full round trip later, it had: the garbage should have dropped.
+    let late = n_after_garbage_came_due(10);
+    assert!(
+        matches!(
+            late.as_slice(),
+            [Diagnostic {
+                problem: Problem::Desync {
+                    computed: GameMessage::Garbage { amount: 6 },
+                    ..
+                },
+                ..
+            }]
+        ),
+        "{late:?}"
+    );
 }

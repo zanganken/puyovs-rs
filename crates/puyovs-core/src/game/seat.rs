@@ -243,6 +243,8 @@ pub(crate) struct Seat {
     pub(crate) garbage: GarbageCounter,
     /// This Remote Seat's drops not yet confirmed with `d`.
     wait_for_confirm: i32,
+    /// This Remote Seat's peer latency, as far as it can be seen.
+    latency: Latency,
     /// This Remote Seat's peer confirmed a Local Seat's loss with `o`.
     lose_confirm: bool,
     pub(crate) lose_win: LoseWin,
@@ -289,6 +291,7 @@ impl Seat {
             forgive_garbage: false,
             garbage: GarbageCounter::default(),
             wait_for_confirm: 0,
+            latency: Latency::default(),
             lose_confirm: false,
             lose_win: LoseWin::Playing,
             lose_win_timer: 0,
@@ -559,6 +562,62 @@ impl Seat {
     }
 }
 
+/// What this client can tell of a Remote Seat's peer latency, to judge its
+/// messages the way its own client saw the Match.
+///
+/// The peer sees the Local Seats' chains about half a round trip late, and
+/// its messages reach here about half a round trip after it sent them. So
+/// garbage that came due here less than one round trip before its `p`
+/// arrived had not come due on the peer's client when it placed, and Legacy
+/// forgives it (`Field::createPuyo`). The round trip is measured from each
+/// Local Seat's `g` or `n` to the peer's `d`. Only the desync check reads
+/// this: the peer's own `g` or `n` still decides what drops.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Latency {
+    /// Ticks since each drop not yet confirmed with `d` was sent, oldest
+    /// first.
+    unconfirmed: VecDeque<u32>,
+    /// The last round trip measured, in Ticks.
+    round_trip: Option<u32>,
+    /// Ticks since the Seat's garbage last came due from none.
+    since_due: Option<u32>,
+}
+
+impl Latency {
+    fn sent(&mut self) {
+        self.unconfirmed.push_back(0);
+    }
+
+    fn confirmed(&mut self) {
+        if let Some(age) = self.unconfirmed.pop_front() {
+            self.round_trip = Some(age);
+        }
+    }
+
+    fn came_due(&mut self) {
+        self.since_due = Some(0);
+    }
+
+    /// Garbage came due too recently for the peer to have seen it.
+    fn unseen_due(&self) -> bool {
+        matches!((self.since_due, self.round_trip), (Some(age), Some(rtt)) if age < rtt)
+    }
+
+    /// One Tick passed.
+    fn age(&mut self) {
+        for a in self.unconfirmed.iter_mut().chain(&mut self.since_due) {
+            *a = a.saturating_add(1);
+        }
+    }
+}
+
+/// One Tick passed for every Seat.
+pub(crate) fn age(seats: &mut [Seat]) {
+    for s in seats {
+        s.latency.age();
+    }
+}
+
 /// Takes in one message that arrived for Seat `seat`.
 pub(crate) fn receive(seats: &mut [Seat], seat: usize, incoming: Incoming, out: &mut TickOutput) {
     let Some(s) = seats
@@ -589,7 +648,10 @@ pub(crate) fn receive(seats: &mut [Seat], seat: usize, incoming: Incoming, out: 
         },
     };
     match message {
-        GameMessage::Ack => s.wait_for_confirm -= 1,
+        GameMessage::Ack => {
+            s.wait_for_confirm -= 1;
+            s.latency.confirmed();
+        }
         GameMessage::LoseAck => s.lose_confirm = true,
         GameMessage::Select { .. }
         | GameMessage::Choice { .. }
@@ -611,6 +673,7 @@ pub(crate) fn leave(seats: &mut [Seat], seat: usize, out: &mut TickOutput) {
     s.active = false;
     s.inbox.queue.clear();
     s.wait_for_confirm = 0;
+    s.latency = Latency::default();
     if s.lose_win == LoseWin::Playing && s.phase != Phase::Idle {
         // A Seat that leaves has lost, with nothing to confirm.
         s.lose_win = LoseWin::Lost;
@@ -744,7 +807,7 @@ fn create_puyo(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput
             s.field.add(x, y, PuyoKind::Color(color));
         }
     }
-    if s.garbage.gq <= 0 {
+    if s.garbage.gq <= 0 || (s.remote() && s.latency.unseen_due()) {
         s.forgive_garbage = true;
     }
     s.end_phase(rules);
@@ -936,8 +999,12 @@ fn check_any_attacker(seats: &mut [Seat], j: usize) {
         remove_attacker(g, a);
     }
     if g.accumulator.is_empty() {
+        let was_due = g.gq > 0;
         g.gq += g.cq;
         g.cq = 0;
+        if !was_due && g.gq > 0 {
+            seats[j].latency.came_due();
+        }
     }
 }
 
@@ -1077,6 +1144,7 @@ fn drop_garbage_local(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut Tic
     for (j, other) in seats.iter_mut().enumerate() {
         if j != i && other.active && other.remote() {
             other.wait_for_confirm += 1;
+            other.latency.sent();
         }
     }
 }

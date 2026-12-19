@@ -56,6 +56,7 @@ fn expectation(name: &str) -> Expectation {
         // so that custom-room one passes with the same slice.
         "tsu-2p-player-standard"
         | "tsu-2p-player-heavy-garbage-big-chain"
+        | "tsu-2p-2022"
         | "tsu-2p-quick-drop" => Expectation::Pass,
         _ => Expectation::ExpectedFail,
     }

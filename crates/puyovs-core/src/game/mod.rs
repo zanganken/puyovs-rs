@@ -439,6 +439,7 @@ impl Match {
                 &mut out,
             );
         }
+        seat::age(&mut self.seats);
         self.tick += 1;
         out
     }
