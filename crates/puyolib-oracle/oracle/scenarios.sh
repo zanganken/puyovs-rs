@@ -39,6 +39,13 @@ scenario tsu-custom-colours --seed 1 --cpu-seed 1 \
 # Seat they hit is compared, so that a counter landing a Tick late shows
 # (Legacy Rule `counter-attack-timing`; the Fever traces show it in fever).
 scenario tsu-counter-attack --seed 19 --cpu-seed 19
+# Legacy's defaults, with seeds where a Seat ends its turn in the Tick its
+# opponent's loss becomes final. Legacy's oracle Seats are both Local, so a
+# loss waits a Tick for the other Seat's `o`; a Remote Seat takes `l` as
+# final at once (Legacy Rule `win-check`). Seat 2 loses in the first, Seat 1
+# in the second.
+scenario tsu-loss-confirm-seat1-wins --seed 53 --cpu-seed 53
+scenario tsu-loss-confirm-seat2-wins --seed 84 --cpu-seed 84
 # Fever: Accord (every piece shape) against Rulue (quadruplets and big
 # pieces), with the gauge starting at 6 so that fevers come early.
 scenario fever-default --rule-set fever --seed 1 --cpu-seed 1 \
