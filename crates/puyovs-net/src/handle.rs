@@ -30,12 +30,20 @@ pub enum Command {
     Disconnect,
     /// Creates-or-joins the lobby chatroom, `PVSL0031Main`.
     JoinLobby,
-    /// Asks for the ranked player counts (`getrankedcount|31`). The reply
-    /// arrives as an [`Event::ServerMessage`] on subchannel `INFO`.
+    /// Asks for the ranked player counts (`getrankedcount|31`).
+    /// [`Event::RankedCount`] follows.
     RankedCount,
     /// Enters the ranked queue (`new|31|<rules>`). Replies arrive as
-    /// [`Event::ServerMessage`]s on subchannel `MATCH`.
+    /// [`Event::Ranked`].
     EnterRankedQueue(RankedRules),
+    /// Asks the ranked queue for an opponent again (`find|<rules>`).
+    FindRankedMatch(RankedRules),
+    /// Tells the ranked queue this client pressed Rematch (`accept`).
+    RankedAccept,
+    /// Reports this client's loss of a ranked Match (`score`).
+    RankedScore,
+    /// Leaves the ranked queue, forfeiting a Series in progress (`quit`).
+    RankedQuit,
     /// Creates `channel` (a full wire name) if it doesn't exist, then joins
     /// it with `status`.
     CreateChannel {
@@ -99,6 +107,37 @@ pub enum Command {
 pub enum RankedRules {
     Tsu,
     Fever,
+}
+
+/// A reply from the ranked queue, read as `GameManager::
+/// rankedMatchmessageReceived` does. The closed server's side isn't public;
+/// these are the formats the Legacy Client reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RankedReply {
+    /// `empty`: no opponent yet.
+    Waiting,
+    /// `match|<room>|<opponent>|<rating>|<rating deviation>|<wins>|<losses>|<first to>`:
+    /// both players create-or-join `room` and play the Series there.
+    Matched(RankedMatch),
+    /// `end`: the Series is over; leave the Room.
+    SeriesEnded,
+    /// `result|<rating>|<rating deviation>`: this client's new rating.
+    Rating { rating: String, deviation: String },
+}
+
+/// The opponent the ranked queue found, and where to play.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankedMatch {
+    /// The Room's full wire name, chosen by the server.
+    pub channel: String,
+    pub opponent: String,
+    /// The opponent's rating and deviation, shown as the server wrote them.
+    pub rating: String,
+    pub deviation: String,
+    pub wins: u32,
+    pub losses: u32,
+    /// The win count that ends the Series.
+    pub first_to: u32,
 }
 
 /// An account's level, from the login reply `ok:<level>`.
@@ -169,8 +208,15 @@ pub enum Event {
     },
     /// The server refused a [`Command::Rename`]: the name is in use.
     NameDenied,
-    /// A server message the session doesn't handle itself (ranked, info,
-    /// kicks, ...).
+    /// The ranked player counts (`<x>|<tsu>|<fever>`; `x` is not used).
+    RankedCount {
+        tsu: u32,
+        fever: u32,
+    },
+    /// A reply from the ranked queue.
+    Ranked(RankedReply),
+    /// A server message the session doesn't handle itself (kicks, user
+    /// info, ...).
     ServerMessage {
         subchannel: u8,
         text: String,

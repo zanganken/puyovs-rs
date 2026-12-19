@@ -24,9 +24,11 @@ use puyovs_core::game::{
 };
 use puyovs_core::message::GameMessage;
 
-use crate::handle::{Command, Event};
+use crate::friendly::{RoomRules, room_description};
+use crate::handle::{Command, Event, RankedReply};
 use crate::packet::ChannelPeer;
 use crate::subchannel::channel::GAME;
+use crate::version::ChannelKind;
 
 /// Channel status bytes (`PVS_Channel`): 0 joined, 1 player, 2 Spectator.
 const STATUS_WAITING: u8 = 0;
@@ -39,6 +41,9 @@ const END_MATCH_DELAY: u32 = 120;
 /// The countdown before Rematch presses itself in Rooms of more than two
 /// Seats (`Game::playGame`, `m_choiceTimer = 30 * 60`).
 const CHOICE_TIME: i32 = 30 * 60;
+/// The same countdown in a ranked Room, which runs whenever two players
+/// are seated (`m_choiceTimer = 5 * 60`).
+const RANKED_CHOICE_TIME: i32 = 5 * 60;
 /// The colour pick's countdown (`m_colorTimer = 10 * 60`); the pick made
 /// by itself when it reaches 1.
 const COLOR_TIME: u32 = 10 * 60;
@@ -69,6 +74,26 @@ pub struct RoomConfig {
     pub first_to: Option<u32>,
     /// This client's server-assigned id ([`Event::LoggedIn`]).
     pub me: u32,
+}
+
+impl RoomConfig {
+    /// The rules a challenge or the Room's description carries.
+    pub fn rules(&self) -> RoomRules {
+        RoomRules {
+            rule_set: self.rule_set,
+            seats: self.seats,
+            options: self.options,
+        }
+    }
+
+    /// A ranked Room (`PVST…`/`PVSF…`) this client plays in.
+    fn ranked(&self) -> bool {
+        !self.spectate
+            && matches!(
+                ChannelKind::of(&self.channel),
+                Some((ChannelKind::RankedTsu | ChannelKind::RankedFever, _))
+            )
+    }
 }
 
 /// Where the Room stands, after Legacy's `GameStatus`.
@@ -105,6 +130,9 @@ pub enum CloseReason {
     JoinDenied,
     /// The server connection was lost; a Match in progress is lost.
     ServerLost,
+    /// The server ended the ranked Series (`end`); this client left the
+    /// Room.
+    SeriesEnded,
 }
 
 /// Something the app shows about the Room.
@@ -285,6 +313,9 @@ pub struct Room {
     /// Ticks since the last colour pick.
     since_pick: u32,
     series_winner: Option<usize>,
+    /// This client's loss in the current Match is reported to the ranked
+    /// queue.
+    loss_reported: bool,
 }
 
 impl Room {
@@ -294,6 +325,11 @@ impl Room {
         let seats = (0..config.seats.max(1))
             .map(|_| RoomSeat::new(config.character))
             .collect();
+        let choice_timer = if config.ranked() {
+            RANKED_CHOICE_TIME
+        } else {
+            CHOICE_TIME
+        };
         let commands = vec![Command::CreateChannel {
             channel: config.channel.clone(),
             description: config.description.clone(),
@@ -315,10 +351,11 @@ impl Room {
             won: Vec::new(),
             match_over: false,
             end_timer: 0,
-            choice_timer: CHOICE_TIME,
+            choice_timer,
             color_timer: COLOR_TIME,
             since_pick: 0,
             series_winner: None,
+            loss_reported: false,
         }
     }
 
@@ -410,6 +447,49 @@ impl Room {
         });
     }
 
+    fn change_description(&mut self, description: String) {
+        self.commands.push(Command::ChangeDescription {
+            channel: self.config.channel.clone(),
+            description,
+        });
+    }
+
+    fn bound_players(&self) -> usize {
+        self.seats.iter().filter(|s| s.peer.is_some()).count()
+    }
+
+    /// `Game::sendDescription`: a seated player keeps a friendly Room's
+    /// description (rules, Seats taken, each player's wins) up to date for
+    /// the Rooms list. Ranked Rooms keep the server's.
+    fn send_description(&mut self) {
+        if self.config.ranked() || self.local_seat().is_none() {
+            return;
+        }
+        let scores: Vec<(String, u32)> = self
+            .seats
+            .iter()
+            .filter_map(|s| s.name().map(|n| (n.to_owned(), s.wins)))
+            .collect();
+        let description = room_description(
+            &self.config.rules(),
+            self.config.first_to,
+            &self.config.channel,
+            &scores,
+        );
+        self.change_description(description);
+    }
+
+    /// `Game::checkLowestId`, which despite its name is true for the
+    /// highest peer id among the active Seats.
+    fn highest_active_id(&self) -> bool {
+        let Some(me) = self.seats[0].peer_id() else {
+            return false;
+        };
+        !self.seats[1..]
+            .iter()
+            .any(|s| s.active && s.peer_id().is_some_and(|id| id > me))
+    }
+
     /// The first Seat a player can be bound to: Seat 0 is this client's own
     /// unless it spectates.
     fn first_seat(&self) -> usize {
@@ -474,6 +554,13 @@ impl Room {
                 text,
             } if ours(channel) => self.peer_message(*from, text),
             Event::Disconnected { .. } => self.server_lost(),
+            Event::Ranked(RankedReply::SeriesEnded) if self.config.ranked() => {
+                // `rankedMatchmessageReceived`: leave the Room at once.
+                self.commands.push(Command::LeaveChannel {
+                    channel: self.config.channel.clone(),
+                });
+                self.close(CloseReason::SeriesEnded);
+            }
             _ => {}
         }
     }
@@ -569,6 +656,7 @@ impl Room {
             seat,
             name: member.name,
         });
+        self.send_description();
     }
 
     /// `GameManager::peerStatusReceived`.
@@ -586,6 +674,9 @@ impl Room {
                 self.send_room(&GameMessage::Choice {
                     character: i32::from(character),
                 });
+                // Not in Legacy, whose Room shows in the list only from
+                // the first Rematch: a Room just created is listed at once.
+                self.send_description();
             }
         } else if status == STATUS_PLAYER {
             self.bind_free_seat(id, &name, false);
@@ -744,6 +835,12 @@ impl Room {
             && self.series_winner.is_none()
     }
 
+    /// Whether Quit can be chosen between points: not in a ranked Room
+    /// while the opponent is seated (`Menu::play`). Leaving anyway forfeits.
+    pub fn can_quit(&self) -> bool {
+        !(self.config.ranked() && self.bound_players() > 1)
+    }
+
     /// Presses Rematch: every seated player becomes active, a seed is
     /// proposed and `rematch|<seed>|<wins>|<ids>` goes to the Room. Returns
     /// false, doing nothing, when Rematch can't be pressed.
@@ -768,8 +865,12 @@ impl Room {
             wins,
             peer_ids,
         });
+        // `Menu::play` tells the ranked queue in every Room; the server
+        // only counts it in a ranked one.
+        self.commands.push(Command::RankedAccept);
         self.state = RoomState::Rematching;
         self.events.push(RoomEvent::RematchPressed { seat: 0 });
+        self.send_description();
         true
     }
 
@@ -803,6 +904,11 @@ impl Room {
     pub fn leave(&mut self) {
         if self.closed() {
             return;
+        }
+        // `~GameWidgetGL`: the last player out takes the Room off the list
+        // (Legacy also does it for a Spectator, hiding a Room still played).
+        if self.local_seat().is_some() && self.bound_players() < 2 {
+            self.change_description(String::new());
         }
         self.commands.push(Command::LeaveChannel {
             channel: self.config.channel.clone(),
@@ -848,11 +954,18 @@ impl Room {
             self.choice_timer -= 1;
         }
         let active = self.seats.iter().filter(|s| s.active).count();
-        if active <= 1 || self.seats.len() == 2 {
-            self.choice_timer = -1;
-        }
-        if self.choice_timer < 0 && active > 1 && self.seats.len() > 2 {
-            self.choice_timer = CHOICE_TIME;
+        if self.config.ranked() {
+            // Ranked: counting starts as soon as the opponent is seated.
+            if self.choice_timer < 0 && self.bound_players() > 1 {
+                self.choice_timer = RANKED_CHOICE_TIME;
+            }
+        } else {
+            if active <= 1 || self.seats.len() == 2 {
+                self.choice_timer = -1;
+            }
+            if self.choice_timer < 0 && active > 1 && self.seats.len() > 2 {
+                self.choice_timer = CHOICE_TIME;
+            }
         }
         if self.choice_timer == 0 {
             self.rematch();
@@ -997,6 +1110,7 @@ impl Room {
         self.match_over = false;
         self.end_timer = 0;
         self.won = vec![false; self.seats.len()];
+        self.loss_reported = false;
         self.leaves.clear();
         self.inbox.clear();
         for (i, s) in self.seats.iter_mut().enumerate() {
@@ -1047,6 +1161,15 @@ impl Room {
     /// `Player::checkWinner` and `Game::checkEnd`: a win counts only
     /// against a player still in the Room who lost.
     fn check_results(&mut self) {
+        if let Some(me) = self.local_seat()
+            && self.config.ranked()
+            && !self.loss_reported
+            && self.game.as_ref().is_some_and(|g| g.view().seat(me).lost())
+        {
+            // `Player::loseGame`: the loser reports the point.
+            self.loss_reported = true;
+            self.commands.push(Command::RankedScore);
+        }
         let Some(game) = self.game.as_ref() else {
             return;
         };
@@ -1077,6 +1200,13 @@ impl Room {
             {
                 self.series_winner = Some(i);
                 self.events.push(RoomEvent::SeriesWon { seat: i });
+                if self.config.ranked() {
+                    // `Player::prepareDisconnect`.
+                    self.commands.push(Command::ChangeDescription {
+                        channel: self.config.channel.clone(),
+                        description: String::new(),
+                    });
+                }
             }
         }
         let over = (0..self.seats.len())
@@ -1095,9 +1225,16 @@ impl Room {
     /// The menu between points: Rematch can be pressed again.
     fn between_points(&mut self) {
         self.state = RoomState::Idle;
-        self.choice_timer = CHOICE_TIME;
+        self.choice_timer = if self.config.ranked() {
+            RANKED_CHOICE_TIME
+        } else {
+            CHOICE_TIME
+        };
         self.color_timer = COLOR_TIME;
         self.events.push(RoomEvent::BetweenPoints);
+        if self.highest_active_id() {
+            self.send_description();
+        }
     }
 }
 

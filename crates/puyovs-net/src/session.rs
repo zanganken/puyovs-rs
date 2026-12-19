@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 
 use md5::{Digest, Md5};
 
-use crate::handle::{Command, Event, LoginRejection, RankedRules, SERVICE_INTERVAL, UserLevel};
+use crate::handle::{
+    Command, Event, LoginRejection, RankedMatch, RankedReply, RankedRules, SERVICE_INTERVAL,
+    UserLevel,
+};
 use crate::packet::{ClientPacket, ServerPacket};
 use crate::subchannel::server;
 use crate::transport::{LEGACY_PORT, PeerId, Transport, TransportEvent};
@@ -130,12 +133,16 @@ impl Session {
                 self.send_server(server::INFO, format!("getrankedcount|{VERSION}"));
             }
             Command::EnterRankedQueue(rules) => {
-                let rules = match rules {
-                    RankedRules::Tsu => 0,
-                    RankedRules::Fever => 1,
-                };
+                let rules = queue_number(rules);
                 self.send_server(server::MATCH, format!("new|{VERSION}|{rules}"));
             }
+            Command::FindRankedMatch(rules) => {
+                let rules = queue_number(rules);
+                self.send_server(server::MATCH, format!("find|{rules}"));
+            }
+            Command::RankedAccept => self.send_server(server::MATCH, "accept".into()),
+            Command::RankedScore => self.send_server(server::MATCH, "score".into()),
+            Command::RankedQuit => self.send_server(server::MATCH, "quit".into()),
             Command::CreateChannel {
                 channel,
                 description,
@@ -406,6 +413,14 @@ impl Session {
         match (&self.stage, subchannel) {
             (_, server::MOTD) => self.emit(Event::Motd(text)),
             (_, server::SEARCH) => self.emit(Event::SearchResult(text)),
+            (_, server::INFO) => match ranked_count(&text) {
+                Some((tsu, fever)) => self.emit(Event::RankedCount { tsu, fever }),
+                None => self.emit(Event::ServerMessage { subchannel, text }),
+            },
+            (_, server::MATCH) => match ranked_reply(&text) {
+                Some(reply) => self.emit(Event::Ranked(reply)),
+                None => self.emit(Event::ServerMessage { subchannel, text }),
+            },
             (Stage::LoggingIn, server::LOGIN) => {
                 if let Some(level) = login_level(&text) {
                     let name = self.username.clone();
@@ -436,6 +451,50 @@ impl Session {
     }
 }
 
+/// The queue's number in `new|` and `find|`: 0 Tsu, 1 Fever.
+fn queue_number(rules: RankedRules) -> u8 {
+    match rules {
+        RankedRules::Tsu => 0,
+        RankedRules::Fever => 1,
+    }
+}
+
+/// `<x>|<tsu>|<fever>` (`playerCountMessageReceived`).
+fn ranked_count(text: &str) -> Option<(u32, u32)> {
+    let tokens: Vec<&str> = text.split('|').collect();
+    match tokens.as_slice() {
+        [_, tsu, fever, ..] => Some((tsu.trim().parse().ok()?, fever.trim().parse().ok()?)),
+        _ => None,
+    }
+}
+
+/// `rankedMatchmessageReceived`: `match` needs exactly 8 tokens, `end` 1
+/// and `result` 3; numbers that don't read are 0, as `toInt` gives.
+fn ranked_reply(text: &str) -> Option<RankedReply> {
+    let tokens: Vec<&str> = text.split('|').collect();
+    let number = |t: &str| t.trim().parse().unwrap_or(0);
+    match tokens.as_slice() {
+        ["empty", ..] => Some(RankedReply::Waiting),
+        ["match", channel, opponent, rating, deviation, wins, losses, first_to] => {
+            Some(RankedReply::Matched(RankedMatch {
+                channel: (*channel).to_owned(),
+                opponent: (*opponent).to_owned(),
+                rating: (*rating).to_owned(),
+                deviation: (*deviation).to_owned(),
+                wins: number(wins),
+                losses: number(losses),
+                first_to: number(first_to),
+            }))
+        }
+        ["end"] => Some(RankedReply::SeriesEnded),
+        ["result", rating, deviation] => Some(RankedReply::Rating {
+            rating: (*rating).to_owned(),
+            deviation: (*deviation).to_owned(),
+        }),
+        _ => None,
+    }
+}
+
 /// `ok` or `ok:<level>`: 1 is admin, 2 moderator, anything else a player.
 fn login_level(reply: &str) -> Option<UserLevel> {
     match reply.strip_prefix("ok")? {
@@ -449,7 +508,7 @@ fn login_level(reply: &str) -> Option<UserLevel> {
 }
 
 /// The lowercase hex MD5 the server expects instead of the password.
-fn md5_hex(password: &str) -> String {
+pub(crate) fn md5_hex(password: &str) -> String {
     Md5::digest(password.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
