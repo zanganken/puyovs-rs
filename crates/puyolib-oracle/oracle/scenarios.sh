@@ -35,6 +35,10 @@ scenario tsu-custom-options --seed 4 --cpu-seed 4 \
 scenario tsu-custom-colours --seed 1 --cpu-seed 1 \
 	--colors 5 --puyo-to-clear 3 --target-point 120 --margin-time 96 \
 	--characters 8,20 --ids 2,5
+# Legacy's defaults again, with a seed whose counter-attacks land while the
+# Seat they hit is compared, so that a counter landing a Tick late shows
+# (Legacy Rule `counter-attack-timing`; the Fever traces show it in fever).
+scenario tsu-counter-attack --seed 19 --cpu-seed 19
 # Fever: Accord (every piece shape) against Rulue (quadruplets and big
 # pieces), with the gauge starting at 6 so that fevers come early.
 scenario fever-default --rule-set fever --seed 1 --cpu-seed 1 \

@@ -1656,6 +1656,12 @@ fn garbage_phase(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutp
 
 /// `Player::counterGarbage`: a counter-attack's own animation, which runs
 /// whatever the Phase, after the GARBAGE Phase's handler.
+///
+/// Legacy Rule `counter-attack-timing`: the counter takes its first step
+/// in the Tick its link's GARBAGE Phase ends, so it lands on the other
+/// Seats 20 Ticks later (10 in fever), not 21. That Tick is the only one it
+/// shares with a GARBAGE Phase: the next link pops 24 Ticks (10 in fever)
+/// after a fall, so the counter has always landed by then.
 fn counter_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
     seats[i].garbage_timer += seats[i].garbage_speed;
     if seats[i].garbage_timer > seats[i].garbage_end {
