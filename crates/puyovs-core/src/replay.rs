@@ -30,7 +30,8 @@ pub(crate) fn fed(message: &GameMessage) -> bool {
 /// What the `ReplayPlayer` cannot play yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsupported {
-    /// A Rule Set other than online Tsu (the `.rvs` rules number).
+    /// A Rule Set other than online Tsu, Fever and Fever 15th (the `.rvs`
+    /// rules number).
     RuleSet(i32),
     /// A Seat played by a CPU.
     Seat(usize),
@@ -47,8 +48,10 @@ impl fmt::Display for Unsupported {
 
 impl std::error::Error for Unsupported {}
 
-/// The `.rvs` rules number of Legacy's online Tsu.
+/// The `.rvs` rules numbers of Legacy's online Rule Sets.
 const TSU_ONLINE: i32 = 5;
+const FEVER_ONLINE: i32 = 6;
+const FEVER15_ONLINE: i32 = 7;
 /// The `.rvs` player type of the recording player's own Seat.
 const HUMAN: u8 = 0;
 /// The `.rvs` player type of a Seat played on another client.
@@ -57,9 +60,12 @@ const ONLINE: u8 = 2;
 /// The `MatchSetup` a replay was played with.
 pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
     let r = &replay.rules;
-    if r.rule_set != TSU_ONLINE {
-        return Err(Unsupported::RuleSet(r.rule_set));
-    }
+    let rule_set = match r.rule_set {
+        TSU_ONLINE => RuleSetKind::Tsu,
+        FEVER_ONLINE => RuleSetKind::Fever,
+        FEVER15_ONLINE => RuleSetKind::Fever15,
+        other => return Err(Unsupported::RuleSet(other)),
+    };
     let seats = replay
         .players
         .iter()
@@ -80,6 +86,7 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
                 peer_id: p.online_id as u32,
                 driver,
                 active: true,
+                previous_turns: 0,
             };
             // The colour pick is made before the first Tick; Legacy's
             // replay feed skips the `c|` it was recorded with, so it is
@@ -90,8 +97,8 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
             })
         })
         .collect::<Result<_, _>>()?;
-    Ok(MatchSetup {
-        rule_set: RuleSetKind::Tsu,
+    let mut setup = MatchSetup {
+        rule_set,
         options: RoomOptions {
             target_point: r.target_point,
             margin_time: r.margin_time,
@@ -102,10 +109,50 @@ pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
             // stand.
             colour_count: ColourCount::PlayersChoose,
             fever_power: r.fever_power,
+            initial_fever_count: r.initial_fever_count,
         },
         seed: replay.seed,
         seats,
-    })
+    };
+    if rule_set != RuleSetKind::Tsu {
+        infer_previous_turns(&mut setup, replay);
+    }
+    Ok(setup)
+}
+
+/// Each Seat's turn count from the previous Match of the Series, which a
+/// replay does not hold but which deals its opening pieces (Legacy Rule
+/// `stale-opening-turns`): the first count from 0 to 15 (only its
+/// remainder by 16 matters) whose opening pairs are the colours of the
+/// Seat's first recorded placements. 0 when none fits.
+fn infer_previous_turns(setup: &mut MatchSetup, replay: &Replay) {
+    for (i, p) in replay.players.iter().enumerate() {
+        let recorded: Vec<(i32, i32)> = p
+            .messages
+            .iter()
+            .filter_map(|m| match &m.message {
+                GameMessage::Place(p) => Some((p.color1, p.color2)),
+                _ => None,
+            })
+            .take(3)
+            .collect();
+        if recorded.is_empty() || !setup.seats[i].active {
+            continue;
+        }
+        let fits = |turns: u32| {
+            let mut trial = setup.clone();
+            trial.seats[i].previous_turns = turns;
+            let m = Match::new(trial);
+            let dealt = m.view().seat(i).next_pairs();
+            recorded
+                .iter()
+                .zip(dealt)
+                .all(|(&(c1, c2), (d1, d2))| c1 == d1 as i32 && c2 == d2 as i32)
+        };
+        if let Some(turns) = (0..16).find(|&t| fits(t)) {
+            setup.seats[i].previous_turns = turns;
+        }
+    }
 }
 
 /// The last colour pick recorded for a Seat played on another client.

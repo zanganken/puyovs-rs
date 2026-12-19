@@ -63,6 +63,21 @@ impl Puyo {
         }
     }
 
+    /// A puyo of a dropped fever chain: created in the 14th row, `offset`
+    /// rows higher on screen per full row before it, and falling once the
+    /// sweep reaches `offset` (`dropField`).
+    fn dropped(kind: PuyoKind, offset: i32) -> Self {
+        Self {
+            fall_flag: 1,
+            fall_delay: match kind {
+                PuyoKind::Color(_) => offset * 2,
+                PuyoKind::Nuisance => 0,
+            },
+            sprite_y: rest_y(BOARD_HEIGHT as i32 - 2 + offset),
+            ..Self::new(kind, 0)
+        }
+    }
+
     fn land(&mut self) {
         self.fall_flag = 0;
         self.sprite_y = self.target_y;
@@ -339,6 +354,41 @@ impl Field {
         let new_y = self.drop_single(x, y).expect("just added");
         let p = self.get_mut(x, new_y).expect("just dropped");
         p.target_y = rest_y(new_y);
+        self.sweep_fall = 0;
+    }
+
+    /// `Field::clearField` and `throwAwayField`: every puyo goes.
+    pub(crate) fn clear(&mut self) {
+        self.cells = [[None; BOARD_HEIGHT]; BOARD_WIDTH];
+    }
+
+    /// `Field::dropField`: a fever chain, one digit per cell from the
+    /// bottom row up (0 empty, colour + 1, 6 nuisance), mirrored so that
+    /// the last digit is the bottom left cell, dropped onto the field from
+    /// the 14th row.
+    pub(crate) fn drop_field(&mut self, cells: &str) {
+        let digits = cells.as_bytes();
+        let width = BOARD_WIDTH as i32;
+        for i in 0..digits.len() as i32 {
+            let digit = digits[(digits.len() as i32 - 1 - i) as usize];
+            let kind = match digit {
+                b'1' => PuyoKind::Color(Color::Red),
+                b'2' => PuyoKind::Color(Color::Green),
+                b'3' => PuyoKind::Color(Color::Blue),
+                b'4' => PuyoKind::Color(Color::Yellow),
+                b'5' => PuyoKind::Color(Color::Purple),
+                b'6' => PuyoKind::Nuisance,
+                _ => continue,
+            };
+            let (x, y) = (width - 1 - i % width, BOARD_HEIGHT as i32 - 2);
+            if self.is_puyo(x, y) {
+                continue;
+            }
+            self.cells[x as usize][y as usize] = Some(Puyo::dropped(kind, i / width));
+            let new_y = self.drop_single(x, y).expect("just added");
+            let p = self.get_mut(x, new_y).expect("just dropped");
+            p.target_y = rest_y(new_y);
+        }
         self.sweep_fall = 0;
     }
 

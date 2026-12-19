@@ -240,9 +240,13 @@ mod tests {
     }
 
     #[test]
-    fn a_fever_replay_is_unsupported_with_its_cause() {
+    fn an_endless_fever_vs_replay_is_unsupported_with_its_cause() {
+        // The corpus has no Endless Fever VS (#46): a Fever replay with its
+        // rules number changed stands in for one.
+        let mut replay = fixture("fever-2p-1");
+        replay[40..44].copy_from_slice(&8_i32.to_le_bytes());
         assert_eq!(
-            classify(&fixture("fever-2p-1"), &MatchLogic),
+            classify(&replay, &MatchLogic),
             Verdict::Unsupported("rule set N is not supported yet".into())
         );
     }

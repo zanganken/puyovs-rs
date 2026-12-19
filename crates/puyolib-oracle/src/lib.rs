@@ -12,11 +12,15 @@
 //! [`check`] feeds each Legacy Seat's messages to a Rust Remote Seat at the
 //! Tick they were sent, and compares what [`SeatView`] shows: the Phase, the
 //! board, the next queue, the score, the garbage queue and whether the Seat
-//! won or lost. A Seat is compared on every Tick from its `p` to its `g` or
-//! `n`, while the Remote Seat re-simulates the turn in step with Legacy, and
-//! on every Tick it sends something. Between turns the Legacy Seat steers its
-//! piece while the Remote Seat waits for the `p`, so they are not compared
-//! there. Who won and who lost is compared at the end. A Remote Seat's own idea of what the
+//! won or lost, and in a Fever trace the fever mode, gauge and chain length
+//! and the fever garbage tray. A Seat is compared on every Tick from its `p`
+//! to its `g` or `n`, while the Remote Seat re-simulates the turn in step
+//! with Legacy, and on every Tick it sends something. Between turns the
+//! Legacy Seat steers its piece while the Remote Seat waits for the `p`, so
+//! they are not compared there; nor, in fever, from its `fe` or `fc` to its
+//! next `p`, since a Remote Seat runs that part a Tick behind (Legacy Rule
+//! `fever-end-messages`). A Fever trace also carries each Seat's `m`, whose
+//! rotation lays out a quadruplet's colours. Who won and who lost is compared at the end. A Remote Seat's own idea of what the
 //! peer should have sent (a desync [`Diagnostic`]) is a divergence too: that
 //! is how rules that only the sender applies, such as forgiven garbage, are
 //! checked.
@@ -81,6 +85,16 @@ pub struct Options {
     pub margin_time: i32,
     pub required_chain: i32,
     pub puyo_to_clear: i32,
+    /// Fever traces only: the fever power in percent.
+    #[serde(default = "hundred")]
+    pub fever_power: i32,
+    /// Fever traces only: the fever gauge at the start.
+    #[serde(default)]
+    pub initial_fever_count: i32,
+}
+
+fn hundred() -> i32 {
+    100
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -136,6 +150,20 @@ pub struct SeatState {
     /// `LoseWinState`: 0 playing, 1 won, 2 lost, 3 lost and waiting for
     /// every peer's confirmation.
     pub lose_win: i32,
+    /// Fever traces only: in fever mode (0 or 1).
+    #[serde(default)]
+    pub fever: Option<i32>,
+    /// Fever traces only: the fever gauge, as offsets have filled it.
+    #[serde(default)]
+    pub fever_count: Option<i32>,
+    /// Fever traces only: the length of the next fever chain.
+    #[serde(default)]
+    pub fever_chain: Option<i32>,
+    /// Fever traces only: the fever garbage tray.
+    #[serde(default)]
+    pub fever_cq: Option<i32>,
+    #[serde(default)]
+    pub fever_gq: Option<i32>,
 }
 
 impl Trace {
@@ -166,21 +194,25 @@ impl Trace {
                 seats,
             });
         }
-        if header.rule_set != "tsu" {
-            return Err(format!("rule set {} is not supported", header.rule_set));
-        }
+        rule_set(&header.rule_set)?;
         Ok(Self { header, ticks })
+    }
+
+    fn fever(&self) -> bool {
+        self.header.rule_set != "tsu"
     }
 
     fn setup(&self) -> MatchSetup {
         let o = self.header.options;
         MatchSetup {
-            rule_set: RuleSetKind::Tsu,
+            rule_set: rule_set(&self.header.rule_set).expect("checked by parse"),
             options: RoomOptions {
                 target_point: o.target_point,
                 margin_time: o.margin_time,
                 required_chain: o.required_chain,
                 puyo_to_clear: o.puyo_to_clear,
+                fever_power: o.fever_power,
+                initial_fever_count: o.initial_fever_count,
                 // The oracle fixes the Room's colours (`RuleSetInfo::colors`),
                 // the same for every Seat.
                 colour_count: ColourCount::Fixed(self.header.seats[0].colors),
@@ -201,6 +233,16 @@ impl Trace {
     }
 }
 
+/// The Rule Set a trace names.
+fn rule_set(name: &str) -> Result<RuleSetKind, String> {
+    match name {
+        "tsu" => Ok(RuleSetKind::Tsu),
+        "fever" => Ok(RuleSetKind::Fever),
+        "fever15" => Ok(RuleSetKind::Fever15),
+        other => Err(format!("rule set {other} is not supported")),
+    }
+}
+
 /// Ticks played after the last record, so that the last messages are used.
 const SLACK: u32 = 300;
 
@@ -216,6 +258,12 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
     let mut x87: Vec<Option<u32>> = vec![None; seats];
     // Seats re-simulating a turn: from their `p` to their `g` or `n`.
     let mut in_turn = vec![false; seats];
+    // Seats past their `fe` or `fc` and not yet at their next `p`. Legacy's
+    // own Remote Seat runs `CHECKENDFEVER` a Tick after the `fe` or `fc`
+    // (its handler comes before `CHECKENDFEVERONLINE`'s), and so takes its
+    // `g` or `n` a Tick late: the two are not compared until the next turn.
+    // The `g` or `n` is still checked by the desync diagnostic.
+    let mut fever_checked = vec![false; seats];
     let mut compared = 0u32;
 
     for t in 0..=last + SLACK {
@@ -226,10 +274,19 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
         if let Some(r) = by_tick.get(&t) {
             for (seat, text) in &r.out {
                 input = input.receive_text(*seat, text);
+                // An `m` comes while the Seat steers its piece, which the
+                // Remote Seat does not re-simulate.
+                if text.starts_with("m|") {
+                    continue;
+                }
                 compare_now[*seat] = true;
                 match text.as_bytes().first() {
-                    Some(b'p') => in_turn[*seat] = true,
+                    Some(b'p') => {
+                        in_turn[*seat] = true;
+                        fever_checked[*seat] = false;
+                    }
                     Some(b'g' | b'n') => ends[*seat] = true,
+                    _ if text == "fe" || text == "fc" => fever_checked[*seat] = true,
                     _ => {}
                 }
                 compare_now[*seat] |= in_turn[*seat];
@@ -238,6 +295,9 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
                 x87[*seat].get_or_insert(t);
             }
             legacy = Some(r);
+        }
+        for (seat, compare) in compare_now.iter_mut().enumerate() {
+            *compare &= !fever_checked[seat];
         }
         let out = m.tick(input);
         let Some(expected) = legacy else { continue };
@@ -267,7 +327,7 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
         if found.is_none() {
             found = (0..seats)
                 .filter(|s| x87[*s].is_none() && compare_now[*s])
-                .find_map(|s| compare(t, s, &expected.seats[s], &state(view, s)));
+                .find_map(|s| compare(t, s, &expected.seats[s], &state(view, s, trace.fever())));
         }
         if let Some(d) = found {
             return Err(report(name, trace, view, &d));
@@ -289,7 +349,7 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
             } else {
                 end.seats[s].lose_win
             };
-            let rust = state(view, s).lose_win;
+            let rust = state(view, s, trace.fever()).lose_win;
             if legacy != rust {
                 let d = Divergence {
                     tick: view.tick() as i32,
@@ -320,8 +380,9 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
     Ok(summary)
 }
 
-/// What Rust shows for a Seat, in the trace's terms.
-fn state(view: MatchView<'_>, seat: usize) -> SeatState {
+/// What Rust shows for a Seat, in the trace's terms; the fever fields only
+/// for a Fever trace.
+fn state(view: MatchView<'_>, seat: usize, fever: bool) -> SeatState {
     let s = view.seat(seat);
     let mut board = String::new();
     for y in 0..15 {
@@ -340,6 +401,9 @@ fn state(view: MatchView<'_>, seat: usize) -> SeatState {
         .flat_map(|(a, b)| [letter(a), letter(b)])
         .collect();
     let garbage = s.garbage();
+    let f = s.fever();
+    let fever_garbage = s.fever_garbage();
+    let some = |v: i32| fever.then_some(v);
     SeatState {
         phase: phase_number(s.phase()),
         board,
@@ -354,6 +418,11 @@ fn state(view: MatchView<'_>, seat: usize) -> SeatState {
         } else {
             0
         },
+        fever: some(i32::from(f.active)),
+        fever_count: some(f.count),
+        fever_chain: some(f.chain_length),
+        fever_cq: some(fever_garbage.incoming),
+        fever_gq: some(fever_garbage.ready),
     }
 }
 
@@ -387,6 +456,12 @@ fn phase_number(p: Phase) -> i32 {
         Phase::CheckLoser => 43,
         Phase::WaitGarbage => 45,
         Phase::WaitConfirmGarbage => 46,
+        Phase::CheckFever => 50,
+        Phase::PrepareFever => 51,
+        Phase::DropFever => 52,
+        Phase::CheckEndFever => 53,
+        Phase::EndFever => 54,
+        Phase::CheckEndFeverOnline => 55,
         Phase::LoseDrop => 60,
         Phase::WinIdle => 61,
         Phase::WaitLose => 62,
@@ -397,7 +472,8 @@ fn compare(t: u32, seat: usize, legacy: &SeatState, rust: &SeatState) -> Option<
     // Lost and still waiting for confirmations is lost, as far as a peer
     // can see.
     let lose_win = |v: i32| if v == 3 { 2 } else { v };
-    let fields: [(&str, String, String); 7] = [
+    let opt = |v: Option<i32>| v.map_or_else(|| "-".to_owned(), |v| v.to_string());
+    let fields: [(&str, String, String); 12] = [
         ("phase", legacy.phase.to_string(), rust.phase.to_string()),
         ("board", legacy.board.clone(), rust.board.clone()),
         ("next", legacy.next.clone(), rust.next.clone()),
@@ -412,6 +488,27 @@ fn compare(t: u32, seat: usize, legacy: &SeatState, rust: &SeatState) -> Option<
             "lose_win",
             lose_win(legacy.lose_win).to_string(),
             lose_win(rust.lose_win).to_string(),
+        ),
+        ("fever", opt(legacy.fever), opt(rust.fever)),
+        (
+            "fever.count",
+            opt(legacy.fever_count),
+            opt(rust.fever_count),
+        ),
+        (
+            "fever.chain",
+            opt(legacy.fever_chain),
+            opt(rust.fever_chain),
+        ),
+        (
+            "fever_garbage.incoming",
+            opt(legacy.fever_cq),
+            opt(rust.fever_cq),
+        ),
+        (
+            "fever_garbage.ready",
+            opt(legacy.fever_gq),
+            opt(rust.fever_gq),
         ),
     ];
     fields
@@ -463,7 +560,7 @@ fn report(name: &str, trace: &Trace, view: MatchView<'_>, d: &Divergence) -> Str
         columns.push((format!("Seat {} Legacy", seat + 1), rows(&legacy.board)));
         columns.push((
             format!("Seat {} Rust", seat + 1),
-            rows(&state(view, seat).board),
+            rows(&state(view, seat, trace.fever()).board),
         ));
     }
     let header: Vec<String> = columns.iter().map(|(h, _)| h.clone()).collect();

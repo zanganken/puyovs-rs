@@ -320,8 +320,11 @@ fn replay_player_seeks_to_the_same_match_as_playing_through() {
 
 #[test]
 fn replay_player_reports_what_it_cannot_play_yet() {
-    // Fever (#45).
-    assert!(ReplayPlayer::new(&fixture("fever-2p-1")).is_err());
+    // Endless Fever VS (#46): the corpus has none, so a Fever replay stands
+    // in for one.
+    let mut replay = fixture("fever-2p-1");
+    replay.rules.rule_set = 8;
+    assert!(ReplayPlayer::new(&replay).is_err());
 }
 
 /// The peer of Remote Seat 1, confirming each `g`/`n` of Local Seat 0 with

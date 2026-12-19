@@ -1,6 +1,6 @@
 //! Every committed golden trace replays through Rust Remote Seats and shows
-//! the same board, next queue, score, garbage queues and Phase as headless
-//! Puyolib at every Tick.
+//! the same board, next queue, score, garbage queues and Phase (and in
+//! Fever, fever state) as headless Puyolib at every Tick.
 
 use std::path::{Path, PathBuf};
 
@@ -30,7 +30,12 @@ fn trace(name: &str) -> Trace {
     load(&path)
 }
 
-const TRACES: [&str; 2] = ["tsu-custom-options", "tsu-default"];
+const TRACES: [&str; 4] = [
+    "fever-default",
+    "fever15-default",
+    "tsu-custom-options",
+    "tsu-default",
+];
 
 #[test]
 fn trace_list_is_the_committed_set() {
@@ -51,6 +56,8 @@ macro_rules! trace_tests {
 }
 
 trace_tests! {
+    fever_default => "fever-default",
+    fever15_default => "fever15-default",
     tsu_custom_options => "tsu-custom-options",
     tsu_default => "tsu-default",
 }
@@ -70,6 +77,35 @@ fn the_tsu_traces_cover_garbage_and_forgiveness() {
         assert!(sent("l") > 0, "{name}: nobody lost");
         let forgiven: usize = t.ticks.iter().map(|r| r.forgiven.len()).sum();
         assert!(forgiven > 0, "{name}: no garbage forgiven");
+    }
+}
+
+#[test]
+fn the_fever_traces_cover_fevers_offsets_and_every_shape() {
+    for name in ["fever-default", "fever15-default"] {
+        let t = trace(name);
+        let sent = |m: &str| {
+            t.ticks
+                .iter()
+                .flat_map(|r| &r.out)
+                .filter(|(_, s)| s == m)
+                .count()
+        };
+        assert!(sent("fe") > 0, "{name}: no fever ended");
+        assert!(sent("fc") > 0, "{name}: no fever went on");
+        assert!(sent("fo") > 0, "{name}: no offset");
+        let in_fever = |seat: usize| t.ticks.iter().any(|r| r.seats[seat].fever == Some(1));
+        assert!(in_fever(0) && in_fever(1), "{name}: a Seat never in fever");
+        // Accord deals triplets, transposed triplets, quadruplets and big
+        // pieces in its first 16 pieces.
+        assert_eq!(t.header.seats[0].character, 0, "{name}");
+        let placed = t
+            .ticks
+            .iter()
+            .flat_map(|r| &r.out)
+            .filter(|(s, m)| *s == 0 && m.starts_with("p|"))
+            .count();
+        assert!(placed >= 16, "{name}: only {placed} pieces");
     }
 }
 

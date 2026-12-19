@@ -1,8 +1,11 @@
-//! The classic Puyo Puyo Tsu pool randomizer, the Tsu Rule Set's piece
-//! source (`Puyolib/RNG/ClassicRng.cpp`, `ClassicPool.cpp`,
-//! `ClassicPuyoRng.cpp`). Integer-only and seeded from the `MatchSetup`.
+//! The piece sources: the classic Puyo Puyo Tsu pool randomizer for the Tsu
+//! Rule Set (`Puyolib/RNG/ClassicRng.cpp`, `ClassicPool.cpp`,
+//! `ClassicPuyoRng.cpp`) and the Mersenne Twister for the Fever Rule Sets
+//! (`RNG/MersenneTwister.cpp`, `LegacyPuyoRng.cpp`), plus the garbage
+//! columns. Integer-only and seeded from the `MatchSetup`.
 
 use super::Color;
+use crate::legacy_float;
 
 const SP_COLORSWAP: u32 = 0x00FF_7FE8;
 const SP_GENERATION: u32 = 0x00FF_7FF4;
@@ -149,17 +152,49 @@ impl MersenneTwister {
         y
     }
 
-    /// `int(n * genrand_real1())`, an index below `n`, as Build 31's x87
-    /// code computes it: `floor(y * n / (2^32 - 1))`, minus 1 when `y > 0`
-    /// and the division is exact. This is the spec's x87 Mersenne Twister
-    /// draw; its Legacy Rule row and test come with the Fever Rule Sets.
-    pub(crate) fn draw(&mut self, n: u32) -> u32 {
-        const MAX: u64 = 0xffff_ffff;
+    /// `LegacyPuyoRng::next(n)`: the next output drawn as a colour among
+    /// `n` (see [`legacy_float::mt_colour`]).
+    pub(crate) fn colour(&mut self, n: u32) -> Color {
         let y = self.next_u32();
-        let p = u64::from(y) * u64::from(n);
-        let q = (p / MAX) as u32;
-        if y > 0 && p % MAX == 0 { q - 1 } else { q }
+        legacy_float::mt_colour(y, n)
     }
+}
+
+/// A Seat's piece colours (`m_rngNextList`), reseeded with the Match seed,
+/// the same for every Seat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PieceRng {
+    /// The Tsu Rule Set's pools.
+    Classic(Box<ClassicPuyoRng>),
+    /// The Fever Rule Sets' Mersenne Twister.
+    Legacy(MersenneTwister),
+}
+
+impl PieceRng {
+    pub(crate) fn new(legacy: bool, seed: u32) -> Self {
+        if legacy {
+            Self::Legacy(MersenneTwister::new(seed))
+        } else {
+            Self::Classic(Box::new(ClassicPuyoRng::new(seed)))
+        }
+    }
+
+    /// `getRandom(n, m_rngNextList)`.
+    pub(crate) fn next(&mut self, n: u8) -> Color {
+        match self {
+            Self::Classic(r) => r.next(n),
+            Self::Legacy(r) => r.colour(u32::from(n)),
+        }
+    }
+}
+
+/// Legacy Rule `fever-garbage-cycle`: in the Fever Rule Sets garbage falls
+/// in the columns 0, 3, 2, 5, 1, 4 in turn, one puyo after another, the
+/// cycle carrying on from drop to drop for the whole Match
+/// (`nuisanceDropPattern(6, m_garbageCycle)`, `createNuisancePattern`).
+pub(crate) fn fever_garbage_column(cycle: u32) -> i32 {
+    const CYCLE: [i32; 6] = [0, 3, 2, 5, 1, 4];
+    CYCLE[(cycle % 6) as usize]
 }
 
 /// The Tsu Rule Set's garbage columns (`Player::nuisanceDropPattern`): a
@@ -195,7 +230,8 @@ impl NuisanceBag {
         if self.columns.is_empty() {
             self.refill();
         }
-        let i = self.mt.draw(self.columns.len() as u32) as usize;
+        let y = self.mt.next_u32();
+        let i = legacy_float::nuisance_bag_index(y, self.columns.len());
         self.columns.swap_remove(i)
     }
 }
