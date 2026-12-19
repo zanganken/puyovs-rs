@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    paths-ignore: ['**/*.md', 'docs/**']
+    paths-ignore: ['**/*.md', 'docs/**', '.agents/**', '.claude/**', 'skills-lock.json', 'tools/**', 'NOTICE']
   pull_request:
-    paths-ignore: ['**/*.md', 'docs/**']
+    paths-ignore: ['**/*.md', 'docs/**', '.agents/**', '.claude/**', 'skills-lock.json', 'tools/**', 'NOTICE']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
