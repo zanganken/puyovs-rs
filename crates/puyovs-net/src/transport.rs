@@ -9,8 +9,10 @@ use std::io;
 use std::net::SocketAddr;
 
 mod enet;
+mod loopback;
 
 pub use enet::EnetTransport;
+pub use loopback::{LoopbackNetwork, LoopbackTransport};
 
 /// The Legacy server's UDP port.
 pub const LEGACY_PORT: u16 = 2424;
