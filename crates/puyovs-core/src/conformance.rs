@@ -2,13 +2,17 @@
 //! compares every recorded value the logic recomputes at the same Tick, and on
 //! failure renders a mismatch report that stops at the first Divergence.
 //!
-//! The game logic itself sits behind the [`GameLogic`] seam. Until a real
-//! implementation is wired in, [`UnimplementedLogic`] reports "not implemented"
-//! for every replay, so every fixture is honestly expected-fail.
+//! The game logic itself sits behind the [`GameLogic`] seam: [`MatchLogic`]
+//! runs [`Match`](crate::game::Match) through the [`ReplayPlayer`], and
+//! reports "not implemented" for replays it cannot play yet, which stay
+//! expected-fail.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use crate::game::{Color, Diagnostic, Event, Problem, PuyoKind};
 use crate::message::GameMessage;
+use crate::replay::{ReplayPlayer, fed};
 use crate::rvs::Replay;
 
 /// A recorded or recomputed value stamped with its Tick, for one Seat (the
@@ -24,38 +28,46 @@ pub struct Observation {
     pub values: Vec<(&'static str, i32)>,
 }
 
+/// The observation a recorded message makes, if it carries one.
+fn observe(seat: usize, tick: i32, message: &GameMessage) -> Option<Observation> {
+    let (kind, values) = match message {
+        GameMessage::Place(p) => (
+            "p",
+            vec![
+                ("color1", p.color1),
+                ("color2", p.color2),
+                ("color_big", p.color_big),
+                ("score_val", p.score_val),
+            ],
+        ),
+        GameMessage::Garbage { amount } => ("g", vec![("amount", *amount)]),
+        GameMessage::NoGarbage => ("n", vec![]),
+        GameMessage::Lose => ("l", vec![]),
+        GameMessage::FeverEnd => ("fe", vec![]),
+        GameMessage::FeverContinue => ("fc", vec![]),
+        GameMessage::FeverOffset => ("fo", vec![]),
+        _ => return None,
+    };
+    Some(Observation {
+        tick,
+        seat,
+        kind,
+        values,
+    })
+}
+
 /// What the harness compares against: the values the replay recorded.
 pub fn expected_observations(replay: &Replay) -> Vec<Observation> {
-    let mut out = Vec::new();
-    for (seat, p) in replay.players.iter().enumerate() {
-        for m in &p.messages {
-            let (kind, values) = match &m.message {
-                GameMessage::Place(p) => (
-                    "p",
-                    vec![
-                        ("color1", p.color1),
-                        ("color2", p.color2),
-                        ("color_big", p.color_big),
-                        ("score_val", p.score_val),
-                    ],
-                ),
-                GameMessage::Garbage { amount } => ("g", vec![("amount", *amount)]),
-                GameMessage::NoGarbage => ("n", vec![]),
-                GameMessage::Lose => ("l", vec![]),
-                GameMessage::FeverEnd => ("fe", vec![]),
-                GameMessage::FeverContinue => ("fc", vec![]),
-                GameMessage::FeverOffset => ("fo", vec![]),
-                _ => continue,
-            };
-            out.push(Observation {
-                tick: m.tick,
-                seat,
-                kind,
-                values,
-            });
-        }
-    }
-    out
+    replay
+        .players
+        .iter()
+        .enumerate()
+        .flat_map(|(seat, p)| {
+            p.messages
+                .iter()
+                .filter_map(move |m| observe(seat, m.tick, &m.message))
+        })
+        .collect()
 }
 
 /// The game logic could not run (yet).
@@ -70,10 +82,120 @@ pub trait Simulation {
     fn boards_at(&self, tick: i32) -> Vec<Vec<String>>;
 }
 
-/// The seam between the harness and the game logic. Ticket #40 implements this
-/// on top of `Match` (feeding the replay's messages and Button edges by Tick).
+/// The seam between the harness and the game logic.
 pub trait GameLogic {
     fn simulate(&self, replay: &Replay) -> Result<Box<dyn Simulation>, NotImplemented>;
+}
+
+/// The real game logic: [`Match`] driven by the [`ReplayPlayer`].
+///
+/// Every Seat is a Remote Seat re-simulated from its recorded messages.
+/// A recorded message's values are what the Seat's own client computed;
+/// this logic's values are what [`Match`] computed when it used that
+/// message, as reported by a desync [`Diagnostic`]. A message never used
+/// (left in the queue, or thrown away unread) recomputes nothing.
+pub struct MatchLogic;
+
+/// Ticks played past the end of the recording, so that the last messages
+/// can still be used.
+const SLACK: u32 = 600;
+
+impl GameLogic for MatchLogic {
+    fn simulate(&self, replay: &Replay) -> Result<Box<dyn Simulation>, NotImplemented> {
+        let mut player = ReplayPlayer::new(replay).map_err(|_| NotImplemented)?;
+        let start = player.clone();
+        let last = replay
+            .players
+            .iter()
+            .flat_map(|p| &p.messages)
+            .map(|m| m.tick)
+            .chain([replay.duration])
+            .max()
+            .unwrap_or(0)
+            .max(0) as u32;
+        let mut problems: HashMap<(usize, u32), Problem> = HashMap::new();
+        while player.view().tick() < last + SLACK {
+            for e in player.tick().events {
+                if let Event::Diagnostic(Diagnostic {
+                    seat,
+                    message: Some(index),
+                    problem,
+                }) = e
+                {
+                    problems.insert((seat, index), problem);
+                }
+            }
+        }
+        let mut observations = Vec::new();
+        for (seat, p) in replay.players.iter().enumerate() {
+            let fed: Vec<_> = p.messages.iter().filter(|m| fed(&m.message)).collect();
+            // The queue keeps the last messages that went into it unused.
+            let mut unused = player.view().seat(seat).queued_messages();
+            let mut used = vec![true; fed.len()];
+            for (j, m) in fed.iter().enumerate().rev() {
+                if unused == 0 {
+                    break;
+                }
+                if !matches!(m.message, GameMessage::Ack | GameMessage::LoseAck) {
+                    used[j] = false;
+                    unused -= 1;
+                }
+            }
+            for (j, m) in fed.iter().enumerate() {
+                let message = match problems.get(&(seat, j as u32)) {
+                    _ if !used[j] => continue,
+                    Some(Problem::Discarded) => continue,
+                    Some(Problem::Desync { computed, .. }) => computed,
+                    _ => &m.message,
+                };
+                observations.extend(observe(seat, m.tick, message));
+            }
+        }
+        Ok(Box::new(MatchSimulation {
+            start,
+            observations,
+        }))
+    }
+}
+
+struct MatchSimulation {
+    start: ReplayPlayer,
+    observations: Vec<Observation>,
+}
+
+impl Simulation for MatchSimulation {
+    fn observations(&self) -> Vec<Observation> {
+        self.observations.clone()
+    }
+
+    fn boards_at(&self, tick: i32) -> Vec<Vec<String>> {
+        let mut player = self.start.clone();
+        player.seek(tick.max(0) as u32);
+        let view = player.view();
+        (0..view.seat_count())
+            .map(|i| {
+                let seat = view.seat(i);
+                (0..13)
+                    .rev()
+                    .map(|y| {
+                        (0..6)
+                            .map(|x| match seat.cell(x, y).map(|p| p.kind) {
+                                None => '.',
+                                Some(PuyoKind::Nuisance) => 'o',
+                                Some(PuyoKind::Color(c)) => match c {
+                                    Color::Red => 'R',
+                                    Color::Green => 'G',
+                                    Color::Blue => 'B',
+                                    Color::Yellow => 'Y',
+                                    Color::Purple => 'P',
+                                },
+                            })
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect()
+    }
 }
 
 /// The placeholder logic: nothing exists yet, so nothing runs.

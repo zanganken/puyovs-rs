@@ -3,7 +3,8 @@
 mod common;
 
 use common::*;
-use puyovs_core::game::{Color, Event, PoppedGroup, SeatMessage};
+use puyovs_core::game::{Color, Event, PoppedGroup};
+use puyovs_core::message::GameMessage;
 
 #[test]
 fn scripted_tsu_game_plays_to_a_loss_with_legacy_scoring() {
@@ -45,10 +46,10 @@ fn scripted_tsu_game_plays_to_a_loss_with_legacy_scoring() {
     let events = events(&log);
     assert_eq!(events.last(), Some(&Event::Lost { seat: 0 }));
     let messages = messages(&log);
-    assert_eq!(messages.last(), Some(&SeatMessage::Lose));
+    assert_eq!(messages.last(), Some(&GameMessage::Lose));
     let placed = messages
         .iter()
-        .filter(|m| matches!(m, SeatMessage::Place(_)))
+        .filter(|m| matches!(m, GameMessage::Place(_)))
         .count();
     assert_eq!(placed, 14);
 }

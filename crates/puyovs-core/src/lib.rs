@@ -4,6 +4,7 @@ pub mod conformance;
 pub mod game;
 mod legacy_float;
 pub mod message;
+pub mod replay;
 pub mod rvs;
 
 /// The app's semver, shared by every crate through the workspace.

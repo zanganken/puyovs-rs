@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use puyovs_core::conformance::{self, Expectation, GameLogic, UnimplementedLogic};
+use puyovs_core::conformance::{self, Expectation, GameLogic, MatchLogic};
 use puyovs_core::rvs::Replay;
 
 const FIXTURES: [&str; 15] = [
@@ -27,9 +27,9 @@ const FIXTURES: [&str; 15] = [
     "tsu-2p-target200-chain10",
 ];
 
-/// The game logic under test. #40 replaces this with the `Match`-backed logic.
+/// The game logic under test: `Match`, driven by the `ReplayPlayer`.
 fn logic() -> impl GameLogic {
-    UnimplementedLogic
+    MatchLogic
 }
 
 fn bytes(name: &str) -> Vec<u8> {
@@ -43,8 +43,16 @@ fn load(name: &str) -> Replay {
     Replay::read(&bytes(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-fn expectation(_name: &str) -> Expectation {
-    Expectation::ExpectedFail
+fn expectation(name: &str) -> Expectation {
+    match name {
+        // Spectator-recorded 2-player Tsu (#40). The two custom-room ones
+        // are spectator-recorded too, so they pass with the same slice.
+        "tsu-2p-spectator-standard"
+        | "tsu-2p-spectator-big-chain"
+        | "tsu-2p-target1-chain2"
+        | "tsu-2p-target200-chain10" => Expectation::Pass,
+        _ => Expectation::ExpectedFail,
+    }
 }
 
 #[test]
