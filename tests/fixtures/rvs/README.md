@@ -68,6 +68,11 @@ The measured round trip is counted in whole Ticks and changes from one drop to t
 - `forgiveness`: one side has `n` where the other has `g`;
 - `drop amount`: the `g` amounts differ.
 
-Either one counts only if changing the round trip by at most `ROUND_TRIP_TOLERANCE` (1 Tick, in `puyovs_core::conformance`) makes the recorded message the right one. The report ends with an `Inconclusive` line that gives the margin in Ticks. An inconclusive fixture still counts as passing in `cargo test`, and a corpus file that turns from passed to inconclusive is not a regression.
+Either one counts only if changing the round trip by at most the tolerance makes the recorded message the right one (`conformance::tolerance`):
 
-The cost is that a real desync inside that window isn't diagnosed: if this client's garbage logic were wrong by exactly the amount a one-Tick change of the round trip explains, the file would show as inconclusive, not diverged. A desync anywhere after the first divergence isn't diagnosed either, as for any file that fails.
+- For a round trip measured from this client's own drops (player recordings), the tolerance is `ROUND_TRIP_TOLERANCE`, 1 Tick.
+- For a round trip a spectator measured, it is the larger of 1 Tick and the spread (longest minus shortest) of that Seat's last 5 round trips (`SPREAD_WINDOW` in `src/game/seat.rs`). A spectator's round trip spans two peers' connections, and it often jumps by several Ticks, sometimes by tens, from one turn to the next.
+
+The report ends with an `Inconclusive` line that gives the margin and the tolerance in Ticks. An inconclusive fixture still counts as passing in `cargo test`, and a corpus file that turns from passed to inconclusive is not a regression.
+
+The cost is that a real desync inside that window isn't diagnosed: if this client's garbage logic were wrong by exactly the amount a change of the round trip within the tolerance explains, the file would show as inconclusive, not diverged. For player recordings that window is one Tick. For spectator recordings it is as wide as the jitter, so a noisy spectator recording can hide a forgiveness or drop-amount bug several Ticks, sometimes tens of Ticks, from the boundary. On the local corpus, widening the window for spectators moved 53 spectator files from diverged to inconclusive (22 of them at a margin of 2 Ticks, 8 at 9 Ticks or more, up to 23). A desync anywhere after the first divergence isn't diagnosed either, as for any file that fails.
