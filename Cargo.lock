@@ -4521,6 +4521,7 @@ dependencies = [
  "md-5",
  "puyovs-relay",
  "rusty_enet",
+ "ureq",
 ]
 
 [[package]]
