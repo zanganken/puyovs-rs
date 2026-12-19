@@ -4,19 +4,16 @@
 use std::fmt;
 
 use super::field::Field;
-use super::seat::{LoseWin, Seat};
+use super::seat::{LoseWin, Seat, Tray};
 use super::{BOARD_HEIGHT, BOARD_WIDTH, Color, Driver, Match, Phase, PuyoKind, SeatSetup};
 use crate::message::SpectateState;
-
-/// Tsu's `m_currentFeverChainAmount`, which Legacy starts at 5 whatever the
-/// Rule Set.
-const FEVER_CHAIN_START: i32 = 5;
 
 /// Bounds for a rebuilt Seat's counters, far past anything a real Match
 /// reaches, so that no later arithmetic on them can overflow.
 const MAX_CHAIN: i32 = 99;
 const MAX_GARBAGE: i32 = 1 << 20;
 const MAX_MARGIN_TIMER: i32 = 1 << 30;
+const MAX_DEALT: u32 = 10_000;
 
 impl Match {
     /// Legacy Rule `spectate-snapshot-format`: the `spectate|` snapshot of
@@ -32,20 +29,27 @@ impl Match {
     /// board keeps all 90. `None` when there is no such Seat.
     pub fn snapshot(&self, seat: usize) -> Option<SpectateState> {
         let s = self.seats.get(seat)?;
+        // The field in play is the fever one from halfway through a fever's
+        // start to halfway through its end.
+        let (normal, fever) = if s.active_tray == Tray::Fever {
+            (&s.idle_field, &s.field)
+        } else {
+            (&s.field, &s.idle_field)
+        };
         Some(SpectateState {
             phase: legacy_phase(s.phase),
-            field: field_string(&s.field),
-            fever_mode: 0,
-            fever_field: field_string(&Field::new()),
-            fever_count: 0,
+            field: field_string(normal),
+            fever_mode: i32::from(s.fever_mode),
+            fever_field: field_string(fever),
+            fever_count: s.gauge.count,
             seed: self.setup.seed as i32,
-            fever_rng_called: 0,
+            fever_rng_called: s.fever_draws as i32,
             turns: s.turns as i32,
             colors: i32::from(s.colors),
             margin_timer: s.margin_timer,
             chain: s.chain as i32,
-            current_fever_chain: FEVER_CHAIN_START,
-            normal_garbage_queue: s.garbage.gq,
+            current_fever_chain: s.fever_chain,
+            normal_garbage_queue: s.trays[Tray::Normal as usize].gq,
             predicted_chain: s.predicted_chain as i32,
             all_clear: i32::from(s.all_clear),
         })
@@ -115,7 +119,15 @@ impl Match {
             Resume::Locked => turns.max(1),
             _ => turns,
         };
-        for _ in 0..cycle(dealt) {
+        // The Fever Rule Sets' Mersenne Twister does not repeat: deal them
+        // all, as far as any real Match goes.
+        let deals = if self.rules.legacy_rng {
+            dealt.min(MAX_DEALT)
+        } else {
+            cycle(dealt)
+        };
+        for k in 0..deals {
+            s.turns = k;
             s.prepare(&self.rules);
         }
         s.field = field_from_string(&snapshot.field);
@@ -143,7 +155,7 @@ impl Match {
         s.chain = snapshot.chain.clamp(0, MAX_CHAIN) as u32;
         s.predicted_chain = snapshot.predicted_chain.clamp(0, MAX_CHAIN) as u32;
         s.all_clear = snapshot.all_clear != 0;
-        s.garbage.gq = snapshot
+        s.trays[Tray::Normal as usize].gq = snapshot
             .normal_garbage_queue
             .clamp(-MAX_GARBAGE, MAX_GARBAGE);
         s.inbox = std::mem::take(&mut self.seats[seat].inbox);
@@ -264,6 +276,12 @@ fn legacy_phase(p: Phase) -> i32 {
         Phase::CheckLoser => 43,
         Phase::WaitGarbage => 45,
         Phase::WaitConfirmGarbage => 46,
+        Phase::CheckFever => 50,
+        Phase::PrepareFever => 51,
+        Phase::DropFever => 52,
+        Phase::CheckEndFever => 53,
+        Phase::EndFever => 54,
+        Phase::CheckEndFeverOnline => 55,
         Phase::LoseDrop => 60,
         Phase::WinIdle => 61,
         Phase::WaitLose => 62,

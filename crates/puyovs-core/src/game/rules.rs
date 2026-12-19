@@ -2,13 +2,20 @@
 //! plain [`Rules`] (`Puyolib/RuleSet/RuleSet.cpp`, `Game::setRules`).
 
 use super::Phase;
-use super::tables::{CHAIN_BONUS_TSU, COLOR_BONUS_TSU, LINK_BONUS_TSU};
+use super::tables::{
+    CHAIN_BONUS_FEVER, CHAIN_BONUS_NORMAL, CHAIN_BONUS_TSU, COLOR_BONUS_FEVER, COLOR_BONUS_TSU,
+    LINK_BONUS_FEVER, LINK_BONUS_TSU,
+};
 
 /// The Rule Set a Match is played under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleSetKind {
     /// Legacy's online Tsu (`TsuOnlineRuleSet`).
     Tsu,
+    /// Legacy's online Fever (`FeverOnlineRuleSet`).
+    Fever,
+    /// Legacy's online Fever 15th (`Fever15OnlineRuleSet`).
+    Fever15,
 }
 
 /// Room options that adjust a Rule Set, as typed values. The defaults are
@@ -30,6 +37,9 @@ pub struct RoomOptions {
     pub colour_count: ColourCount,
     /// Fever attack power, in percent. Only the Fever Rule Sets read it.
     pub fever_power: i32,
+    /// The fever gauge at the start, 0-7 (anything else is 0). Only the
+    /// Fever Rule Sets read it.
+    pub initial_fever_count: i32,
 }
 
 impl Default for RoomOptions {
@@ -42,6 +52,7 @@ impl Default for RoomOptions {
             quick_drop: false,
             colour_count: ColourCount::PlayersChoose,
             fever_power: 100,
+            initial_fever_count: 0,
         }
     }
 }
@@ -59,6 +70,17 @@ pub enum ColourCount {
     Fixed(u8),
 }
 
+/// What decides a Seat's next Phase, besides the Phase it ends.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PhaseContext {
+    pub(crate) found_chain: bool,
+    pub(crate) remote: bool,
+    pub(crate) fever_mode: bool,
+    pub(crate) fever_end: bool,
+    pub(crate) popped_chain: bool,
+    pub(crate) all_clear: bool,
+}
+
 /// Everything a Seat needs to know about the rules, resolved once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Rules {
@@ -74,6 +96,28 @@ pub(crate) struct Rules {
     /// Fever attack power in percent (`m_feverPower`, 1.0 unless the Room
     /// sets a positive value).
     pub(crate) fever_power: i32,
+    /// The fever gauge at the start and after each fever
+    /// (`m_initialFeverCount`).
+    pub(crate) initial_fever_count: i32,
+    /// Pieces follow the Character's drop pattern (`m_useDropPattern`);
+    /// otherwise every piece is a doublet.
+    pub(crate) drop_pattern: bool,
+    /// Pieces and fever chains come from the Mersenne Twister with TGMR,
+    /// and garbage falls in the fixed cycle (`m_legacyRng`,
+    /// `m_legacyNuisanceDrop`).
+    pub(crate) legacy_rng: bool,
+    /// A Seat also loses with a puyo right of the spawn cell
+    /// (`m_doubleSpawn`).
+    pub(crate) double_spawn: bool,
+    /// The opening pieces may be four of one colour (`m_allClearStart`).
+    pub(crate) all_clear_start: bool,
+    /// A Seat can lose as its fever ends (`m_feverDeath`).
+    pub(crate) fever_death: bool,
+    /// A Local Seat placing a piece with garbage on its way earns one more
+    /// garbage on its next link (`m_bonusEq`).
+    pub(crate) bonus_eq: bool,
+    /// How many fever chain types the draw picks from (`m_nFeverChains`).
+    pub(crate) fever_chain_types: u32,
     /// Puyos above a gap fall one after another (`m_delayedFall`).
     pub(crate) delayed_fall: bool,
     /// Soft drop points join the next chain's attack (`m_addDropBonus`).
@@ -91,46 +135,57 @@ pub(crate) struct Rules {
 
 impl Rules {
     pub(crate) fn resolve(kind: RuleSetKind, options: &RoomOptions) -> Self {
-        match kind {
-            RuleSetKind::Tsu => Self {
-                kind,
-                target_point: if options.target_point > 0 {
-                    options.target_point
-                } else {
-                    70
-                },
-                margin_time: options.margin_time * 60,
-                required_chain: options.required_chain.max(0),
-                puyo_to_clear: if options.puyo_to_clear > 0 {
-                    options.puyo_to_clear
-                } else {
-                    4
-                },
-                quick_drop: options.quick_drop,
-                fixed_colors: match options.colour_count {
-                    ColourCount::Fixed(n @ 3..=5) => Some(n),
-                    _ => None,
-                },
-                fever_power: if options.fever_power > 0 {
-                    options.fever_power
-                } else {
-                    100
-                },
-                delayed_fall: false,
-                add_drop_bonus: true,
-                chain_pop_speed: 25,
-                bounce_end: 50,
-                bounce_speed: 2,
-                garbage_speed: 48,
-                garbage_end: 1000,
+        let tsu = kind == RuleSetKind::Tsu;
+        let positive = |v: i32, default: i32| if v > 0 { v } else { default };
+        Self {
+            kind,
+            target_point: positive(options.target_point, if tsu { 70 } else { 120 }),
+            margin_time: options.margin_time * 60,
+            required_chain: options.required_chain.max(0),
+            // The Fever Rule Sets always pop groups of 4 (`onInit`).
+            puyo_to_clear: if tsu {
+                positive(options.puyo_to_clear, 4)
+            } else {
+                4
             },
+            quick_drop: options.quick_drop,
+            fixed_colors: match options.colour_count {
+                ColourCount::Fixed(n @ 3..=5) => Some(n),
+                _ => None,
+            },
+            fever_power: positive(options.fever_power, 100),
+            initial_fever_count: if (0..=7).contains(&options.initial_fever_count) {
+                options.initial_fever_count
+            } else {
+                0
+            },
+            drop_pattern: !tsu,
+            legacy_rng: !tsu,
+            double_spawn: !tsu,
+            all_clear_start: tsu,
+            fever_death: kind == RuleSetKind::Fever15,
+            bonus_eq: kind == RuleSetKind::Fever,
+            fever_chain_types: if kind == RuleSetKind::Fever15 { 12 } else { 4 },
+            delayed_fall: !tsu,
+            add_drop_bonus: tsu,
+            chain_pop_speed: 25,
+            bounce_end: 50,
+            bounce_speed: 2,
+            garbage_speed: 48,
+            garbage_end: 1000,
         }
     }
 
-    /// `TsuOnlineRuleSet::endPhase`: where each Phase goes when its handler
+    /// `endPhase` of each Rule Set: where each Phase goes when its handler
     /// ends it. A Remote Seat waits for its `g`/`n` where a Local Seat drops
-    /// garbage, and confirms nothing.
-    pub(crate) fn next_phase(&self, phase: Phase, found_chain: bool, remote: bool) -> Phase {
+    /// garbage, waits for `fe`/`fc` where a Local Seat checks its fever
+    /// time, and confirms nothing.
+    pub(crate) fn next_phase(&self, phase: Phase, at: PhaseContext) -> Phase {
+        let PhaseContext {
+            found_chain,
+            remote,
+            ..
+        } = at;
         match self.kind {
             RuleSetKind::Tsu => match phase {
                 Phase::GetReady | Phase::CheckAllClear if remote => Phase::WaitGarbage,
@@ -151,32 +206,100 @@ impl Rules {
                 Phase::CheckLoser => Phase::Prepare,
                 _ => Phase::Idle,
             },
+            RuleSetKind::Fever | RuleSetKind::Fever15 => {
+                let garbage = if remote {
+                    Phase::WaitGarbage
+                } else {
+                    Phase::DropGarbage
+                };
+                match phase {
+                    Phase::GetReady => garbage,
+                    Phase::Prepare => Phase::Move,
+                    Phase::Move => Phase::CreatePuyo,
+                    Phase::CreatePuyo => Phase::DropPuyo,
+                    Phase::DropPuyo => Phase::FallPuyo,
+                    Phase::FallPuyo => Phase::SearchChain,
+                    Phase::SearchChain if found_chain => Phase::DestroyPuyo,
+                    Phase::SearchChain => Phase::CheckAllClear,
+                    Phase::DestroyPuyo => Phase::Garbage,
+                    Phase::Garbage => Phase::DropPuyo,
+                    Phase::CheckAllClear if at.fever_mode && remote => Phase::CheckEndFeverOnline,
+                    Phase::CheckAllClear if at.fever_mode => Phase::CheckEndFever,
+                    Phase::CheckAllClear => garbage,
+                    Phase::WaitGarbage | Phase::DropGarbage => Phase::FallGarbage,
+                    Phase::CheckEndFeverOnline => Phase::CheckEndFever,
+                    Phase::CheckEndFever if at.fever_end => Phase::EndFever,
+                    Phase::CheckEndFever if !at.popped_chain => garbage,
+                    Phase::CheckEndFever => Phase::DropFever,
+                    Phase::EndFever => garbage,
+                    Phase::FallGarbage if remote => Phase::CheckLoser,
+                    Phase::FallGarbage => Phase::WaitConfirmGarbage,
+                    Phase::WaitConfirmGarbage => Phase::CheckLoser,
+                    Phase::CheckLoser if at.fever_mode => Phase::Prepare,
+                    Phase::CheckLoser => Phase::CheckFever,
+                    Phase::CheckFever if at.fever_mode => Phase::PrepareFever,
+                    Phase::CheckFever if !at.all_clear => Phase::Prepare,
+                    Phase::CheckFever => Phase::DropPuyo,
+                    Phase::PrepareFever => Phase::DropFever,
+                    Phase::DropFever => Phase::DropPuyo,
+                    // A Seat can lose in the middle of a fever check.
+                    Phase::LoseDrop => Phase::LoseDrop,
+                    Phase::WaitLose => Phase::WaitLose,
+                    _ => Phase::Idle,
+                }
+            }
         }
     }
 
     /// `getLinkBonus`: by group size, clamped to the table.
     pub(crate) fn link_bonus(&self, size: usize) -> i32 {
+        let table = match self.kind {
+            RuleSetKind::Tsu => &LINK_BONUS_TSU,
+            _ => &LINK_BONUS_FEVER,
+        };
         match size {
             0 => 0,
-            n => LINK_BONUS_TSU[(n - 1).min(LINK_BONUS_TSU.len() - 1)],
+            n => table[(n - 1).min(table.len() - 1)],
         }
     }
 
     /// `getColorBonus`: by number of distinct colours popped.
     pub(crate) fn color_bonus(&self, colors: usize) -> i32 {
+        let table = match self.kind {
+            RuleSetKind::Tsu => &COLOR_BONUS_TSU,
+            _ => &COLOR_BONUS_FEVER,
+        };
         match colors {
             0 => 0,
-            n => COLOR_BONUS_TSU[(n - 1).min(COLOR_BONUS_TSU.len() - 1)],
+            n => table[(n - 1).min(table.len() - 1)],
         }
     }
 
-    /// `TsuOnlineRuleSet::getChainBonus`: the table up to 16, then +32 per
-    /// chain, capped at 999.
-    pub(crate) fn chain_bonus(&self, chain: u32) -> i32 {
-        match chain {
-            0 => 0,
-            n if n > 16 => (CHAIN_BONUS_TSU[15] + 32 * (n as i32 - 16)).min(999),
-            n => CHAIN_BONUS_TSU[n as usize - 1],
+    /// `getChainBonus`. Tsu: the table up to 16, then +32 per chain, capped
+    /// at 999.
+    ///
+    /// Legacy Rule `character-chain-power`: in the Fever Rule Sets the
+    /// bonus is the Character's own, from one table outside fever and
+    /// another in fever, 999 past 24 links. Fever scales it by 699/999 and
+    /// gives the first link none; Fever 15th uses the tables as they are.
+    pub(crate) fn chain_bonus(&self, chain: u32, character: u8, fever_mode: bool) -> i32 {
+        if chain == 0 {
+            return 0;
+        }
+        let n = chain as usize - 1;
+        let character = usize::from(character).min(CHAIN_BONUS_NORMAL.len() - 1);
+        let table = if fever_mode {
+            &CHAIN_BONUS_FEVER
+        } else {
+            &CHAIN_BONUS_NORMAL
+        };
+        match self.kind {
+            RuleSetKind::Tsu if n >= 16 => (CHAIN_BONUS_TSU[15] + 32 * (n as i32 - 15)).min(999),
+            RuleSetKind::Tsu => CHAIN_BONUS_TSU[n],
+            RuleSetKind::Fever if n == 0 => 0,
+            _ if n > 23 => 999,
+            RuleSetKind::Fever => table[character][n] * 699 / 999,
+            RuleSetKind::Fever15 => table[character][n],
         }
     }
 

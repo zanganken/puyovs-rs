@@ -4,6 +4,7 @@
 //! [`Match::view`]. Each Legacy Rule kept on purpose is named on the item
 //! that implements it and listed in `docs/legacy-rules.md`.
 
+mod fever;
 mod field;
 mod piece;
 mod rng;
@@ -82,6 +83,19 @@ pub enum Phase {
     /// A Remote Seat waits for its `g` or `n`.
     WaitGarbage,
     WaitConfirmGarbage,
+    /// Fever Rule Sets: whether a full gauge starts a fever, or an all
+    /// clear drops a fever chain.
+    CheckFever,
+    /// The field turning over into fever.
+    PrepareFever,
+    /// A fever chain falling.
+    DropFever,
+    /// Whether the fever goes on after a turn in fever.
+    CheckEndFever,
+    /// The field turning back out of fever.
+    EndFever,
+    /// A Remote Seat in fever waits for its `fe` or `fc`.
+    CheckEndFeverOnline,
     LoseDrop,
     /// The Seat won.
     WinIdle,
@@ -151,6 +165,15 @@ pub struct SeatSetup {
     /// Someone sits here. An inactive slot of the Room keeps its place in
     /// the Seat order but never plays (Legacy `m_active`).
     pub active: bool,
+    /// Pieces this Seat locked in the previous Match of the Series, 0 for
+    /// the first.
+    ///
+    /// Legacy Rule `stale-opening-turns`: Legacy deals a Match's opening
+    /// pieces before it resets the Seat's turn count, so in the Fever Rule
+    /// Sets the quadruplet check of the opening pairs (see
+    /// `fever-piece-rng`) looks at the drop pattern three pieces after the
+    /// previous Match's last turn (`Player::initNextList`).
+    pub previous_turns: u32,
 }
 
 impl SeatSetup {
@@ -163,6 +186,7 @@ impl SeatSetup {
             peer_id: 0,
             driver: Driver::Local,
             active: true,
+            previous_turns: 0,
         }
     }
 
@@ -357,6 +381,10 @@ pub enum Event {
     GarbageDropped { seat: usize, amount: i32 },
     /// The field was cleared.
     AllClear { seat: usize },
+    /// The Seat's fever began: its field turns over to the fever field.
+    FeverStarted { seat: usize },
+    /// The Seat's fever ended: its normal field is back.
+    FeverEnded { seat: usize },
     /// The Seat lost.
     Lost { seat: usize },
     /// Something a peer sent was wrong. Logged, never acted on beyond
@@ -545,10 +573,13 @@ pub struct PuyoView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PieceView {
     pub shape: PieceShape,
-    /// 0 up, 1 right, 2 down, 3 left: where the second puyo sits.
+    /// 0 up, 1 right, 2 down, 3 left: where the second puyo sits. A
+    /// quadruplet's rotation says where its colours go.
     pub rotation: u32,
     /// `(x, y, colour)`, the axis first.
     pub cells: [(i32, i32, Color); 2],
+    /// The third and fourth puyos of a triplet, quadruplet or big piece.
+    pub more: [Option<(i32, i32, Color)>; 2],
     /// Progress towards the next row down, 0-100.
     pub fall_counter: i32,
 }
@@ -572,11 +603,16 @@ impl SeatView<'_> {
             return None;
         }
         let p = &self.s.piece;
-        let [((x1, y1), c1), ((x2, y2), c2)] = p.cells();
+        let cells = p.cells();
         Some(PieceView {
-            shape: p.shape,
+            shape: if p.transpose {
+                PieceShape::TripletR
+            } else {
+                p.shape
+            },
             rotation: p.rotation,
-            cells: [(x1, y1, c1), (x2, y2, c2)],
+            cells: [cells[0], cells[1]],
+            more: [cells.get(2).copied(), cells.get(3).copied()],
             fall_counter: p.fall_counter,
         })
     }
@@ -616,11 +652,32 @@ impl SeatView<'_> {
         self.s.lose_win == LoseWin::Win
     }
 
-    /// Garbage on its way to the Seat.
+    /// Garbage on its way to the Seat, on its normal tray.
     pub fn garbage(&self) -> GarbageQueue {
+        let t = &self.s.trays[0];
         GarbageQueue {
-            incoming: self.s.garbage.cq,
-            ready: self.s.garbage.gq,
+            incoming: t.cq,
+            ready: t.gq,
+        }
+    }
+
+    /// Garbage on its way to the Seat on its fever tray, which fills while
+    /// it is in fever and joins the normal one when the fever ends.
+    pub fn fever_garbage(&self) -> GarbageQueue {
+        let t = &self.s.trays[1];
+        GarbageQueue {
+            incoming: t.cq,
+            ready: t.gq,
+        }
+    }
+
+    /// The Seat's fever: always out of fever, with an empty gauge, in Tsu.
+    pub fn fever(&self) -> FeverView {
+        FeverView {
+            active: self.s.fever_mode,
+            count: self.s.gauge.count,
+            seconds: self.s.gauge.seconds,
+            chain_length: self.s.fever_chain,
         }
     }
 
@@ -640,6 +697,20 @@ impl SeatView<'_> {
     pub fn catching_up(&self) -> bool {
         self.s.catching_up
     }
+}
+
+/// A Seat's fever, in the Fever Rule Sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeverView {
+    /// In fever: the fever field is in play.
+    pub active: bool,
+    /// The gauge, 0-7, as offsets have filled it. The fever starts 45
+    /// Ticks after it reaches 7.
+    pub count: i32,
+    /// Fever time left, in Ticks.
+    pub seconds: i32,
+    /// Links of the next fever chain, 3-15.
+    pub chain_length: i32,
 }
 
 /// A Seat's garbage tray (Legacy's `cq` and `gq`). `ready` can go below 0

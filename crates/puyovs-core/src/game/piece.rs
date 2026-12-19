@@ -57,7 +57,11 @@ impl Controls {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Piece {
+    /// Doublet, Triplet, Quadruplet or Big: a transposed triplet is a
+    /// Triplet with `transpose` set, as in Legacy.
     pub(crate) shape: PieceShape,
+    /// A triplet whose colours are swapped (`TRIPLET_R`).
+    pub(crate) transpose: bool,
     /// Legacy `m_pos[0..4]`: the axis first.
     pub(crate) pos: [(i32, i32); 4],
     /// 0 up, 1 right, 2 down, 3 left: where the second puyo sits.
@@ -88,6 +92,7 @@ impl Piece {
     pub(crate) fn new() -> Self {
         Self {
             shape: PieceShape::Doublet,
+            transpose: false,
             pos: [SPAWN, (0, 0), UNUSED, UNUSED],
             rotation: 0,
             color1: Color::Red,
@@ -102,13 +107,28 @@ impl Piece {
         }
     }
 
-    /// `MovePuyo::prepare`. The second puyo keeps its old cell until the
-    /// next `set_rotation`, as in Legacy.
-    pub(crate) fn prepare(&mut self, color1: Color, color2: Color) {
-        self.shape = PieceShape::Doublet;
-        self.rotation = 0;
-        self.pos[2] = UNUSED;
-        self.pos[3] = UNUSED;
+    /// `MovePuyo::prepare`. Triplets and quadruplets start turned right
+    /// (rotation 1), doublets and big pieces up. The cells other than the
+    /// axis keep their old places until the next `set_rotation`, as in
+    /// Legacy, except those the shape does not use (`setType`).
+    pub(crate) fn prepare(&mut self, shape: PieceShape, color1: Color, color2: Color) {
+        self.rotation = match shape {
+            PieceShape::Doublet | PieceShape::Big => 0,
+            _ => 1,
+        };
+        self.transpose = shape == PieceShape::TripletR;
+        self.shape = match shape {
+            PieceShape::TripletR => PieceShape::Triplet,
+            s => s,
+        };
+        match self.shape {
+            PieceShape::Doublet => {
+                self.pos[2] = UNUSED;
+                self.pos[3] = UNUSED;
+            }
+            PieceShape::Triplet => self.pos[3] = UNUSED,
+            _ => {}
+        }
         self.pos[0] = SPAWN;
         self.drop_counter = 0;
         self.fall_counter = 0;
@@ -121,14 +141,36 @@ impl Piece {
 
     /// Legacy Rule `own-piece-orientation`: rotation 0 puts the second puyo
     /// above the axis, 1 right, 2 below, 3 left (`MovePuyo::setRotation`).
+    /// A triplet's third puyo sits a quarter turn back from the second: left
+    /// of the axis at rotation 0, above it at 1, right at 2, below at 3. A
+    /// quadruplet or big piece is a square with the axis bottom left, the
+    /// second cell right of it, the third above it and the fourth above
+    /// the second, whatever its rotation.
     fn set_rotation(&mut self) {
         let (x, y) = self.pos[0];
+        match self.shape {
+            PieceShape::Quadruplet | PieceShape::Big => {
+                self.pos[1] = (x + 1, y);
+                self.pos[2] = (x, y + 1);
+                self.pos[3] = (x + 1, y + 1);
+                return;
+            }
+            _ => {}
+        }
         self.pos[1] = match self.rotation {
             0 => (x, y + 1),
             1 => (x + 1, y),
             2 => (x, y - 1),
             _ => (x - 1, y),
         };
+        if self.shape == PieceShape::Triplet {
+            self.pos[2] = match self.rotation {
+                1 => (x, y + 1),
+                2 => (x + 1, y),
+                3 => (x, y - 1),
+                _ => (x - 1, y),
+            };
+        }
     }
 
     /// `isAnyTouching`.
@@ -158,6 +200,7 @@ impl Piece {
         ctl: &mut Controls,
         moving: bool,
         quick_drop: bool,
+        colors: u8,
     ) -> MoveResult {
         let mut drop_points = 0;
         let mut quick_dropped = None;
@@ -172,7 +215,12 @@ impl Piece {
             self.hold_counter = 0;
         }
         if moving {
-            self.rotate(field, ctl);
+            match self.shape {
+                PieceShape::Doublet => self.rotate(field, ctl),
+                PieceShape::Triplet => self.rotate_triplet(field, ctl),
+                PieceShape::Quadruplet => self.rotate_quadruplet(ctl),
+                _ => self.turn_big(ctl, colors),
+            }
         }
         self.set_rotation();
         self.rotate_counter -= self.rotate_counter.signum();
@@ -403,6 +451,169 @@ impl Piece {
         }
     }
 
+    /// A triplet's rotations and kicks (`MovePuyo::setSpriteAngle`).
+    fn rotate_triplet(&mut self, field: &Field, ctl: &mut Controls) {
+        let empty = |x: i32, y: i32| field.is_empty(x, y);
+        let (x, y) = self.pos[0];
+        let (dx, dy) = [(1, 0), (0, -1), (-1, 0), (0, 1)][self.rotation as usize];
+        if ctl.a == 1 && empty(x + dx, y + dy) {
+            self.rotation = (self.rotation + 1) % 4;
+            self.rotate_counter = -8;
+            ctl.a += 1;
+        }
+        let (x, y) = self.pos[0];
+        let (dx, dy) = [(0, -1), (-1, 0), (0, 1), (1, 0)][self.rotation as usize];
+        if ctl.b == 1 && empty(x + dx, y + dy) {
+            self.rotation = (self.rotation + 3) % 4;
+            self.rotate_counter = 8;
+            ctl.b += 1;
+        }
+
+        // Up-kicks (the "7 rule").
+        let (x, y) = self.pos[0];
+        if ctl.a == 1 && self.rotation == 0 && empty(x + 1, y + 1) {
+            self.pos[0].1 += 1;
+            self.rotation = 1;
+            self.rotate_counter = -8;
+            ctl.a += 1;
+            self.kicked_up();
+        }
+        let (x, y) = self.pos[0];
+        if ctl.b == 1 && self.rotation == 1 && empty(x - 1, y + 1) {
+            self.pos[0].1 += 1;
+            self.rotation = 0;
+            self.rotate_counter = 8;
+            ctl.b += 1;
+            self.kicked_up();
+        }
+
+        // Ground kicks, shared with the doublet.
+        let (x, y) = self.pos[0];
+        if ctl.a == 1 && self.rotation == 1 && empty(x, y + 1) && !empty(x, y - 1) {
+            ctl.a += 1;
+            self.pos[0].1 += 1;
+            self.rotate_counter = -8;
+            self.rotation = 2;
+            self.kicked_up();
+        }
+        let (x, y) = self.pos[0];
+        if ctl.b == 1 && self.rotation == 3 && empty(x, y + 1) && !empty(x, y - 1) {
+            ctl.b += 1;
+            self.pos[0].1 += 1;
+            self.rotate_counter = 8;
+            self.rotation = 2;
+            self.kicked_up();
+        }
+        // The triplet's own ground kick.
+        let (x, y) = self.pos[0];
+        let (x2, y2) = self.pos[2];
+        if ctl.b == 1 && self.rotation == 0 && empty(x2, y2 + 1) && !empty(x, y - 1) {
+            ctl.b += 1;
+            self.pos[0].1 += 1;
+            self.rotate_counter = 8;
+            self.rotation = 3;
+            self.kicked_up();
+        }
+
+        // "Flip" with a ground kick. Legacy leaves the Button count alone
+        // here.
+        let [_, (x1, y1), (x2, y2), _] = self.pos;
+        if ctl.a == 1
+            && self.rotation == 2
+            && !empty(x1 + 1, y1)
+            && !empty(x1 - 1, y1)
+            && !empty(x2, y2 - 1)
+        {
+            self.rotate_counter = -8;
+            self.rotation = 3;
+            self.pos[0].1 += 1;
+            self.pos[0].0 += 1;
+            self.kicked_up();
+        }
+        let [_, (x1, y1), (x2, y2), _] = self.pos;
+        if ctl.b == 1
+            && self.rotation == 3
+            && !empty(x2 + 1, y2)
+            && !empty(x2 - 1, y2)
+            && !empty(x1, y1 - 1)
+        {
+            self.rotate_counter = 8;
+            self.rotation = 2;
+            self.pos[0].1 += 1;
+            self.pos[0].0 -= 1;
+            self.kicked_up();
+        }
+
+        // Wall kicks.
+        let (x, y) = self.pos[0];
+        if ctl.a == 1 && self.rotation == 0 && !empty(x + 1, y) && empty(x - 1, y) {
+            ctl.a += 1;
+            self.pos[0].0 -= 1;
+            self.rotate_counter = -8;
+            self.rotation = 1;
+        }
+        let [(x, y), (x1, y1), (x2, y2), _] = self.pos;
+        if ctl.b == 1
+            && self.rotation == 3
+            && !empty(x + 1, y)
+            && !empty(x2 + 1, y2)
+            && empty(x1, y1 - 1)
+        {
+            ctl.b += 1;
+            self.pos[0].0 -= 1;
+            self.rotate_counter = 8;
+            self.rotation = 2;
+        }
+        let [(x, y), _, (x2, y2), _] = self.pos;
+        if ctl.a == 1
+            && self.rotation == 2
+            && empty(x + 1, y)
+            && !empty(x - 1, y)
+            && empty(x2, y2 - 1)
+        {
+            ctl.a += 1;
+            self.pos[0].0 += 1;
+            self.rotate_counter = -8;
+            self.rotation = 3;
+        }
+        let (x, y) = self.pos[0];
+        if ctl.b == 1 && self.rotation == 1 && empty(x + 1, y) && !empty(x - 1, y) {
+            ctl.b += 1;
+            self.pos[0].0 += 1;
+            self.rotate_counter = 8;
+            self.rotation = 0;
+        }
+    }
+
+    /// A quadruplet turns on every press, wherever it is: only which
+    /// colours go where changes.
+    fn rotate_quadruplet(&mut self, ctl: &mut Controls) {
+        if ctl.a == 1 {
+            self.rotation = (self.rotation + 1) % 4;
+            self.rotate_counter = -8;
+            ctl.a += 1;
+        }
+        if ctl.b == 1 {
+            self.rotation = (self.rotation + 3) % 4;
+            self.rotate_counter = 8;
+            ctl.b += 1;
+        }
+    }
+
+    /// A big piece does not turn: A and B step its colour through the
+    /// Seat's colours.
+    fn turn_big(&mut self, ctl: &mut Controls, colors: u8) {
+        let n = i32::from(colors.max(1));
+        if ctl.a == 1 {
+            self.color_big = color_of((self.color_big as i32 + 1) % n);
+            ctl.a += 1;
+        }
+        if ctl.b == 1 {
+            self.color_big = color_of((self.color_big as i32 - 1).rem_euclid(n));
+            ctl.b += 1;
+        }
+    }
+
     fn kicked_up(&mut self) {
         self.fall_counter = 60;
         self.drop_counter += 10;
@@ -424,20 +635,69 @@ impl Piece {
         }
     }
 
-    /// A Remote Seat's `m`: the peer's piece as it moves, shown and nothing
-    /// else. Peer values are clamped so that a wild one cannot upset the
-    /// movement code.
+    /// A Remote Seat's `m`: the peer's piece as it moves. Its rotation
+    /// decides how the colours of a quadruplet in the coming `p` are laid
+    /// out; the rest is only shown. Peer values are clamped so that a wild
+    /// one cannot upset the movement code.
     pub(crate) fn mirror(&mut self, m: &Move) {
         let clamp = |(x, y): (i32, i32)| (x.clamp(-10, 20), y.clamp(-10, 20));
         self.pos = m.positions.map(clamp);
+        if (0..5).contains(&m.big_color) {
+            self.color_big = color_of(m.big_color);
+        }
         self.rotation = m.rotation.rem_euclid(4) as u32;
         self.rotate_counter = m.rotate_counter.clamp(-8, 8);
         self.flip_counter = m.flip_counter.clamp(-20, 20);
         self.fall_counter = m.fall_counter.clamp(0, 100);
     }
 
-    /// Cells and colours of the piece as placed by `createPuyo` (doublet).
-    pub(crate) fn cells(&self) -> [((i32, i32), Color); 2] {
-        [(self.pos[0], self.color1), (self.pos[1], self.color2)]
+    /// Cells and colours of the piece as `createPuyo` places it.
+    pub(crate) fn cells(&self) -> Vec<(i32, i32, Color)> {
+        self.layout(self.pos, self.color1, self.color2, self.color_big)
+    }
+
+    /// Legacy Rule `own-piece-orientation`, the colours: a doublet's axis
+    /// takes colour 1 and its second puyo colour 2. A triplet's axis and
+    /// third puyo take colour 1 and its second colour 2; transposed, the
+    /// axis and second take colour 1 and the third colour 2. A quadruplet's
+    /// cells (axis, right, above, above right) take colours 2,1,2,1 at
+    /// rotation 1, 1,1,2,2 at 2, 1,2,1,2 at 3 and 2,2,1,1 at 0: its rotation
+    /// travels in `m`, not in `p`. A big piece is all its own colour
+    /// (`Field::createPuyo`).
+    pub(crate) fn layout<C: Copy>(
+        &self,
+        pos: [(i32, i32); 4],
+        c1: C,
+        c2: C,
+        big: C,
+    ) -> Vec<(i32, i32, C)> {
+        let colours: Vec<C> = match (self.shape, self.transpose) {
+            (PieceShape::Triplet, false) => vec![c1, c2, c1],
+            (PieceShape::Triplet, true) => vec![c1, c1, c2],
+            (PieceShape::Quadruplet, _) => match self.rotation {
+                1 => vec![c2, c1, c2, c1],
+                2 => vec![c1, c1, c2, c2],
+                3 => vec![c1, c2, c1, c2],
+                _ => vec![c2, c2, c1, c1],
+            },
+            (PieceShape::Big, _) => vec![big; 4],
+            _ => vec![c1, c2],
+        };
+        colours
+            .into_iter()
+            .zip(pos)
+            .map(|(c, (x, y))| (x, y, c))
+            .collect()
+    }
+}
+
+/// The colour numbered `n` on the wire, Red for anything else.
+fn color_of(n: i32) -> Color {
+    match n {
+        1 => Color::Green,
+        2 => Color::Blue,
+        3 => Color::Yellow,
+        4 => Color::Purple,
+        _ => Color::Red,
     }
 }

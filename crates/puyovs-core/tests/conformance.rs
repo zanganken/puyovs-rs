@@ -66,6 +66,8 @@ fn expectation(name: &str) -> Expectation {
         "tsu-10p-room-1" | "tsu-10p-room-2" => Expectation::Pass,
         // Regressions from the local corpus (#42 follow-up).
         "tsu-2p-unread-at-match-end" => Expectation::Pass,
+        // Fever and Fever 15th (#45).
+        "fever-2p-1" | "fever-2p-2" | "fever15-2p-1" | "fever15-2p-2" => Expectation::Pass,
         _ => Expectation::ExpectedFail,
     }
 }
