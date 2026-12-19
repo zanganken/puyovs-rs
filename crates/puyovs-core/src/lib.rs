@@ -1,6 +1,8 @@
 //! Game logic. Must not depend on Bevy.
 
 pub mod conformance;
+pub mod game;
+mod legacy_float;
 pub mod message;
 pub mod rvs;
 

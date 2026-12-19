@@ -1,0 +1,5 @@
+# Floating point is allowed only in `src/legacy_float.rs`, which opts out.
+disallowed-types = [
+    { path = "f32", reason = "floats live only in legacy_float" },
+    { path = "f64", reason = "floats live only in legacy_float" },
+]

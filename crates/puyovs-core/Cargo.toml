@@ -8,3 +8,8 @@ publish.workspace = true
 
 [dependencies]
 flate2 = "1"
+
+# No floating point outside `legacy_float` (see that module).
+[lints.clippy]
+float_arithmetic = "deny"
+disallowed_types = "deny"
