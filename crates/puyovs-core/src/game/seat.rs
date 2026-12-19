@@ -1554,8 +1554,8 @@ fn garbage_phase(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutp
     }
 }
 
-/// `Player::counterGarbage`: a counter-attack's own animation, run outside
-/// the GARBAGE Phase (and, as in Legacy, on top of it when both run).
+/// `Player::counterGarbage`: a counter-attack's own animation, which runs
+/// whatever the Phase, after the GARBAGE Phase's handler.
 fn counter_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
     seats[i].garbage_timer += seats[i].garbage_speed;
     if seats[i].garbage_timer > seats[i].garbage_end {

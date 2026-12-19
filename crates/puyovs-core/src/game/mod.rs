@@ -12,7 +12,9 @@ mod rules;
 mod seat;
 mod snapshot;
 #[rustfmt::skip]
-pub mod tables;
+mod tables;
+#[cfg(test)]
+mod tables_spot_checks;
 
 use std::ops::BitOr;
 use std::time::Duration;

@@ -83,11 +83,13 @@ impl FeverGauge {
 
 /// `getFeverChain`: fever chain `kind` for `colors` colours and `chain`
 /// links, with every colour turned by `offset`, as a `dropField` string.
-/// Out-of-range values fall back as Legacy's do: 4 colours, 15 links,
-/// type 11.
 ///
 /// Legacy Rule `fever-chains`: the 468 chains are Legacy's own, as
-/// generated `const`s ([`FEVER_CHAINS`]).
+/// generated `const`s ([`FEVER_CHAINS`]). A length outside 3-15 gives the
+/// 15-link chain: an all clear's 2 extra links can take the first chain
+/// of a fever to 16 or 17 when the last fever ended at 14 or 15 (the
+/// length carries over from fever to fever). Colours outside 3-5 give 4,
+/// and a type past 11 type 11, which no Seat reaches.
 pub(crate) fn fever_chain(kind: u32, colors: u8, chain: i32, offset: u32) -> String {
     let colors = if (3..=5).contains(&colors) { colors } else { 4 };
     let chain = if (3..=15).contains(&chain) { chain } else { 15 };
@@ -102,4 +104,17 @@ pub(crate) fn fever_chain(kind: u32, colors: u8, chain: i32, offset: u32) -> Str
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fever_chain_past_15_links_is_the_15_link_one() {
+        for links in [16, 17, 2] {
+            assert_eq!(fever_chain(3, 4, links, 1), fever_chain(3, 4, 15, 1));
+        }
+        assert_ne!(fever_chain(3, 4, 14, 1), fever_chain(3, 4, 15, 1));
+    }
 }

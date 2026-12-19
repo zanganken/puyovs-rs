@@ -115,6 +115,12 @@ pub(crate) struct Rules {
     /// The opening pieces may be four of one colour (`m_allClearStart`).
     pub(crate) all_clear_start: bool,
     /// A Seat can lose as its fever ends (`m_feverDeath`).
+    ///
+    /// Legacy Rule `fever-death`: in Fever 15th and Endless Fever VS, a
+    /// Seat whose fever field covers the spawn cell (or the cell right of
+    /// it) as its fever ends loses then, before it goes back to its normal
+    /// field. Fever clears the base Rule Set's default, so there the lose
+    /// check after the turn's garbage looks at the normal field.
     pub(crate) fever_death: bool,
     /// A Local Seat placing a piece with garbage on its way earns one more
     /// garbage on its next link (`m_bonusEq`).
