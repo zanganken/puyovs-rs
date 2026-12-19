@@ -12,6 +12,7 @@ use puyovs_core::game::{
     Buttons, ColorCount, Driver, Phase, PreGame, RoomOptions, RuleSetKind, pregame_snapshot,
 };
 use puyovs_core::message::GameMessage;
+use puyovs_net::friendly::RoomRules;
 use puyovs_net::transport::LoopbackNetwork;
 use puyovs_net::version::ChannelKind;
 use puyovs_net::{
@@ -270,7 +271,7 @@ fn character_select_and_choice_reach_the_other_seat() {
 #[test]
 fn two_handles_play_a_tsu_match_to_a_result_and_rematch_with_wins_carried() {
     let (net, _relay, addr) = start();
-    let (mut alice, mut bob) = alice_and_bob(&net, addr, 2, RoomOptions::default());
+    let (mut alice, mut bob) = alice_and_bob(&net, addr, 2, options(ColorCount::PlayersChoose));
     alice.room.choose_character(3);
     bob.room.choose_character(7);
 
@@ -282,7 +283,7 @@ fn two_handles_play_a_tsu_match_to_a_result_and_rematch_with_wins_carried() {
         c[0].room.state() == RoomState::PickingColors
             && c[1].room.state() == RoomState::PickingColors
     });
-    // Players choose colours in a default Room: Bob takes 5 colours.
+    // Players choose colours in a colorselect Room: Bob takes 5 colours.
     alice.room.pick_colors(2);
     bob.room.pick_colors(3);
     run(&mut [&mut alice, &mut bob], idle, |c| {
@@ -851,4 +852,65 @@ fn a_friendly_rooms_description_follows_its_seats_and_wins() {
             Command::LeaveChannel { .. }
         ] if description.is_empty()
     ));
+}
+
+/// Both press Rematch; returns whether either Room went through the colour
+/// pick before the Match was on for both.
+fn rematch_and_see_pick(alice: &mut Client, bob: &mut Client) -> bool {
+    assert!(alice.room.rematch());
+    run(&mut [alice, bob], idle, |c| {
+        if c[1].room.can_rematch() {
+            assert!(c[1].room.rematch());
+        }
+        c[0].room.state() == RoomState::Playing && c[1].room.state() == RoomState::Playing
+            || c[0].room.state() == RoomState::PickingColors
+            || c[1].room.state() == RoomState::PickingColors
+    });
+    let picked = alice.room.state() == RoomState::PickingColors
+        || bob.room.state() == RoomState::PickingColors;
+    if picked {
+        alice.room.pick_colors(2);
+        bob.room.pick_colors(2);
+        run(&mut [alice, bob], idle, |c| {
+            c[0].room.state() == RoomState::Playing && c[1].room.state() == RoomState::Playing
+        });
+    }
+    picked
+        || alice.saw(|e| matches!(e, RoomEvent::PickingColors))
+        || bob.saw(|e| matches!(e, RoomEvent::PickingColors))
+}
+
+/// Legacy asks for a pick only when the Room's rules say so (`colors:0`, the
+/// `colorselect` option, or a `colors` outside 3-5, which keeps
+/// `pickColors` on); Rooms made with the defaults or with 3-5 colours fix
+/// the count and start the Match at once.
+#[test]
+fn only_a_room_that_asks_for_a_colour_pick_shows_the_menu() {
+    for (rules, menu) in [
+        ("rules:Tsu|default|Nplayers:2", false),
+        ("rules:Fever|default|Nplayers:2", false),
+        ("rules:Tsu|colors:3|Nplayers:2", false),
+        ("rules:Tsu|colors:4|Nplayers:2", false),
+        ("rules:Tsu|colors:5|Nplayers:2", false),
+        ("rules:Tsu|colors:0|Nplayers:2", true),
+        ("rules:Tsu|colors:6|Nplayers:2", true),
+    ] {
+        let (net, _relay, addr) = start();
+        let options = RoomRules::parse(rules).options;
+        let (mut alice, mut bob) = alice_and_bob(&net, addr, 2, options);
+        assert_eq!(
+            rematch_and_see_pick(&mut alice, &mut bob),
+            menu,
+            "colour menu for {rules}"
+        );
+    }
+}
+
+/// A Room opened from the ranked queue plays with the rule set's defaults:
+/// no pick.
+#[test]
+fn a_ranked_room_starts_its_match_without_a_colour_pick() {
+    let (net, _relay, addr) = start();
+    let (mut alice, mut bob) = ranked(&net, addr, 1);
+    assert!(!rematch_and_see_pick(&mut alice, &mut bob));
 }
