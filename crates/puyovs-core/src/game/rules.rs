@@ -37,7 +37,7 @@ pub struct RoomOptions {
     /// Pressing Up drops the piece straight down and locks it.
     pub quick_drop: bool,
     /// How many colours each Seat plays with.
-    pub colour_count: ColourCount,
+    pub color_count: ColorCount,
     /// Fever attack power, in percent. Only the Fever Rule Sets read it.
     pub fever_power: i32,
     /// The fever gauge at the start, 0-7 (anything else is 0). Only the
@@ -53,7 +53,7 @@ impl Default for RoomOptions {
             required_chain: 0,
             puyo_to_clear: 4,
             quick_drop: false,
-            colour_count: ColourCount::PlayersChoose,
+            color_count: ColorCount::PlayersChoose,
             fever_power: 100,
             initial_fever_count: 0,
         }
@@ -62,7 +62,7 @@ impl Default for RoomOptions {
 
 /// The Room's colours option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColourCount {
+pub enum ColorCount {
     /// Each player picks before the Match, possibly with a handicap; the
     /// choice arrives in [`SeatSetup`](super::SeatSetup).
     PlayersChoose,
@@ -169,8 +169,8 @@ impl Rules {
                 4
             },
             quick_drop: options.quick_drop,
-            fixed_colors: match options.colour_count {
-                ColourCount::Fixed(n @ 3..=5) => Some(n),
+            fixed_colors: match options.color_count {
+                ColorCount::Fixed(n @ 3..=5) => Some(n),
                 _ => None,
             },
             fever_power: positive(options.fever_power, 100),

@@ -53,7 +53,7 @@ use std::fmt::Write as _;
 
 use puyovs_core::conformance::{BoardColumn, Divergence, DivergenceReport, Field, board_rows};
 use puyovs_core::game::{
-    ColourCount, Diagnostic, Event, Match, MatchSetup, MatchView, Phase, Problem, RoomOptions,
+    ColorCount, Diagnostic, Event, Match, MatchSetup, MatchView, Phase, Problem, RoomOptions,
     RuleSetKind, SeatSetup, TickInput,
 };
 use serde::Deserialize;
@@ -145,6 +145,9 @@ pub struct SeatState {
     /// `m_nextList`, the next piece first.
     pub next: String,
     pub score: i32,
+    /// The normal garbage tray (`m_normalGarbage`): `cq` is garbage still
+    /// arriving from a chain in progress, `gq` garbage due on the next
+    /// turn.
     pub cq: i32,
     pub gq: i32,
     /// `LoseWinState`: 0 playing, 1 won, 2 lost, 3 lost and waiting for
@@ -159,9 +162,11 @@ pub struct SeatState {
     /// Fever traces only: the length of the next fever chain.
     #[serde(default)]
     pub fever_chain: Option<i32>,
-    /// Fever traces only: the fever garbage tray.
+    /// Fever traces only: the fever garbage tray (`m_feverGarbage`), its
+    /// `cq` (arriving).
     #[serde(default)]
     pub fever_cq: Option<i32>,
+    /// Fever traces only: the fever garbage tray's `gq` (due).
     #[serde(default)]
     pub fever_gq: Option<i32>,
 }
@@ -215,7 +220,7 @@ impl Trace {
                 initial_fever_count: o.initial_fever_count,
                 // The oracle fixes the Room's colours (`RuleSetInfo::colors`),
                 // the same for every Seat.
-                colour_count: ColourCount::Fixed(self.header.seats[0].colors),
+                color_count: ColorCount::Fixed(self.header.seats[0].colors),
                 ..RoomOptions::default()
             },
             seed: self.header.seed,

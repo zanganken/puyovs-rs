@@ -49,7 +49,7 @@ pub(crate) fn mt_draw(y: u32, n: u32) -> u32 {
 /// `LegacyPuyoRng::next(n)`: the x87 draw as a puyo colour, Red, Green,
 /// Blue, Yellow, Purple for 0-4, and Red for anything larger. The fever
 /// chain type is drawn this way too (see `fever-chain-type-collapse`).
-pub(crate) fn mt_colour(y: u32, n: u32) -> Color {
+pub(crate) fn mt_color(y: u32, n: u32) -> Color {
     match mt_draw(y, n) {
         1 => Color::Green,
         2 => Color::Blue,

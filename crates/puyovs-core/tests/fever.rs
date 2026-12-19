@@ -704,7 +704,7 @@ fn endless_fever_vs() {
         RuleSetKind::EndlessFeverVs,
         1,
         fever_options(),
-        vec![SeatSetup::local().pick_colours(4), remote(2, 0)],
+        vec![SeatSetup::local().pick_colors(4), remote(2, 0)],
     );
     for (seat, garbage) in [(0, 282), (1, 270)] {
         let s = m.view().seat(seat);

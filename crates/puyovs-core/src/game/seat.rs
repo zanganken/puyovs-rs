@@ -284,8 +284,15 @@ pub(crate) struct Seat {
     destroy_timer: i32,
     /// In tenths, like the garbage speed.
     garbage_timer: i32,
+    /// Legacy `m_EQ`: the garbage this link's chain sends, before any of
+    /// it offsets the Seat's own garbage; while defending, what it takes
+    /// off.
     eq: i32,
+    /// Legacy `m_bonusEQ`: the next link sends one garbage more (Fever, a
+    /// piece placed with garbage on its way).
     bonus_eq: bool,
+    /// Legacy `m_divider`: active Seats when the piece was placed, at
+    /// least 2; the attack formula divides by it plus one.
     divider: i32,
     attack_state: AttackState,
     has_moved: bool,
@@ -1877,13 +1884,13 @@ impl Seat {
     fn draw_fever_chain(&mut self, rules: &Rules, from_pieces: bool, links: i32) -> String {
         let kind = if from_pieces {
             match &mut self.rng {
-                PieceRng::Legacy(mt) => mt.colour(rules.fever_chain_types),
+                PieceRng::Legacy(mt) => mt.color(rules.fever_chain_types),
                 PieceRng::Classic(c) => c.next(4),
             }
         } else {
-            self.fever_rng_chain.colour(rules.fever_chain_types)
+            self.fever_rng_chain.color(rules.fever_chain_types)
         };
-        let offset = self.fever_rng_color.colour(u32::from(self.colors));
+        let offset = self.fever_rng_color.color(u32::from(self.colors));
         fever::fever_chain(kind as u32, self.colors, links, offset as u32)
     }
 

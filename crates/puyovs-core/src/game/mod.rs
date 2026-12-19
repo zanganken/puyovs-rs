@@ -17,7 +17,7 @@ pub mod tables;
 use std::ops::BitOr;
 use std::time::Duration;
 
-pub use rules::{ColourCount, RoomOptions, RuleSetKind};
+pub use rules::{ColorCount, RoomOptions, RuleSetKind};
 pub use snapshot::SnapshotError;
 
 use crate::message::{GameMessage, MessageError};
@@ -180,7 +180,7 @@ pub struct SeatSetup {
     /// Colours in play, 3-5.
     pub colors: u8,
     /// Garbage due on the Seat's first turn: the handicap of Legacy's
-    /// colour pick (see [`SeatSetup::pick_colours`]), 0 without one.
+    /// colour pick (see [`SeatSetup::pick_colors`]), 0 without one.
     pub handicap: i32,
     /// The server-assigned peer id.
     pub peer_id: u32,
@@ -220,8 +220,8 @@ impl SeatSetup {
     /// and 12 garbage, 2 is 4 colours, 3 is 5 colours and 4 is 5 colours
     /// and 12 garbage, which drops on the Seat's first turn. Any other
     /// index changes nothing. Only Rooms where
-    /// [players choose](ColourCount::PlayersChoose) use it.
-    pub fn pick_colours(self, index: i32) -> Self {
+    /// [players choose](ColorCount::PlayersChoose) use it.
+    pub fn pick_colors(self, index: i32) -> Self {
         let (colors, handicap) = match index {
             0 => (3, 0),
             1 => (3, 12),
