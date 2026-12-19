@@ -94,7 +94,10 @@ pub trait GameLogic {
 /// its own `p`. A recorded message's values are what the Seat's own client
 /// computed; this logic's values are what [`Match`] computed when it used
 /// that message, as reported by a desync [`Diagnostic`]. A message never
-/// used (left in the queue, or thrown away unread) recomputes nothing.
+/// used (left in the queue, or thrown away unread) recomputes nothing,
+/// unless a Seat won: the Match was decided with that message still in the
+/// queue, so Legacy never read it either and it is not checked. (The `p` or
+/// `n` a peer sends as it confirms a loss with `o` arrives that way.)
 pub struct MatchLogic;
 
 /// Ticks played past the end of the recording, so that the last messages
@@ -127,6 +130,8 @@ impl GameLogic for MatchLogic {
                 }
             }
         }
+        let view = player.view();
+        let decided = (0..view.seat_count()).any(|i| view.seat(i).won());
         let mut observations = Vec::new();
         for (seat, p) in replay.players.iter().enumerate() {
             let fed: Vec<_> = p.messages.iter().filter(|m| fed(&m.message)).collect();
@@ -144,6 +149,7 @@ impl GameLogic for MatchLogic {
             }
             for (j, m) in fed.iter().enumerate() {
                 let message = match problems.get(&(seat, j as u32)) {
+                    _ if !used[j] && decided => &m.message,
                     _ if !used[j] => continue,
                     Some(Problem::Discarded) => continue,
                     Some(Problem::Desync { computed, .. }) => computed,

@@ -1,6 +1,6 @@
 # Legacy replay fixtures
 
-15 Legacy Client `.rvs` v3 replays for the replay conformance tests that run in CI. They were picked from a local corpus of 10,855 community replays to cover each kind found there. The full corpus is never committed, because it contains player names. See [Collect a corpus of legacy replays](https://github.com/zanganken/puyovs-rs/issues/12).
+16 Legacy Client `.rvs` v3 replays for the replay conformance tests that run in CI. They were picked from a local corpus of 10,855 community replays to cover each kind found there. The full corpus is never committed, because it contains player names. See [Collect a corpus of legacy replays](https://github.com/zanganken/puyovs-rs/issues/12).
 
 ## What was changed
 
@@ -33,12 +33,13 @@ These are unchanged: format version, date, duration, seed, rules header, peer id
 | `tsu-2p-spectator-standard.rvs` | TSU_ONLINE | spectator | 2 / 2 | 2026/02/06 | 2545 | 24 | ordinary match, every seat `ONLINE` |
 | `tsu-2p-target1-chain2.rvs` | TSU_ONLINE | spectator | 2 / 2 | 2025/03/23 | 1122 | 30 | custom room: target point 1, required chain 2 |
 | `tsu-2p-target200-chain10.rvs` | TSU_ONLINE | spectator | 2 / 2 | 2025/03/09 | 6667 | 30 | custom room: target point 200, required chain 10 |
+| `tsu-2p-unread-at-match-end.rvs` | TSU_ONLINE | player | 2 / 2 | 2025/10/25 | 1028 | 0 | regression: the peer's last `p` arrives with its `o`, after the Match is decided, and is never read |
 
 Not covered, because the corpus has none: Endless Fever VS Online, offline replays, and format versions 1 and 2.
 
 ## Running the local corpus
 
-The 15 fixtures above run in `cargo test`. The full local corpus (about 10,855 replays, never committed because it holds player names) runs by hand, before merging game-logic changes:
+The 16 fixtures above run in `cargo test`. The full local corpus (about 10,855 replays, never committed because it holds player names) runs by hand, before merging game-logic changes:
 
 ```
 cargo xtask conformance                       # corpus/rvs, baseline corpus/conformance-baseline.txt
