@@ -70,14 +70,22 @@ pub enum PreGame {
     /// Legacy's Game draws for itself when it is created, below 100000
     /// (`Game::initGame`), which nobody has agreed on.
     Waiting { seed: u32 },
-    /// The first Match's colour pick (`Game::resetPlayers` has run): `seed`
-    /// is the agreed seed, `highlight` the index the colour menu stands on
-    /// (see [`SeatSetup::pick_colors`]), and `picked` whether the pick is
-    /// made.
+    /// A Match's colour pick (`Game::resetPlayers` has run, the first
+    /// pick or a later one of the Series): `seed` is the agreed seed,
+    /// `highlight` the index the colour menu stands on (see
+    /// [`SeatSetup::pick_colors`]), and `picked` whether the pick is made.
+    ///
+    /// The menu sets the Seat's colours from its 24th frame or when the
+    /// highlight first moves, whichever comes first
+    /// (`Player::chooseColor`). Before that the Seat keeps the colours it
+    /// had: `colors_before_menu` is `Some` of them (4 in the first pick,
+    /// the previous Match's in a later one), and `None` once the menu has
+    /// set them.
     PickingColors {
         seed: u32,
         highlight: i32,
         picked: bool,
+        colors_before_menu: Option<u8>,
     },
 }
 
@@ -91,8 +99,11 @@ pub enum PreGame {
 /// gauge at the Room's initial count (full in Endless Fever VS), no
 /// garbage due (270 in Endless Fever VS) and 4 colours, whatever the Room
 /// says: only the Match's start applies the Room's colours. Its Phase is
-/// IDLE (-1). In the colour pick it is PICKCOLORS (-2), its colours follow
-/// the menu, and a pick with a handicap adds its 12 garbage once made.
+/// IDLE (-1). In a colour pick it is PICKCOLORS (-2) with empty boards and
+/// reset counters, as `Player::reset` leaves a Seat whichever Match comes
+/// before; only its colours depend on that (see
+/// [`PreGame::PickingColors`]). They follow the menu, and a pick with a
+/// handicap adds its 12 garbage once made.
 pub fn pregame_snapshot(
     rule_set: RuleSetKind,
     options: &RoomOptions,
@@ -105,8 +116,13 @@ pub fn pregame_snapshot(
             seed,
             highlight,
             picked,
+            colors_before_menu,
         } => {
             let setup = SeatSetup::local().pick_colors(highlight);
+            let setup = SeatSetup {
+                colors: colors_before_menu.unwrap_or(setup.colors),
+                ..setup
+            };
             let handicap = if picked { setup.handicap } else { 0 };
             (Phase::PickColors, seed, SeatSetup { handicap, ..setup })
         }

@@ -743,6 +743,7 @@ fn the_first_colour_pick_snapshots_as_legacy_does() {
         seed: 5,
         highlight,
         picked,
+        colors_before_menu: None,
     };
     assert_eq!(&text(waiting), at(0, 0));
     assert_eq!(&text(waiting), at(0, 1));
@@ -750,4 +751,48 @@ fn the_first_colour_pick_snapshots_as_legacy_does() {
     assert_eq!(&text(pick(0, false)), at(30, 1));
     assert_eq!(&text(pick(4, true)), at(600, 0));
     assert_eq!(&text(pick(0, false)), at(600, 1));
+}
+
+/// A later colour pick, after a Match of 3 colours: PICKCOLORS with the newly
+/// agreed seed and empty boards, but until the menu sets the colours (its
+/// 24th frame, or a move of the highlight) the Seat still has the previous
+/// Match's.
+#[test]
+fn a_later_colour_pick_snapshots_as_legacy_does() {
+    let example = spectate_fixture("later-colour-pick");
+    assert_eq!(example.snapshots.len(), 10);
+    let options = RoomOptions {
+        color_count: ColorCount::PlayersChoose,
+        ..RoomOptions::default()
+    };
+    let at = |tick: u32, seat: usize| {
+        &example
+            .snapshots
+            .iter()
+            .find(|(t, s, _)| *t == tick && *s == seat)
+            .expect("snapshot in the fixture")
+            .2
+    };
+    let text = |highlight, picked, colors_before_menu| {
+        pregame_text(
+            RuleSetKind::Tsu,
+            &options,
+            PreGame::PickingColors {
+                seed: 77,
+                highlight,
+                picked,
+                colors_before_menu,
+            },
+        )
+    };
+    for tick in [0, 1] {
+        assert_eq!(&text(4, false, Some(3)), at(tick, 0), "Tick {tick}");
+        assert_eq!(&text(2, false, Some(3)), at(tick, 1), "Tick {tick}");
+    }
+    for tick in [24, 30] {
+        assert_eq!(&text(4, false, None), at(tick, 0), "Tick {tick}");
+        assert_eq!(&text(2, false, None), at(tick, 1), "Tick {tick}");
+    }
+    assert_eq!(&text(4, true, None), at(600, 0));
+    assert_eq!(&text(2, false, None), at(600, 1));
 }

@@ -15,7 +15,7 @@
 //               [--puyo-to-clear N] [--fever-power N]
 //               [--initial-fever-count N] [--spectate T1,T2,...]
 //               [--hold-confirms T] [--pregame T1,T2,...]
-//               [--highlights A,B]
+//               [--highlights A,B] [--later-pick T1,T2,...] [--next-seed N]
 //
 // With --hold-confirms, no peer confirms a garbage drop before Tick T, so
 // a Seat more than three drops ahead waits in WAITCONFIRMGARBAGE until
@@ -38,6 +38,14 @@
 // each Seat's colour menu stands (default 2, 4 colours), as a player who
 // moved it there; it shows from the pick's 25th frame. Seat 0 makes its
 // pick by itself when the colour timer runs out; Seat 1 never picks.
+//
+// With --later-pick, the output is a spectate fixture of a later colour
+// pick: the Match plays to its end (with --colors 3-5 as the colours both
+// Seats played with, standing for a first pick's result), then the Room asks
+// for the next pick (`Game::resetPlayers` with the colour pick on and
+// --next-seed as the agreed seed, --highlights as above). Each listed Tick T
+// gives the snapshots after the T-th `Game::playGame` of that pick; Tick 0 is
+// right after the reset. Nothing of the Match is printed.
 
 // Every standard header Puyolib uses comes first, so the access trick below
 // only reaches Puyolib's own classes.
@@ -401,6 +409,8 @@ struct Options {
 	int holdConfirms = 0;
 	std::vector<int> pregame;
 	std::vector<int> highlights { 2, 2 };
+	std::vector<int> laterPick;
+	unsigned nextSeed = 77;
 };
 
 std::vector<int> intList(const char* s)
@@ -455,6 +465,10 @@ Options parse(int argc, char** argv)
 			o.pregame = intList(v);
 		else if (k == "--highlights")
 			o.highlights = intList(v);
+		else if (k == "--later-pick")
+			o.laterPick = intList(v);
+		else if (k == "--next-seed")
+			o.nextSeed = static_cast<unsigned>(std::stoul(v));
 		else {
 			std::fprintf(stderr, "unknown option %s\n", k.c_str());
 			std::exit(2);
@@ -591,7 +605,8 @@ int main(int argc, char** argv)
 
 	// The Fever options only appear in Fever traces, so the Tsu traces stay
 	// as they were.
-	const bool spectate = !opt.spectate.empty();
+	const bool laterPick = !opt.laterPick.empty();
+	const bool spectate = !opt.spectate.empty() || laterPick;
 	std::string feverOptions;
 	if (g_fever) {
 		feverOptions = ",\"fever_power\":" + std::to_string(opt.feverPower)
@@ -668,8 +683,10 @@ int main(int argc, char** argv)
 				out.push_back(m);
 		}
 		if (spectate) {
-			for (auto& m : out)
-				std::fprintf(trace, "%d %d %s\n", tick, m.first, m.second.c_str());
+			for (auto& m : out) {
+				if (!laterPick)
+					std::fprintf(trace, "%d %d %s\n", tick, m.first, m.second.c_str());
+			}
 			if (std::find(opt.spectate.begin(), opt.spectate.end(), tick) != opt.spectate.end())
 				snapshots(tick);
 			if (finish)
@@ -721,6 +738,25 @@ int main(int argc, char** argv)
 		std::fputs(o.str().c_str(), trace);
 		if (finish)
 			break;
+	}
+	if (laterPick) {
+		// The next colour pick of the Series.
+		settings->pickColors = true;
+		for (size_t i = 0; i < 2; i++) {
+			game->m_players[i]->m_proposedRandomSeed = static_cast<int>(opt.nextSeed);
+			game->m_players[i]->m_spiceSelect = opt.highlights[i];
+		}
+		g_out.clear();
+		game->resetPlayers();
+		const int last = *std::max_element(opt.laterPick.begin(), opt.laterPick.end());
+		for (int t = 0; t <= last; t++) {
+			if (t > 0) {
+				g_out.clear();
+				game->playGame();
+			}
+			if (std::find(opt.laterPick.begin(), opt.laterPick.end(), t) != opt.laterPick.end())
+				snapshots(t);
+		}
 	}
 	std::fclose(trace);
 	// Puyolib's teardown is not exercised by its clients; skip it.
