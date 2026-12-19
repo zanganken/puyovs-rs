@@ -49,8 +49,8 @@ use std::fmt::Write as _;
 
 use puyovs_core::conformance::Divergence;
 use puyovs_core::game::{
-    Color, Diagnostic, Event, Match, MatchSetup, MatchView, Phase, Problem, PuyoKind, RoomOptions,
-    RuleSetKind, SeatSetup, TickInput,
+    Color, ColourCount, Diagnostic, Event, Match, MatchSetup, MatchView, Phase, Problem, PuyoKind,
+    RoomOptions, RuleSetKind, SeatSetup, TickInput,
 };
 use serde::Deserialize;
 
@@ -181,6 +181,10 @@ impl Trace {
                 margin_time: o.margin_time,
                 required_chain: o.required_chain,
                 puyo_to_clear: o.puyo_to_clear,
+                // The oracle fixes the Room's colours (`RuleSetInfo::colors`),
+                // the same for every Seat.
+                colour_count: ColourCount::Fixed(self.header.seats[0].colors),
+                ..RoomOptions::default()
             },
             seed: self.header.seed,
             seats: self
