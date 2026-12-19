@@ -145,7 +145,8 @@ impl Rules {
             target_point: positive(options.target_point, if tsu { 70 } else { 120 }),
             margin_time: options.margin_time * 60,
             required_chain: options.required_chain.max(0),
-            // The Fever Rule Sets always pop groups of 4 (`onInit`).
+            // Legacy Rule `fever-puyo-to-clear`: the Fever Rule Sets always
+            // pop groups of 4 (`onInit`), whatever the Room says.
             puyo_to_clear: if tsu {
                 positive(options.puyo_to_clear, 4)
             } else {
@@ -312,10 +313,12 @@ impl Rules {
         }
     }
 
-    /// `getTargetFromMargin`: the target point for the next piece. Constant
-    /// until the margin time elapses, then 3/4 and halved in turn every
-    /// 16 seconds, 13 steps at most, never below 1. Legacy divides by
-    /// `pow(2., step)`; the integer shift is exact.
+    /// Legacy Rule `margin-time` (`getTargetFromMargin`): the target point
+    /// for the next piece. Constant until the margin time elapses, then 3/4
+    /// and halved in turn every 16 seconds, 13 steps at most, never below
+    /// 1. Legacy divides by `pow(2., step)`; the integer shift is exact. A
+    /// Remote Seat takes its peer's margin timer from each `p`, unless it is
+    /// more than 20 seconds ahead of its own.
     pub(crate) fn target_at(&self, margin_timer: i32) -> i32 {
         if margin_timer < self.margin_time {
             return self.target_point;

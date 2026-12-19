@@ -26,6 +26,11 @@ impl ClassicRng {
 
 /// Three 256-entry colour pools (3, 4 and 5 colours) read with one shared
 /// index, as `ClassicPuyoRng` does.
+///
+/// Legacy Rule `tsu-piece-rng`: in Tsu every Seat's pieces come from the
+/// classic Puyo Puyo Tsu pools, shuffled from the Match seed alone, so all
+/// Seats get the same pieces. The opening is two 3-colour pairs, then the
+/// Seat's colours, and four of one colour stand (no redraw).
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ClassicPuyoRng {
     pool: [[Color; 256]; 3],
@@ -197,9 +202,12 @@ pub(crate) fn fever_garbage_column(cycle: u32) -> i32 {
     CYCLE[(cycle % 6) as usize]
 }
 
-/// The Tsu Rule Set's garbage columns (`Player::nuisanceDropPattern`): a
-/// bag of the six columns, refilled for every drop and whenever it runs
-/// out, from which each garbage puyo takes a column at random.
+/// Legacy Rule `tsu-garbage-bag`: the Tsu Rule Set's garbage columns
+/// (`Player::nuisanceDropPattern`): a bag of the six columns, refilled for
+/// every drop and whenever it runs out, from which each garbage puyo takes
+/// a column drawn from a Mersenne Twister seeded with the Match seed plus
+/// the Seat's peer id; the drawn column swaps with the last, which is
+/// removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NuisanceBag {
     mt: MersenneTwister,

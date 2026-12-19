@@ -174,6 +174,43 @@ fn the_endless_fever_vs_trace_outlasts_its_fever_time() {
     assert!(sent("fc") > 0 && sent("fo") > 0 && sent("l") > 0);
 }
 
+/// Legacy Rule `forgive-garbage`: every trace has turns where a Seat had
+/// garbage due when it sent `n`, and the Rust Remote Seats agree each time
+/// (the desync check computes the `g` or `n` they expect).
+#[test]
+fn forgive_garbage() {
+    for name in TRACES {
+        let t = trace(name);
+        let forgiven: usize = t.ticks.iter().map(|r| r.forgiven.len()).sum();
+        assert!(forgiven > 0, "{name}: no garbage forgiven");
+        check(name, &t).unwrap_or_else(|report| panic!("{report}"));
+    }
+}
+
+/// Legacy Rule `fever-chain-length`: the fever traces lengthen the fever
+/// chain after a success and shorten it by 1 and by 2 after failures,
+/// always within 3-15, and the Rust Seats follow every step.
+#[test]
+fn fever_chain_length() {
+    let mut steps = std::collections::BTreeSet::new();
+    for name in TRACES.iter().filter(|n| !n.starts_with("tsu")) {
+        let t = trace(name);
+        for seat in 0..2 {
+            let lengths: Vec<i32> = t
+                .ticks
+                .iter()
+                .filter_map(|r| r.seats[seat].fever_chain)
+                .collect();
+            assert!(lengths.iter().all(|l| (3..=15).contains(l)), "{name}");
+            steps.extend(lengths.windows(2).map(|w| w[1] - w[0]).filter(|d| *d != 0));
+        }
+        check(name, &t).unwrap_or_else(|report| panic!("{report}"));
+    }
+    for step in [1, -1, -2] {
+        assert!(steps.contains(&step), "no fever chain step of {step}");
+    }
+}
+
 /// The `tsu-default` trace with seat 2's score raised by 1000 on the first
 /// record after Tick 1000 where it has scored, and optionally an x87 note
 /// there. Returns the trace and the record's Tick.

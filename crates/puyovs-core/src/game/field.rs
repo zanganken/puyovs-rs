@@ -289,6 +289,10 @@ impl Field {
     /// `searchChain`'s scan: columns left to right, rows bottom to the 12th,
     /// each group of at least `puyo_to_clear` removed as it is found, with
     /// the nuisance beside it (but not the one above it in the 13th row).
+    ///
+    /// Legacy Rule `hidden-rows`: a puyo in the 13th row never links, and
+    /// the 14th and 15th rows are wiped before every search
+    /// ([`Field::clear_hidden_rows`]).
     pub(crate) fn pop_groups(&mut self, puyo_to_clear: i32) -> Vec<Group> {
         let mut marked = [[false; BOARD_HEIGHT]; BOARD_WIDTH];
         let mut groups = Vec::new();
