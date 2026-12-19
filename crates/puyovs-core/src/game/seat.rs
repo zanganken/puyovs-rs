@@ -923,7 +923,6 @@ impl Seat {
 
     /// `setLose` under `TsuOnlineRuleSet::onLose`: a Local Seat waits for
     /// its peers to confirm, a Remote Seat has simply lost.
-    /// `setLose`.
     fn set_lose(&mut self, seat: usize, out: &mut TickOutput) {
         self.lose_win = if self.remote() {
             LoseWin::Lost
@@ -1962,6 +1961,14 @@ fn lose_game(seats: &mut [Seat], i: usize) {
 }
 
 /// `Player::checkWinner`: the last active Seat not lost wins.
+///
+/// Legacy Rule `win-check`: a loss counts once it is final, a Local Seat's
+/// when every other active Seat has confirmed its `l` with `o`, a Remote
+/// Seat's as its `l` is taken. A Seat checks at its own CHECKALLCLEAR, and
+/// whenever a loser's LOSEDROP handler runs (in the Tick after the loss, and
+/// as it becomes final) unless the Seat is chaining. Winning puts the Seat in
+/// WIN_IDLE, and its next own Tick makes it idle: a winner that plays before
+/// the loser in the Tick order shows WIN_IDLE for one Tick.
 fn check_winner(seats: &mut [Seat], j: usize) {
     let active = seats.iter().filter(|s| s.active).count();
     let losers = seats
