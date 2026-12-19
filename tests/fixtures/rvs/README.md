@@ -83,3 +83,23 @@ Either one counts only if changing the round trip by at most the tolerance makes
 The report ends with an `Inconclusive` line that gives the margin and the tolerance in Ticks. An inconclusive fixture still counts as passing in `cargo test`, and a corpus file that turns from passed to inconclusive is not a regression.
 
 The cost is that a real desync inside that window isn't diagnosed: if this client's garbage logic were wrong by exactly the amount a change of the round trip within the tolerance explains, the file would show as inconclusive, not diverged. For player recordings that window is one Tick. For spectator recordings it is as wide as the jitter, so a noisy spectator recording can hide a forgiveness or drop-amount bug several Ticks, sometimes tens of Ticks, from the boundary. On the local corpus, widening the window for spectators moved 53 spectator files from diverged to inconclusive (22 of them at a margin of 2 Ticks, 8 at 9 Ticks or more, up to 23). A desync anywhere after the first divergence isn't diagnosed either, as for any file that fails.
+
+## Corpus divergences left unexplained
+
+Investigated for the code review of the game logic (spec #33, December 2026), against the local corpus (10,373 passed, 234 inconclusive, 248 diverged). Each one below is a garbage decision of a Remote Seat (`g` against `n`, or a `g` amount) that the latency model gets wrong. None is a game rule found to be wrong: what drops is always what the peer's own message says, and the game state stays as recorded.
+
+**The six 10-player-room files** (`10p/2025-09-06/`, player recordings): four are inconclusive and two diverge, all on forgiveness (`n` against `g`):
+
+- `TSU_(234356)_(5p)_.rvs`, Seat 2 at Tick 1414, margin 4 Ticks. The garbage came from a third Seat's chain, not the recording player's. The peer saw that chain over the third Seat's own connection, so the round trip between the recording client and the peer doesn't bound when the garbage came due there. The latency model only knows that round trip, so in rooms of more than two Seats it can't place garbage from a third Seat.
+- `TSU_(230851)_(6p)_.rvs`, Seat 6 at Tick 2312, margin 3 Ticks. The garbage was the recording player's own (a 2-chain sending 3). It came due here 4 Ticks before the peer's `p`, and the peer still forgave it, so on the peer's client it came due at least 3 Ticks later than one measured round trip allows. In a 6-Seat room, each peer re-simulates five other Seats, so how late its `d` comes varies more than the 1-Tick tolerance allows.
+
+Ruled out: a wrong game state. Every recorded `p` before these points agrees, scores included, so the attacks that fed the garbage were computed as the players' clients computed them.
+
+**The four Fever replays** (one Fever, three Fever 15th, all player recordings against the same two opponents): one is inconclusive and three diverge, at Ticks 2717 to 6155:
+
+- `FEVER_(190144)_..._3-1.rvs`, Seat 2 at Tick 6155: recorded `g|8`, computed `n`. The garbage came due here 17 Ticks before the peer's `p`, and the measured round trip (from the recording player's last `g`/`n` to the peer's `d`) was 11 Ticks longer than that. A likely cause, not confirmed: a peer answers `d` only when its copy of the recording player's Seat uses the `g`/`n`, and in fever that copy first waits for the `fe` or `fc` and re-simulates the fever chain. A `d` can then come back late for reasons that have nothing to do with the network, which makes the measured round trip too long, so the garbage looks forgiven.
+- `FEVER15_(164620)_..._5-5.rvs`, Seat 2 at Tick 3000: recorded `g|17`, computed 30. The second link of the recording player's chain came due here before the peer's `g`, but not on the peer's client. The round trip measured here was too short, the other way round.
+- `FEVER15_(164214)_..._3-3.rvs` (Seat 2 at Tick 5933, recorded `g|2` from the fever tray, computed `n`) and `FEVER15_(164708)_..._6-5.rvs` (inconclusive) are the same kind of decision at the end of a turn in fever.
+
+Ruled out: a wrong game state, as above (every earlier `p` agrees, scores included), and the Fever attack and tray rules as such, which the Fever golden traces check Tick by Tick against Legacy. The divergences go both ways, a round trip too long and too short, so no single change of the model would fix them all. Not tried: estimating the round trip from the shortest of the recent ones instead of the last. That would help the first case, but it could turn other files' passes into divergences, and the corpus has too few Fever replays to tell.
+
