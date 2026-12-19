@@ -878,6 +878,57 @@ fn attacker_deregistration() {
 }
 
 #[test]
+fn counter_attack_timing() {
+    // Two Remote Seats, target point 10. Seat 1 pops 4 reds: 40 points, 4
+    // garbage, due on Seat 2. Seat 2 then pops 5 greens: 100 points, 10
+    // garbage, 6 more than its own, so the link counters with 6.
+    let mut m = Match::new(MatchSetup {
+        rule_set: RuleSetKind::Tsu,
+        options: RoomOptions {
+            target_point: 10,
+            ..RoomOptions::default()
+        },
+        seed: 1,
+        seats: vec![SeatSetup::remote(1), SeatSetup::remote(2)],
+    });
+    // A pair that stays on each field, so that no pop is an all clear.
+    for seat in [0, 1] {
+        remote_turn(&mut m, seat, drop_pair((2, 2), 5));
+    }
+    remote_turn(&mut m, 0, drop_pair((0, 0), 0));
+    remote_turn(&mut m, 1, drop_pair((1, 1), 0));
+    remote_turn(&mut m, 1, drop_pair((3, 1), 1));
+    remote_turn(&mut m, 0, drop_pair((0, 0), 0));
+    assert_eq!(m.view().seat(1).garbage().ready, 4);
+
+    // The fifth green: where Seat 2's GARBAGE Phase ends, and where its
+    // counter lands on Seat 1.
+    m.tick(TickInput::new().receive(1, drop_pair((1, 1), 2)));
+    let (mut garbage_ended, mut landed) = (None, None);
+    let mut was_garbage = false;
+    for _ in 0..200 {
+        m.tick(TickInput::new());
+        let tick = m.view().tick();
+        let is_garbage = m.view().seat(1).phase() == Phase::Garbage;
+        if was_garbage && !is_garbage && garbage_ended.is_none() {
+            garbage_ended = Some(tick);
+        }
+        was_garbage = is_garbage;
+        let tray = m.view().seat(0).garbage();
+        if landed.is_none() && (tray.incoming, tray.ready) != (0, 0) {
+            landed = Some((tick, tray.incoming, tray.ready));
+        }
+    }
+    let ended = garbage_ended.expect("Seat 2 chained");
+    let (tick, incoming, ready) = landed.expect("the counter landed");
+    // All 6 are due at once: the counter came from the chain's last link.
+    assert_eq!((incoming, ready), (0, 6));
+    // The counter's animation took its first step in the Tick the GARBAGE
+    // Phase ended, so it lands 20 Ticks later, not 21.
+    assert_eq!(tick - ended, 20);
+}
+
+#[test]
 fn margin_time() {
     // A Remote Seat, target point 8, margin time 16 s (960 Ticks). Four
     // reds score 40 each time; each `p` carries the peer's margin timer.
