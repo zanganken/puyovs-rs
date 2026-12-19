@@ -1,4 +1,4 @@
-//! Replay conformance over the 15 committed `.rvs` v3 fixtures, plus codec
+//! Replay conformance over the 16 committed `.rvs` v3 fixtures, plus codec
 //! checks against real recordings. Each fixture is marked expected-fail until
 //! its slice lands (spec #33 order: spectator Tsu, player Tsu, custom room
 //! options, 10-player rooms, Fever, Fever 15th). A fixture that unexpectedly
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use puyovs_core::conformance::{self, Expectation, GameLogic, MatchLogic};
 use puyovs_core::rvs::Replay;
 
-const FIXTURES: [&str; 15] = [
+const FIXTURES: [&str; 16] = [
     "fever-2p-1",
     "fever-2p-2",
     "fever15-2p-1",
@@ -25,6 +25,7 @@ const FIXTURES: [&str; 15] = [
     "tsu-2p-spectator-standard",
     "tsu-2p-target1-chain2",
     "tsu-2p-target200-chain10",
+    "tsu-2p-unread-at-match-end",
 ];
 
 /// The game logic under test: `Match`, driven by the `ReplayPlayer`.
@@ -63,6 +64,8 @@ fn expectation(name: &str) -> Expectation {
         "tsu-2p-5-colours" => Expectation::Pass,
         // 10-player rooms, with inactive slots (#42).
         "tsu-10p-room-1" | "tsu-10p-room-2" => Expectation::Pass,
+        // Regressions from the local corpus (#42 follow-up).
+        "tsu-2p-unread-at-match-end" => Expectation::Pass,
         _ => Expectation::ExpectedFail,
     }
 }
@@ -164,4 +167,5 @@ fixture_tests! {
     tsu_2p_spectator_standard => "tsu-2p-spectator-standard",
     tsu_2p_target1_chain2 => "tsu-2p-target1-chain2",
     tsu_2p_target200_chain10 => "tsu-2p-target200-chain10",
+    tsu_2p_unread_at_match_end => "tsu-2p-unread-at-match-end",
 }
