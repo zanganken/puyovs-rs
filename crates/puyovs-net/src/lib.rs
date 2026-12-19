@@ -1,5 +1,11 @@
 //! Transport, PVS packet codec, session and Room. Must not depend on Bevy.
 //!
+//! The app talks to the network through a [`NetHandle`]: it sends
+//! [`Command`]s and polls [`Event`]s, while a dedicated thread services the
+//! [`transport::Transport`] every few milliseconds. Tests run the same handle
+//! over [`transport::LoopbackNetwork`], against a scripted server or the dev
+//! relay (`puyovs-relay`).
+//!
 //! # ENet adapter: `rusty_enet` (spike #35)
 //!
 //! The [`transport::Transport`] seam is backed by [`transport::EnetTransport`],
@@ -19,4 +25,12 @@
 //! patches but no wire changes. Run it with
 //! `crates/puyovs-net/tests/enet-interop/run.sh`; CI runs it on Linux.
 
+mod handle;
+pub mod packet;
+pub mod server_list;
+mod session;
+pub mod subchannel;
 pub mod transport;
+pub mod version;
+
+pub use handle::{Command, Event, LoginRejection, NetHandle, RankedRules, UserLevel};
