@@ -11,7 +11,9 @@ use common::{TIMEOUT, connect, wait_for};
 use puyovs_core::game::{Buttons, ColorCount, Driver, Phase, RoomOptions, RuleSetKind};
 use puyovs_net::transport::LoopbackNetwork;
 use puyovs_net::version::ChannelKind;
-use puyovs_net::{CloseReason, Command, Event, NetHandle, Room, RoomConfig, RoomEvent, RoomState};
+use puyovs_net::{
+    CloseReason, Command, Event, NetHandle, RankedReply, Room, RoomConfig, RoomEvent, RoomState,
+};
 use puyovs_relay::{Relay, RunningRelay};
 
 /// One client: its handle, its Room, and everything the Room did.
@@ -608,4 +610,121 @@ fn a_spectator_watches_the_match_without_a_seat() {
             counted: true
         }));
     assert_eq!(carol.room.state(), RoomState::Rematching);
+}
+
+fn ranked(net: &LoopbackNetwork, addr: SocketAddr, first_to: u32) -> (Client, Client) {
+    let config = |c: &mut RoomConfig| {
+        c.channel = ChannelKind::RankedTsu.channel("alice_vs_bob");
+        c.options = options(ColorCount::Fixed(4));
+        c.first_to = Some(first_to);
+    };
+    let mut alice = join_with(net, addr, "alice", config);
+    run(&mut [&mut alice], idle, |c| c[0].room.local_seat().is_some());
+    let mut bob = join_with(net, addr, "bob", config);
+    run(&mut [&mut alice, &mut bob], idle, |c| {
+        c[0].room.seat(1).name() == Some("bob") && c[1].room.local_seat().is_some()
+    });
+    (alice, bob)
+}
+
+fn sent(client: &Client, wanted: &Command) -> usize {
+    client.sent.iter().filter(|c| *c == wanted).count()
+}
+
+/// Ranked, as in Legacy: Rematch presses itself 5 s after the opponent is
+/// seated, every Rematch tells the queue (`accept`), and the loser reports
+/// the point (`score`).
+#[test]
+fn a_ranked_room_rematches_by_itself_and_reports_to_the_queue() {
+    let (net, _relay, addr) = start();
+    let (mut alice, mut bob) = ranked(&net, addr, 2);
+    let started = Instant::now();
+    run(&mut [&mut alice, &mut bob], idle, |c| {
+        c[0].room.state() == RoomState::Playing && c[1].room.state() == RoomState::Playing
+    });
+    assert!(started.elapsed() < TIMEOUT);
+    assert_eq!(sent(&alice, &Command::RankedAccept), 1);
+    assert_eq!(sent(&bob, &Command::RankedAccept), 1);
+    assert!(!alice.room.can_quit() && !bob.room.can_quit());
+
+    let alice_holds = |i: usize, _: &Client| if i == 0 { Buttons::DOWN } else { Buttons::NONE };
+    run(&mut [&mut alice, &mut bob], alice_holds, |c| {
+        c.iter().all(|c| c.saw(|e| *e == RoomEvent::MatchOver))
+    });
+    assert_eq!(sent(&alice, &Command::RankedScore), 1);
+    assert_eq!(sent(&bob, &Command::RankedScore), 0);
+
+    // The next point starts by itself too.
+    run(&mut [&mut alice, &mut bob], idle, |c| {
+        c.iter()
+            .all(|c| c.room.state() == RoomState::Playing && sent(c, &Command::RankedAccept) == 2)
+    });
+    // A ranked Room keeps the server's description.
+    assert!(!alice.sent.iter().chain(&bob.sent).any(
+        |c| matches!(c, Command::ChangeDescription { description, .. } if !description.is_empty())
+    ));
+}
+
+#[test]
+fn a_ranked_series_ends_when_the_server_says_so() {
+    let (net, _relay, addr) = start();
+    let (mut alice, mut bob) = ranked(&net, addr, 1);
+    run(&mut [&mut alice, &mut bob], idle, |c| {
+        c[0].room.state() == RoomState::Playing && c[1].room.state() == RoomState::Playing
+    });
+    let alice_holds = |i: usize, _: &Client| if i == 0 { Buttons::DOWN } else { Buttons::NONE };
+    run(&mut [&mut alice, &mut bob], alice_holds, |c| {
+        c.iter().all(|c| c.saw(|e| matches!(e, RoomEvent::SeriesWon { .. })))
+    });
+    let cleared = Command::ChangeDescription {
+        channel: ChannelKind::RankedTsu.channel("alice_vs_bob"),
+        description: String::new(),
+    };
+    assert_eq!(sent(&bob, &cleared), 1);
+    assert!(!bob.room.can_rematch());
+
+    bob.room.handle(&Event::Ranked(RankedReply::SeriesEnded));
+    bob.flush();
+    assert_eq!(bob.room.state(), RoomState::Closed(CloseReason::SeriesEnded));
+    assert!(bob.saw(|e| *e == RoomEvent::Closed(CloseReason::SeriesEnded)));
+    assert!(matches!(bob.sent.last(), Some(Command::LeaveChannel { .. })));
+}
+
+/// The winner (here the highest peer id) updates the Room's description
+/// between points, with each player's wins.
+#[test]
+fn a_friendly_rooms_description_follows_its_seats_and_wins() {
+    let (net, _relay, addr) = start();
+    let (mut alice, mut bob) = series(&net, addr, 2, options(ColorCount::Fixed(4)), Some(3));
+    let described = |c: &Client, part: &str| {
+        c.sent.iter().any(|cmd| {
+            matches!(cmd, Command::ChangeDescription { description, .. } if description.contains(part))
+        })
+    };
+    assert!(described(&alice, "|current:1|"));
+    assert!(described(&bob, "|current:2|"));
+    assert!(described(&bob, "|firstTo:3|"));
+
+    play_next_match(&mut alice, &mut bob);
+    let alice_holds = |i: usize, _: &Client| if i == 0 { Buttons::DOWN } else { Buttons::NONE };
+    run(&mut [&mut alice, &mut bob], alice_holds, |c| {
+        c[1].room.state() == RoomState::Idle
+    });
+    assert!(alice.id < bob.id);
+    assert!(described(&bob, "|currentscore:bob - 1\nalice - 0\n"));
+
+    // The last player out takes the Room off the list.
+    run(&mut [&mut alice, &mut bob], idle, |c| c[0].room.state() == RoomState::Idle);
+    bob.room.leave();
+    bob.flush();
+    run(&mut [&mut alice], idle, |c| c[0].room.seat(1).name().is_none());
+    alice.room.leave();
+    alice.flush();
+    assert!(matches!(
+        alice.sent[alice.sent.len() - 2..],
+        [
+            Command::ChangeDescription { ref description, .. },
+            Command::LeaveChannel { .. }
+        ] if description.is_empty()
+    ));
 }
