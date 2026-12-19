@@ -19,4 +19,5 @@
 //! patches but no wire changes. Run it with
 //! `crates/puyovs-net/tests/enet-interop/run.sh`; CI runs it on Linux.
 
+pub mod packet;
 pub mod transport;
