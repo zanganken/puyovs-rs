@@ -88,12 +88,14 @@ impl Rules {
         }
     }
 
-    /// `TsuOnlineRuleSet::endPhase` for a Local Seat: where each Phase goes
-    /// when its handler ends it.
-    pub(crate) fn next_phase(&self, phase: Phase, found_chain: bool) -> Phase {
+    /// `TsuOnlineRuleSet::endPhase`: where each Phase goes when its handler
+    /// ends it. A Remote Seat waits for its `g`/`n` where a Local Seat drops
+    /// garbage, and confirms nothing.
+    pub(crate) fn next_phase(&self, phase: Phase, found_chain: bool, remote: bool) -> Phase {
         match self.kind {
             RuleSetKind::Tsu => match phase {
-                Phase::GetReady => Phase::DropGarbage,
+                Phase::GetReady | Phase::CheckAllClear if remote => Phase::WaitGarbage,
+                Phase::GetReady | Phase::CheckAllClear => Phase::DropGarbage,
                 Phase::Prepare => Phase::Move,
                 Phase::Move => Phase::CreatePuyo,
                 Phase::CreatePuyo => Phase::DropPuyo,
@@ -103,8 +105,8 @@ impl Rules {
                 Phase::SearchChain => Phase::CheckAllClear,
                 Phase::DestroyPuyo => Phase::Garbage,
                 Phase::Garbage => Phase::DropPuyo,
-                Phase::CheckAllClear => Phase::DropGarbage,
-                Phase::DropGarbage => Phase::FallGarbage,
+                Phase::WaitGarbage | Phase::DropGarbage => Phase::FallGarbage,
+                Phase::FallGarbage if remote => Phase::CheckLoser,
                 Phase::FallGarbage => Phase::WaitConfirmGarbage,
                 Phase::WaitConfirmGarbage => Phase::CheckLoser,
                 Phase::CheckLoser => Phase::Prepare,

@@ -2,9 +2,10 @@
 #![allow(dead_code)]
 
 use puyovs_core::game::{
-    Buttons, Event, Match, MatchSetup, Phase, RoomOptions, RuleSetKind, SeatMessage, SeatSetup,
-    TickInput, TickOutput,
+    Buttons, Event, Match, MatchSetup, Phase, RoomOptions, RuleSetKind, SeatSetup, TickInput,
+    TickOutput,
 };
+use puyovs_core::message::GameMessage;
 
 /// Seed 6 deals (G,R) (R,G) (R,G) (R,B) (B,B) (R,G) (R,G). Placed so, the
 /// 4th red in column 0 pops, and the green above it falls into three more:
@@ -107,9 +108,9 @@ pub fn events(log: &[TickOutput]) -> Vec<Event> {
     log.iter().flat_map(|o| o.events.clone()).collect()
 }
 
-pub fn messages(log: &[TickOutput]) -> Vec<SeatMessage> {
+pub fn messages(log: &[TickOutput]) -> Vec<GameMessage> {
     log.iter()
-        .flat_map(|o| o.messages.iter().map(|(_, m)| m.clone()))
+        .flat_map(|o| o.messages.iter().map(|m| m.message.clone()))
         .collect()
 }
 

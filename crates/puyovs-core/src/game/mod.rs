@@ -17,8 +17,9 @@ use std::time::Duration;
 
 pub use rules::{RoomOptions, RuleSetKind};
 
+use crate::message::{GameMessage, MessageError};
 use rules::Rules;
-use seat::{Ctx, LoseWin, Seat};
+use seat::{LoseWin, Seat};
 
 /// Legacy Rule `tick-16ms`: one Tick is the integer `1000 / 60` = 16 ms, so
 /// the game runs at 62.5 Ticks per second, as the Legacy Client does
@@ -76,8 +77,14 @@ pub enum Phase {
     DropGarbage,
     FallGarbage,
     CheckLoser,
+    /// A Remote Seat waits for its `g` or `n`.
+    WaitGarbage,
     WaitConfirmGarbage,
     LoseDrop,
+    /// The Seat won.
+    WinIdle,
+    /// A Remote Seat topped out and waits for its `l`.
+    WaitLose,
 }
 
 /// The Buttons a Local Seat's player holds during one Tick.
@@ -111,6 +118,9 @@ impl BitOr for Buttons {
 pub enum Driver {
     /// Played on this machine, from Buttons in [`TickInput`].
     Local,
+    /// Played on another client and re-simulated here from the
+    /// [`GameMessage`]s that client sends, given to [`TickInput::receive`].
+    Remote,
 }
 
 /// One Seat of a [`MatchSetup`].
@@ -135,6 +145,15 @@ impl SeatSetup {
             driver: Driver::Local,
         }
     }
+
+    /// A Remote Seat for the peer `peer_id`, with Legacy's defaults.
+    pub fn remote(peer_id: u32) -> Self {
+        Self {
+            peer_id,
+            driver: Driver::Remote,
+            ..Self::local()
+        }
+    }
 }
 
 /// Everything that decides a Match before its first Tick.
@@ -142,19 +161,57 @@ impl SeatSetup {
 pub struct MatchSetup {
     pub rule_set: RuleSetKind,
     pub options: RoomOptions,
-    /// The agreed seed. There is no other source of randomness.
+    /// The agreed seed (see [`agreed_seed`]). There is no other source of
+    /// randomness.
     pub seed: u32,
     pub seats: Vec<SeatSetup>,
 }
 
-/// One Tick's input: the Buttons held on each Local Seat.
+/// One Seat's say in the seed: whether it is active, its peer id and the
+/// seed it proposed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeedProposal {
+    pub active: bool,
+    pub peer_id: u32,
+    pub seed: u32,
+}
+
+/// Legacy Rule `lowest-id-seed`: the Match seed is the proposal of the
+/// active Seat with the lowest peer id, except that the scan starts from
+/// Seat 0 whether or not it is active, so an inactive Seat 0 with the
+/// lowest id still supplies the seed (`Game::resetPlayers`). `None` when
+/// there are no Seats.
+pub fn agreed_seed(seats: &[SeedProposal]) -> Option<u32> {
+    let first = seats.first()?;
+    let mut lowest = first.peer_id;
+    let mut chosen = first;
+    for s in seats {
+        if s.active && s.peer_id < lowest {
+            lowest = s.peer_id;
+            chosen = s;
+        }
+    }
+    Some(chosen.seed)
+}
+
+/// A message received for a Remote Seat, as given to [`TickInput`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Incoming {
+    Message(GameMessage),
+    Text(String),
+}
+
+/// One Tick's input: the Buttons held on each Local Seat, and what arrived
+/// for each Remote Seat since the last Tick, in arrival order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickInput {
     held: Vec<Buttons>,
+    received: Vec<(usize, Incoming)>,
+    left: Vec<usize>,
 }
 
 impl TickInput {
-    /// No Buttons held anywhere.
+    /// No Buttons held anywhere, nothing received.
     pub fn new() -> Self {
         Self::default()
     }
@@ -168,37 +225,44 @@ impl TickInput {
         self
     }
 
-    fn held(&self, seat: usize) -> Buttons {
-        self.held.get(seat).copied().unwrap_or_default()
+    /// `message` arrived from the peer playing Remote Seat `seat`.
+    pub fn receive(mut self, seat: usize, message: GameMessage) -> Self {
+        self.received.push((seat, Incoming::Message(message)));
+        self
+    }
+
+    /// The game-channel text `text` arrived from the peer playing Remote
+    /// Seat `seat`. Text that does not parse is still queued and read the
+    /// way Legacy reads it, with a [`Diagnostic`].
+    pub fn receive_text(mut self, seat: usize, text: &str) -> Self {
+        self.received.push((seat, Incoming::Text(text.to_owned())));
+        self
+    }
+
+    /// The peer playing Seat `seat` left the Room.
+    pub fn leave(mut self, seat: usize) -> Self {
+        self.left.push(seat);
+        self
     }
 }
 
-/// The payload of a `p` message: a Local Seat's piece committed to its
-/// field. Field names follow the wire order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Placement {
-    pub color1: i32,
-    pub color2: i32,
-    pub color_big: i32,
-    /// Legacy Rule `own-piece-legal-p`: the axis first, then the second
-    /// puyo, then two more cells that a doublet leaves at (-10, -10).
-    pub positions: [(i32, i32); 4],
-    pub score_val: i32,
-    pub drop_bonus: i32,
-    pub margin_timer: i32,
-    pub divider: i32,
-    pub bonus_eq: i32,
+/// Who an outbound message goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recipient {
+    /// Everyone in the Room.
+    Room,
+    /// Only the peer playing this Seat.
+    Peer(usize),
 }
 
-/// A message a Local Seat sends its peers.
+/// A game message this client sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SeatMessage {
-    /// `p|...`
-    Place(Placement),
-    /// `n`: the turn ended with no garbage dropped.
-    NoGarbage,
-    /// `l`: the Seat lost.
-    Lose,
+pub struct Outbound {
+    /// The Seat it is about: the Local Seat that sends `p`, `g`, `n`, `l` or
+    /// `fo`, or the Remote Seat that `d` or `o` answers.
+    pub seat: usize,
+    pub to: Recipient,
+    pub message: GameMessage,
 }
 
 /// A group of puyos popped together.
@@ -209,7 +273,7 @@ pub struct PoppedGroup {
     pub cells: Vec<(i32, i32)>,
 }
 
-/// Something the presentation layer shows or plays.
+/// Something the presentation layer shows or plays, or a [`Diagnostic`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// Groups popped as link `chain` of a chain.
@@ -224,18 +288,80 @@ pub enum Event {
         chain: u32,
         amount: i32,
     },
+    /// Garbage fell on the Seat's field.
+    GarbageDropped { seat: usize, amount: i32 },
     /// The field was cleared.
     AllClear { seat: usize },
-    /// The Seat topped out.
+    /// The Seat lost.
     Lost { seat: usize },
+    /// Something a peer sent was wrong. Logged, never acted on beyond
+    /// Legacy's own handling.
+    Diagnostic(Diagnostic),
+}
+
+/// A message from a peer that this client could not take at face value.
+/// The Match still does what Legacy does with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// The Seat the message was for.
+    pub seat: usize,
+    /// Which message, counting from 0 every message received for the Seat
+    /// (see [`SeatView::received_messages`]); `None` when it is about no
+    /// single message.
+    pub message: Option<u32>,
+    pub problem: Problem,
+}
+
+/// What was wrong, in a [`Diagnostic`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// The message disagrees with this client's simulation of the Seat:
+    /// `computed` is what this client would have sent in its place. The
+    /// received message is applied.
+    Desync {
+        received: GameMessage,
+        computed: GameMessage,
+    },
+    /// The text is not a valid message. It is queued and read the way
+    /// Legacy reads it.
+    Malformed { text: String, error: MessageError },
+    /// The message breaks the rules (`reason` says how). Legacy's handling
+    /// applies, for example puyos placed off the board are dropped.
+    Illegal {
+        message: GameMessage,
+        reason: &'static str,
+    },
+    /// The Seat waited for `l` and threw this message away unread.
+    Discarded,
+    /// Not something a Remote Seat in a Match takes (no such Seat, not a
+    /// Remote Seat, the peer has left, or not an in-Match message). Ignored.
+    Ignored,
 }
 
 /// What one Tick produced.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickOutput {
-    /// Messages for peers, by sending Seat.
-    pub messages: Vec<(usize, SeatMessage)>,
+    /// Messages for peers, in the order Legacy sends them.
+    pub messages: Vec<Outbound>,
     pub events: Vec<Event>,
+}
+
+impl TickOutput {
+    fn send(&mut self, seat: usize, message: GameMessage) {
+        self.messages.push(Outbound {
+            seat,
+            to: Recipient::Room,
+            message,
+        });
+    }
+
+    fn diagnose(&mut self, seat: usize, message: Option<u32>, problem: Problem) {
+        self.events.push(Event::Diagnostic(Diagnostic {
+            seat,
+            message,
+            problem,
+        }));
+    }
 }
 
 /// One game between Seats, from the ready signal until a winner is decided.
@@ -244,6 +370,8 @@ pub struct Match {
     rules: Rules,
     tick: u32,
     seats: Vec<Seat>,
+    /// Legacy `Game::m_stopChaining`, the three-turn confirm stall.
+    stop_chaining: bool,
 }
 
 impl Match {
@@ -252,35 +380,43 @@ impl Match {
         let seats = setup
             .seats
             .iter()
-            .map(|s| Seat::new(&rules, setup.seed, s.colors.clamp(3, 5)))
+            .map(|s| Seat::new(&rules, setup.seed, s))
             .collect();
         Self {
             rules,
             tick: 0,
             seats,
+            stop_chaining: false,
         }
     }
 
-    /// Advance the Match by one Tick.
+    /// Advance the Match by one Tick: what arrived is taken in first, then
+    /// every Seat plays in Seat order.
     pub fn tick(&mut self, input: TickInput) -> TickOutput {
         let mut out = TickOutput::default();
-        for (i, seat) in self.seats.iter_mut().enumerate() {
-            seat.controls.sample(input.held(i));
+        let TickInput {
+            held,
+            received,
+            left,
+        } = input;
+        for (seat, incoming) in received {
+            seat::receive(&mut self.seats, seat, incoming, &mut out);
         }
-        let seats = self.seats.len();
-        for i in 0..seats {
-            let active = self
-                .seats
-                .iter()
-                .filter(|s| s.lose_win == LoseWin::Playing)
-                .count();
-            let ctx = Ctx {
-                rules: &self.rules,
-                seat: i,
-                seats,
-                active,
-            };
-            self.seats[i].play(&ctx, &mut out);
+        for seat in left {
+            seat::leave(&mut self.seats, seat, &mut out);
+        }
+        for (i, seat) in self.seats.iter_mut().enumerate() {
+            seat.controls
+                .sample(held.get(i).copied().unwrap_or_default());
+        }
+        for i in 0..self.seats.len() {
+            seat::play(
+                &mut self.seats,
+                i,
+                &self.rules,
+                &mut self.stop_chaining,
+                &mut out,
+            );
         }
         self.tick += 1;
         out
@@ -401,7 +537,41 @@ impl SeatView<'_> {
         self.s.chain
     }
 
+    /// Topped out (or left), whether or not every peer has confirmed it.
     pub fn lost(&self) -> bool {
-        self.s.lose_win != LoseWin::Playing
+        matches!(self.s.lose_win, LoseWin::LoseWait | LoseWin::Lost)
     }
+
+    pub fn won(&self) -> bool {
+        self.s.lose_win == LoseWin::Win
+    }
+
+    /// Garbage on its way to the Seat.
+    pub fn garbage(&self) -> GarbageQueue {
+        GarbageQueue {
+            incoming: self.s.garbage.cq,
+            ready: self.s.garbage.gq,
+        }
+    }
+
+    /// Messages received for this Seat so far, `d` and `o` included. The
+    /// index in a [`Diagnostic`] counts the same way.
+    pub fn received_messages(&self) -> u32 {
+        self.s.inbox.received
+    }
+
+    /// Messages queued for this Remote Seat and not yet used.
+    pub fn queued_messages(&self) -> usize {
+        self.s.inbox.queue.len()
+    }
+}
+
+/// A Seat's garbage tray (Legacy's `cq` and `gq`). `ready` can go below 0
+/// when the Seat has offset more than it was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GarbageQueue {
+    /// Sent by a chain still going on.
+    pub incoming: i32,
+    /// Due to drop on the Seat's next turn.
+    pub ready: i32,
 }

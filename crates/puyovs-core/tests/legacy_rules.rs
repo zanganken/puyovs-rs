@@ -7,9 +7,8 @@ mod common;
 use std::time::Duration;
 
 use common::*;
-use puyovs_core::game::{
-    Buttons, Color, Phase, PuyoKind, RoomOptions, SeatMessage, TICK, TickInput,
-};
+use puyovs_core::game::{Buttons, Color, Phase, PuyoKind, RoomOptions, TICK, TickInput};
+use puyovs_core::message::GameMessage;
 
 /// Ticks until the first piece is steered: 120 of GETREADY, then the empty
 /// turn-end Phases (see `phase_tick_order`).
@@ -148,11 +147,11 @@ fn soft_drop() {
     assert_eq!(fc(&m), 4 + 10 * 2 + 48);
 }
 
-fn placements(log: &[puyovs_core::game::TickOutput]) -> Vec<puyovs_core::game::Placement> {
+fn placements(log: &[puyovs_core::game::TickOutput]) -> Vec<puyovs_core::message::Place> {
     messages(log)
         .into_iter()
         .filter_map(|m| match m {
-            SeatMessage::Place(p) => Some(p),
+            GameMessage::Place(p) => Some(p),
             _ => None,
         })
         .collect()

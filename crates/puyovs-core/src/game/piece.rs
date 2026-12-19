@@ -7,6 +7,7 @@
 
 use super::field::Field;
 use super::{Buttons, Color, PieceShape};
+use crate::message::Move;
 
 /// Legacy `RuleSet::m_fastDrop`: fall-counter units added per Tick of soft
 /// drop. 100 units are one row.
@@ -386,6 +387,18 @@ impl Piece {
         if ctl.b == 1 && !self.flip && self.flip_counter >= 0 && walled {
             self.flip_counter = -20;
         }
+    }
+
+    /// A Remote Seat's `m`: the peer's piece as it moves, shown and nothing
+    /// else. Peer values are clamped so that a wild one cannot upset the
+    /// movement code.
+    pub(crate) fn mirror(&mut self, m: &Move) {
+        let clamp = |(x, y): (i32, i32)| (x.clamp(-10, 20), y.clamp(-10, 20));
+        self.pos = m.positions.map(clamp);
+        self.rotation = m.rotation.rem_euclid(4) as u32;
+        self.rotate_counter = m.rotate_counter.clamp(-8, 8);
+        self.flip_counter = m.flip_counter.clamp(-20, 20);
+        self.fall_counter = m.fall_counter.clamp(0, 100);
     }
 
     /// Cells and colours of the piece as placed by `createPuyo` (doublet).

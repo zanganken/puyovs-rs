@@ -1,0 +1,156 @@
+//! The `ReplayPlayer`: plays a recorded [`Replay`] through a [`Match`],
+//! feeding each recorded message at the Tick it was received, and seeks by
+//! re-simulating from a cached [`Match`] clone.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use crate::game::{
+    Driver, Match, MatchSetup, MatchView, RoomOptions, RuleSetKind, SeatSetup, TickInput,
+    TickOutput,
+};
+use crate::message::GameMessage;
+use crate::rvs::Replay;
+
+/// Ticks between cached `Match` clones.
+const CACHE_EVERY: u32 = 600;
+
+/// Legacy's `RecordState::REPLAYING` feed skips the fever colour menu.
+pub(crate) fn fed(message: &GameMessage) -> bool {
+    !matches!(
+        message,
+        GameMessage::SpiceSelect { .. } | GameMessage::ColourSelect { .. }
+    )
+}
+
+/// What the `ReplayPlayer` cannot play yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsupported {
+    /// A Rule Set other than online Tsu (the `.rvs` rules number).
+    RuleSet(i32),
+    /// A Seat that is not an active Remote Seat: the recording player's own
+    /// Seat, or an empty slot.
+    Seat(usize),
+}
+
+impl fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RuleSet(r) => write!(f, "rule set {r} is not supported yet"),
+            Self::Seat(s) => write!(f, "seat {} is not an active online seat", s + 1),
+        }
+    }
+}
+
+impl std::error::Error for Unsupported {}
+
+/// The `.rvs` rules number of Legacy's online Tsu.
+const TSU_ONLINE: i32 = 5;
+/// The `.rvs` player type of a Seat played on another client.
+const ONLINE: u8 = 2;
+
+/// The `MatchSetup` a replay was played with.
+pub fn setup(replay: &Replay) -> Result<MatchSetup, Unsupported> {
+    let r = &replay.rules;
+    if r.rule_set != TSU_ONLINE {
+        return Err(Unsupported::RuleSet(r.rule_set));
+    }
+    let seats = replay
+        .players
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if p.active == 0 || p.player_type != ONLINE {
+                return Err(Unsupported::Seat(i));
+            }
+            Ok(SeatSetup {
+                character: p.character,
+                colors: p.colors,
+                peer_id: p.online_id as u32,
+                driver: Driver::Remote,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(MatchSetup {
+        rule_set: RuleSetKind::Tsu,
+        options: RoomOptions {
+            target_point: r.target_point,
+            margin_time: r.margin_time,
+            required_chain: r.required_chain,
+            puyo_to_clear: r.puyo_to_clear,
+        },
+        seed: replay.seed,
+        seats,
+    })
+}
+
+/// Plays a replay one Tick at a time, and seeks.
+#[derive(Debug, Clone)]
+pub struct ReplayPlayer {
+    current: Match,
+    /// Messages by the Tick they were received, in recorded order.
+    messages: BTreeMap<u32, Vec<(usize, GameMessage)>>,
+    /// `cache[k]` is the Match at Tick `k * CACHE_EVERY`.
+    cache: Vec<Match>,
+}
+
+impl ReplayPlayer {
+    pub fn new(replay: &Replay) -> Result<Self, Unsupported> {
+        let current = Match::new(setup(replay)?);
+        let mut messages: BTreeMap<u32, Vec<(usize, GameMessage)>> = BTreeMap::new();
+        for (seat, p) in replay.players.iter().enumerate() {
+            for m in p.messages.iter().filter(|m| fed(&m.message)) {
+                let tick = m.tick.max(0) as u32;
+                messages
+                    .entry(tick)
+                    .or_default()
+                    .push((seat, m.message.clone()));
+            }
+        }
+        // Legacy feeds Seat by Seat within a Tick.
+        for list in messages.values_mut() {
+            list.sort_by_key(|(seat, _)| *seat);
+        }
+        Ok(Self {
+            cache: vec![current.clone()],
+            current,
+            messages,
+        })
+    }
+
+    /// The Match as it stands.
+    pub fn current(&self) -> &Match {
+        &self.current
+    }
+
+    pub fn view(&self) -> MatchView<'_> {
+        self.current.view()
+    }
+
+    /// Plays one Tick, with the messages recorded for it.
+    pub fn tick(&mut self) -> TickOutput {
+        let t = self.current.view().tick();
+        let mut input = TickInput::new();
+        for (seat, m) in self.messages.get(&t).into_iter().flatten() {
+            input = input.receive(*seat, m.clone());
+        }
+        let out = self.current.tick(input);
+        let t = self.current.view().tick();
+        if t.is_multiple_of(CACHE_EVERY) && self.cache.len() as u32 == t / CACHE_EVERY {
+            self.cache.push(self.current.clone());
+        }
+        out
+    }
+
+    /// Moves to Tick `tick`, back from the nearest cached clone or forward
+    /// by playing.
+    pub fn seek(&mut self, tick: u32) {
+        if tick < self.current.view().tick() {
+            let k = ((tick / CACHE_EVERY) as usize).min(self.cache.len() - 1);
+            self.current = self.cache[k].clone();
+        }
+        while self.current.view().tick() < tick {
+            self.tick();
+        }
+    }
+}

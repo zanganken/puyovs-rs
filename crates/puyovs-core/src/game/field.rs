@@ -52,6 +52,17 @@ impl Puyo {
         }
     }
 
+    /// A nuisance puyo dropped as garbage: created in the 14th row,
+    /// `offset` rows higher on screen per full row already dropped, and
+    /// falling at once (`addNuisancePuyo(x, gridY - 2, 1, offset)`).
+    fn garbage(offset: i32) -> Self {
+        Self {
+            fall_flag: 1,
+            sprite_y: rest_y(BOARD_HEIGHT as i32 - 2 + offset),
+            ..Self::new(PuyoKind::Nuisance, 0)
+        }
+    }
+
     fn land(&mut self) {
         self.fall_flag = 0;
         self.sprite_y = self.target_y;
@@ -261,7 +272,8 @@ impl Field {
     }
 
     /// `searchChain`'s scan: columns left to right, rows bottom to the 12th,
-    /// each group of at least `puyo_to_clear` removed as it is found.
+    /// each group of at least `puyo_to_clear` removed as it is found, with
+    /// the nuisance beside it (but not the one above it in the 13th row).
     pub(crate) fn pop_groups(&mut self, puyo_to_clear: i32) -> Vec<Group> {
         let mut marked = [[false; BOARD_HEIGHT]; BOARD_WIDTH];
         let mut groups = Vec::new();
@@ -280,7 +292,16 @@ impl Field {
                 let mut cells = Vec::new();
                 self.connect(x, y, color, &mut marked, &mut cells);
                 if cells.len() as i32 >= puyo_to_clear {
-                    for &(cx, cy) in &cells {
+                    for &(cx, cy) in cells.iter().rev() {
+                        for (dx, dy) in [(0, 1), (1, 0), (0, -1), (-1, 0)] {
+                            let (nx, ny) = (cx + dx, cy + dy);
+                            if ny == NO_LINK_ROW {
+                                continue;
+                            }
+                            if matches!(self.get(nx, ny), Some(p) if p.kind == PuyoKind::Nuisance) {
+                                self.take(nx, ny);
+                            }
+                        }
                         self.take(cx, cy);
                     }
                     groups.push((color, cells));
@@ -288,6 +309,37 @@ impl Field {
             }
         }
         groups
+    }
+
+    /// `predictChain`: how many links the chain set off now will have, run
+    /// on a copy with every puyo dropped at once between links.
+    pub(crate) fn predict_chain(&self, puyo_to_clear: i32) -> u32 {
+        let mut copy = self.clone();
+        let mut chain = 0;
+        while !copy.pop_groups(puyo_to_clear).is_empty() {
+            chain += 1;
+            for x in 0..BOARD_WIDTH as i32 {
+                for y in 0..BOARD_HEIGHT as i32 {
+                    copy.drop_single(x, y);
+                }
+            }
+        }
+        chain
+    }
+
+    /// One garbage puyo of `Field::dropGarbage`: created in the 14th row of
+    /// column `x` unless that cell is taken, then dropped onto the stack.
+    /// `offset` is how many full rows were dropped before it.
+    pub(crate) fn drop_garbage_puyo(&mut self, x: i32, offset: i32) {
+        let y = BOARD_HEIGHT as i32 - 2;
+        if !in_board(x, y) || self.is_puyo(x, y) {
+            return;
+        }
+        self.cells[x as usize][y as usize] = Some(Puyo::garbage(offset));
+        let new_y = self.drop_single(x, y).expect("just added");
+        let p = self.get_mut(x, new_y).expect("just dropped");
+        p.target_y = rest_y(new_y);
+        self.sweep_fall = 0;
     }
 
     /// `findConnectedLoop`: depth first, up, right, down, left, never into
