@@ -124,3 +124,72 @@ pub fn attack(log: &[TickOutput]) -> Vec<i32> {
         })
         .collect()
 }
+
+/// A Local Seat 0 against a Remote Seat 1 (peer id 7).
+pub fn two_seat(seed: u32, options: RoomOptions) -> Match {
+    Match::new(MatchSetup {
+        rule_set: RuleSetKind::Tsu,
+        options,
+        seed,
+        seats: vec![SeatSetup::local(), SeatSetup::remote(7)],
+    })
+}
+
+/// A Remote Seat's `p` for a pair at two cells, scoring nothing.
+pub fn remote_place(colors: (i32, i32), a: (i32, i32), b: (i32, i32)) -> GameMessage {
+    GameMessage::Place(puyovs_core::message::Place {
+        color1: colors.0,
+        color2: colors.1,
+        color_big: colors.0,
+        positions: [a, b, (-10, -10), (-10, -10)],
+        score_val: 0,
+        drop_bonus: 0,
+        margin_timer: 0,
+        divider: 2,
+        bonus_eq: 0,
+    })
+}
+
+/// Seat 1 receives `messages`, all in one Tick.
+pub fn send_remote(m: &mut Match, messages: impl IntoIterator<Item = GameMessage>) -> TickOutput {
+    let input = messages
+        .into_iter()
+        .fold(TickInput::new(), |i, msg| i.receive(1, msg));
+    m.tick(input)
+}
+
+/// Ticks with nothing held until `done` or `limit` Ticks have passed.
+pub fn run_until(m: &mut Match, limit: u32, done: impl Fn(&Match) -> bool) -> Vec<TickOutput> {
+    let mut log = Vec::new();
+    for _ in 0..limit {
+        if done(m) {
+            break;
+        }
+        log.push(m.tick(TickInput::new()));
+    }
+    log
+}
+
+/// Nuisance puyos on a Seat's field.
+pub fn nuisance(m: &Match, seat: usize) -> usize {
+    let s = m.view().seat(seat);
+    (0..6)
+        .flat_map(|x| (0..15).map(move |y| (x, y)))
+        .filter(|&(x, y)| {
+            s.cell(x, y)
+                .is_some_and(|p| p.kind == puyovs_core::game::PuyoKind::Nuisance)
+        })
+        .count()
+}
+
+/// The `g` amounts a Seat sent.
+pub fn garbage_sent(log: &[TickOutput], seat: usize) -> Vec<i32> {
+    log.iter()
+        .flat_map(|o| &o.messages)
+        .filter(|o| o.seat == seat)
+        .filter_map(|o| match o.message {
+            GameMessage::Garbage { amount } => Some(amount),
+            _ => None,
+        })
+        .collect()
+}

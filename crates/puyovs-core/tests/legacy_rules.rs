@@ -7,7 +7,9 @@ mod common;
 use std::time::Duration;
 
 use common::*;
-use puyovs_core::game::{Buttons, Color, Phase, PuyoKind, RoomOptions, TICK, TickInput};
+use puyovs_core::game::{
+    Buttons, Color, Event, Phase, PuyoKind, RoomOptions, TICK, TickInput, TickOutput,
+};
 use puyovs_core::message::GameMessage;
 
 /// Ticks until the first piece is steered: 120 of GETREADY, then the empty
@@ -265,4 +267,177 @@ fn colors_are_from_the_seed() {
         assert!([Color::Red, Color::Yellow, Color::Green].contains(a));
         assert!([Color::Red, Color::Yellow, Color::Green].contains(b));
     }
+}
+
+#[test]
+fn peer_message_queue() {
+    let mut m = two_seat(6, RoomOptions::default());
+    // The Remote Seat's first message must be `g` or `n`, but a `p` came
+    // first: it blocks the head, and the `n` behind it waits too.
+    send_remote(
+        &mut m,
+        [remote_place((0, 1), (0, 0), (0, 1)), GameMessage::NoGarbage],
+    );
+    run_until(&mut m, 300, |_| false);
+    let remote = m.view().seat(1);
+    assert_eq!(remote.phase(), Phase::WaitGarbage);
+    assert_eq!((remote.queued_messages(), remote.turns()), (2, 0));
+
+    // The Local Seat drops (or not) four times, unconfirmed, and stalls.
+    for column in [0, 1] {
+        place(&mut m, column, 0);
+    }
+    place_until_stalled(&mut m, 3);
+    assert_eq!(phase(&m), Phase::WaitConfirmGarbage);
+    // `d` skips the blocked queue: it counts the moment it arrives.
+    send_remote(&mut m, [GameMessage::Ack]);
+    run_until(&mut m, 10, |m| phase(m) == Phase::Move);
+    assert_eq!(phase(&m), Phase::Move);
+    assert_eq!(m.view().seat(1).queued_messages(), 2);
+
+    // In order, the same two messages are used one after the other.
+    let mut m = two_seat(6, RoomOptions::default());
+    send_remote(
+        &mut m,
+        [GameMessage::NoGarbage, remote_place((0, 1), (0, 0), (0, 1))],
+    );
+    run_until(&mut m, 300, |_| false);
+    let remote = m.view().seat(1);
+    assert_eq!((remote.queued_messages(), remote.turns()), (0, 1));
+    assert_eq!(remote.phase(), Phase::WaitGarbage);
+    assert_eq!(remote.received_messages(), 2);
+}
+
+#[test]
+fn three_turn_confirm_stall() {
+    let mut m = two_seat(6, RoomOptions::default());
+    // Drops at the start and after two turns: three unconfirmed, no stall.
+    for column in [0, 1] {
+        place(&mut m, column, 0);
+    }
+    assert_eq!(phase(&m), Phase::Move);
+    // The fourth unconfirmed drop stalls the Seat at the end of its turn.
+    let log = place_until_stalled(&mut m, 3);
+    assert_eq!(phase(&m), Phase::WaitConfirmGarbage);
+    let sent = messages(&log);
+    assert_eq!(sent.last(), Some(&GameMessage::NoGarbage));
+    run_until(&mut m, 1000, |m| phase(m) == Phase::Move);
+    assert_eq!(phase(&m), Phase::WaitConfirmGarbage);
+    // One `d` brings the peer back to three behind, and the turn ends.
+    send_remote(&mut m, [GameMessage::Ack]);
+    run_until(&mut m, 10, |m| phase(m) == Phase::Move);
+    assert_eq!(phase(&m), Phase::Move);
+}
+
+/// Places one piece in `column` with Down held, then plays on until the
+/// next piece or 600 Ticks.
+fn place_until_stalled(m: &mut puyovs_core::game::Match, column: i32) -> Vec<TickOutput> {
+    let mut log = Vec::new();
+    while axis(m).0 != column {
+        let dir = if axis(m).0 < column {
+            Buttons::RIGHT
+        } else {
+            Buttons::LEFT
+        };
+        log.push(m.tick(hold(dir)));
+        log.push(m.tick(TickInput::new()));
+    }
+    while phase(m) == Phase::Move {
+        log.push(m.tick(hold(Buttons::DOWN)));
+    }
+    log.extend(run_until(m, 600, |m| phase(m) == Phase::Move));
+    log
+}
+
+#[test]
+fn garbage_drop_cap() {
+    // A target point of 1: the Remote Seat's 4 reds send 40 garbage.
+    let options = RoomOptions {
+        target_point: 1,
+        ..RoomOptions::default()
+    };
+    let mut m = two_seat(6, options);
+    send_remote(
+        &mut m,
+        [
+            GameMessage::NoGarbage,
+            remote_place((0, 0), (0, 0), (0, 1)),
+            GameMessage::NoGarbage,
+            remote_place((0, 0), (1, 0), (1, 1)),
+        ],
+    );
+    let mut log = run_until(&mut m, 400, |m| m.view().seat(0).garbage().ready > 0);
+    assert_eq!(attack(&log), [40]);
+    assert_eq!(m.view().seat(0).garbage().ready, 40);
+    // The Local Seat's next drop is 30, the one after that the other 10.
+    log.extend(place(&mut m, 2, 0));
+    assert_eq!(nuisance(&m, 0), 30);
+    log.extend(place(&mut m, 0, 0));
+    assert_eq!(garbage_sent(&log, 0), [30, 10]);
+    assert_eq!(nuisance(&m, 0), 40);
+
+    // A Remote Seat's `g` above 30 drops 30 too.
+    let mut m = two_seat(6, RoomOptions::default());
+    send_remote(
+        &mut m,
+        [
+            GameMessage::NoGarbage,
+            remote_place((0, 1), (0, 0), (0, 1)),
+            GameMessage::Garbage { amount: 45 },
+        ],
+    );
+    run_until(&mut m, 400, |_| false);
+    assert_eq!(nuisance(&m, 1), 30);
+}
+
+#[test]
+fn all_clear_draw() {
+    // Seed 1472 deals (Y,Y) (Y,Y) (R,R) (R,R).
+    let mut m = tsu(1472);
+    let mut log = place_with(&mut m, 0, 0, Drop::Off);
+    log.extend(place_with(&mut m, 0, 0, Drop::Off));
+    assert!(events(&log).contains(&Event::AllClear { seat: 0 }));
+    // Nothing was drawn for it: the coming pieces are those of the same
+    // seed played without an all clear.
+    let mut plain = tsu(1472);
+    place_with(&mut plain, 0, 0, Drop::Off);
+    place_with(&mut plain, 3, 0, Drop::Off);
+    assert_eq!(
+        m.view().seat(0).next_pairs(),
+        plain.view().seat(0).next_pairs()
+    );
+
+    // The next chain's first link pays 30 garbage on top: 4 reds score 40,
+    // plus the 40 the yellows left below one garbage, plus 30 x 70 for the
+    // all clear: 2180 / 70 = 31.
+    let mut log = place_with(&mut m, 5, 0, Drop::Off);
+    log.extend(place_with(&mut m, 5, 0, Drop::Off));
+    assert_eq!(attack(&log), [31]);
+}
+
+#[test]
+fn lowest_id_seed() {
+    use puyovs_core::game::{SeedProposal, agreed_seed};
+    let seat = |active, peer_id, seed| SeedProposal {
+        active,
+        peer_id,
+        seed,
+    };
+    // The active Seat with the lowest peer id proposes the seed.
+    assert_eq!(
+        agreed_seed(&[seat(true, 40, 1), seat(true, 12, 2), seat(true, 30, 3)]),
+        Some(2)
+    );
+    // Inactive Seats don't count...
+    assert_eq!(
+        agreed_seed(&[seat(true, 40, 1), seat(false, 5, 2), seat(true, 30, 3)]),
+        Some(3)
+    );
+    // ...except Seat 0, where the scan starts: inactive with the lowest id,
+    // it still supplies the seed.
+    assert_eq!(
+        agreed_seed(&[seat(false, 5, 1), seat(true, 12, 2), seat(true, 30, 3)]),
+        Some(1)
+    );
+    assert_eq!(agreed_seed(&[]), None);
 }

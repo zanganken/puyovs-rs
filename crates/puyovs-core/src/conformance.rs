@@ -2,9 +2,10 @@
 //! compares every recorded value the logic recomputes at the same Tick, and on
 //! failure renders a mismatch report that stops at the first Divergence.
 //!
-//! The game logic itself sits behind the [`GameLogic`] seam. Until a real
-//! implementation is wired in, [`UnimplementedLogic`] reports "not implemented"
-//! for every replay, so every fixture is honestly expected-fail.
+//! The game logic itself sits behind the [`GameLogic`] seam: [`MatchLogic`]
+//! runs [`Match`](crate::game::Match) through the [`ReplayPlayer`], and
+//! reports "not implemented" for replays it cannot play yet, which stay
+//! expected-fail.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -81,8 +82,7 @@ pub trait Simulation {
     fn boards_at(&self, tick: i32) -> Vec<Vec<String>>;
 }
 
-/// The seam between the harness and the game logic. Ticket #40 implements this
-/// on top of `Match` (feeding the replay's messages and Button edges by Tick).
+/// The seam between the harness and the game logic.
 pub trait GameLogic {
     fn simulate(&self, replay: &Replay) -> Result<Box<dyn Simulation>, NotImplemented>;
 }
