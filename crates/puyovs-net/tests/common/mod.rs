@@ -5,7 +5,9 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use puyovs_net::packet::{ClientPacket, ServerPacket};
-use puyovs_net::transport::{LoopbackNetwork, LoopbackTransport, PeerId, Transport, TransportEvent};
+use puyovs_net::transport::{
+    LoopbackNetwork, LoopbackTransport, PeerId, Transport, TransportEvent,
+};
 use puyovs_net::{Command, Event, NetHandle};
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
@@ -35,7 +37,10 @@ pub fn wait_for(handle: &NetHandle, mut wanted: impl FnMut(&Event) -> bool) -> E
             }
             continue;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for a matching event");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for a matching event"
+        );
         std::thread::sleep(Duration::from_millis(1));
     }
 }
@@ -77,7 +82,10 @@ impl ScriptedServer {
             if let Some(event) = self.transport.poll().unwrap() {
                 return event;
             }
-            assert!(Instant::now() < deadline, "timed out waiting for the client");
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the client"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
     }

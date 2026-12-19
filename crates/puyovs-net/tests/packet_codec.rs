@@ -172,7 +172,11 @@ fn server_packets() -> Vec<ServerPacket> {
 fn every_client_packet_round_trips() {
     for packet in client_packets() {
         let bytes = packet.encode();
-        assert_eq!(ClientPacket::decode(&bytes), Ok(packet.clone()), "{bytes:?}");
+        assert_eq!(
+            ClientPacket::decode(&bytes),
+            Ok(packet.clone()),
+            "{bytes:?}"
+        );
     }
 }
 
@@ -180,7 +184,11 @@ fn every_client_packet_round_trips() {
 fn every_server_packet_round_trips() {
     for packet in server_packets() {
         let bytes = packet.encode();
-        assert_eq!(ServerPacket::decode(&bytes), Ok(packet.clone()), "{bytes:?}");
+        assert_eq!(
+            ServerPacket::decode(&bytes),
+            Ok(packet.clone()),
+            "{bytes:?}"
+        );
     }
 }
 
@@ -266,7 +274,10 @@ fn malformed_packets_are_errors() {
     assert_eq!(ClientPacket::decode(&[]), Err(PacketError::Empty));
     assert_eq!(ServerPacket::decode(&[]), Err(PacketError::Empty));
     assert_eq!(ServerPacket::decode(&[0]), Err(PacketError::UnknownType(0)));
-    assert_eq!(ServerPacket::decode(&[17]), Err(PacketError::UnknownType(17)));
+    assert_eq!(
+        ServerPacket::decode(&[17]),
+        Err(PacketError::UnknownType(17))
+    );
     // A string with no NUL inside the packet.
     assert_eq!(
         ServerPacket::decode(&[2, 8, b'h', b'i']),

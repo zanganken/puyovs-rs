@@ -209,7 +209,11 @@ pub enum ServerPacket {
     PeerJoined { channel: String, peer: ChannelPeer },
     /// `PT_PEERJOINCHANNEL` with join = 0. The server writes the status as a
     /// four-byte `int` 0; it carries nothing.
-    PeerLeft { channel: String, id: u32, name: String },
+    PeerLeft {
+        channel: String,
+        id: u32,
+        name: String,
+    },
     /// `PT_PEERLIST`: defined, never sent with a payload.
     PeerList,
     /// `PT_CHANNELLIST`.

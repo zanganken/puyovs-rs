@@ -161,7 +161,12 @@ impl Transport for LoopbackTransport {
     }
 
     fn poll(&mut self) -> io::Result<Option<TransportEvent>> {
-        Ok(self.network.lock().endpoint(self.endpoint).inbox.pop_front())
+        Ok(self
+            .network
+            .lock()
+            .endpoint(self.endpoint)
+            .inbox
+            .pop_front())
     }
 }
 

@@ -46,8 +46,13 @@ pub enum Command {
         autodestroy: bool,
     },
     /// Joins an existing channel with `status`.
-    JoinChannel { channel: String, status: u8 },
-    LeaveChannel { channel: String },
+    JoinChannel {
+        channel: String,
+        status: u8,
+    },
+    LeaveChannel {
+        channel: String,
+    },
     /// A message to every other member of `channel`.
     SendChannel {
         channel: String,
@@ -62,8 +67,14 @@ pub enum Command {
         text: String,
     },
     /// A request to the server on a server subchannel.
-    SendServer { subchannel: u8, text: String },
-    ChangeStatus { channel: String, status: u8 },
+    SendServer {
+        subchannel: u8,
+        text: String,
+    },
+    ChangeStatus {
+        channel: String,
+        status: u8,
+    },
     ChangeDescription {
         channel: String,
         description: String,
@@ -106,7 +117,9 @@ pub enum LoginRejection {
 pub enum Event {
     /// The server accepted the connection and assigned `id`; the login
     /// request is on its way.
-    Connected { id: u32 },
+    Connected {
+        id: u32,
+    },
     /// Logged in, with the nickname the server accepted (the username, or it
     /// with underscores appended if it was in use). The MOTD request is on
     /// its way.
@@ -122,13 +135,20 @@ pub enum Event {
     Registered,
     LoginRejected(LoginRejection),
     /// The server could not be reached.
-    ConnectFailed { reason: String },
+    ConnectFailed {
+        reason: String,
+    },
     /// The connection ended. `requested` is false when the server or the
     /// network dropped it.
-    Disconnected { requested: bool },
+    Disconnected {
+        requested: bool,
+    },
     /// A server message the session doesn't handle itself (MOTD, ranked,
     /// search, info, kicks, ...).
-    ServerMessage { subchannel: u8, text: String },
+    ServerMessage {
+        subchannel: u8,
+        text: String,
+    },
     ChannelMessage {
         channel: String,
         from: u32,

@@ -29,7 +29,10 @@ enum Stage {
     UnknownAccount,
     Registering,
     /// Login accepted; asked for `name`.
-    Naming { name: String, level: UserLevel },
+    Naming {
+        name: String,
+        level: UserLevel,
+    },
     Online,
     /// We hung up; waiting for the Transport to confirm.
     HangingUp,

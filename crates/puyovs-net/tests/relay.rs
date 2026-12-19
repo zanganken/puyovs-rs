@@ -137,4 +137,3 @@ fn handles_log_in_to_the_relay_over_enet() {
     };
     assert_eq!(channel, "PVSL0031Main");
 }
-

@@ -8,7 +8,10 @@ use puyovs_net::server_list::{FALLBACK_SERVER, SERVER_LIST_URL, fetch_server_lis
 /// Serves one HTTP response on a local port and returns its URL.
 fn serve_once(status: &str, body: &'static str) -> String {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let url = format!("http://{}/files/servers.txt", listener.local_addr().unwrap());
+    let url = format!(
+        "http://{}/files/servers.txt",
+        listener.local_addr().unwrap()
+    );
     let status = status.to_owned();
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
@@ -58,5 +61,8 @@ fn an_http_error_or_an_empty_list_falls_back_to_bayoen() {
         fetch_server_list(&serve_once("404 Not Found", "gone")),
         ["bayoen.fr"]
     );
-    assert_eq!(fetch_server_list(&serve_once("200 OK", "\r\n\n")), ["bayoen.fr"]);
+    assert_eq!(
+        fetch_server_list(&serve_once("200 OK", "\r\n\n")),
+        ["bayoen.fr"]
+    );
 }

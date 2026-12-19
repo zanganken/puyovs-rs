@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{ScriptedServer, SECRET_MD5, connect, next_event};
+use common::{SECRET_MD5, ScriptedServer, connect, next_event};
 use puyovs_net::packet::{ClientPacket, ServerPacket};
 use puyovs_net::transport::LoopbackNetwork;
 use puyovs_net::{Command, Event, LoginRejection, NetHandle, UserLevel};
@@ -218,5 +218,8 @@ fn losing_the_server_is_an_unrequested_disconnect() {
     let net = LoopbackNetwork::new();
     let (handle, server) = start(&net);
     drop(server);
-    assert_eq!(next_event(&handle), Event::Disconnected { requested: false });
+    assert_eq!(
+        next_event(&handle),
+        Event::Disconnected { requested: false }
+    );
 }
