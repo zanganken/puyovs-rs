@@ -4519,6 +4519,7 @@ name = "puyovs-net"
 version = "0.1.0"
 dependencies = [
  "md-5",
+ "puyovs-core",
  "puyovs-relay",
  "rusty_enet",
  "ureq",
