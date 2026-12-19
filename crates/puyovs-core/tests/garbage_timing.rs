@@ -197,3 +197,43 @@ fn a_d_that_arrives_before_its_drop_is_a_negative_round_trip() {
         "{early:?}"
     );
 }
+
+/// Seat 1 pops six reds twice: 2 garbage come due on Seat 0, which places
+/// long after (not forgiven), then 3 more while it waits to drop. Its `g|2`
+/// arrives `after` Ticks after the 3 came due.
+fn watched_g_after_more_came_due(after: u32) -> Watched {
+    let mut w = Watched::new(10);
+    w.seat_1_pops_six_reds();
+    w.after_seat_0_due(30);
+    w.tick_with(vec![(0, remote_place(GREEN, (5, 0), (5, 1)))]);
+    w.until(|m| m.view().seat(0).phase() == Phase::WaitGarbage);
+    w.drop_message(1, GameMessage::NoGarbage);
+    w.turn(1, RED, (0, 0), (0, 1));
+    w.turn(1, RED, (2, 0), (2, 1));
+    w.tick_with(vec![(1, remote_place(RED, (1, 0), (1, 1)))]);
+    w.until(|m| m.view().seat(0).garbage().ready > 2);
+    assert_eq!(w.ready(0), 5);
+    for _ in 1..after {
+        w.tick();
+    }
+    w.drop_message(0, GameMessage::Garbage { amount: 2 });
+    w
+}
+
+#[test]
+fn garbage_due_less_than_a_round_trip_before_a_g_is_not_in_it() {
+    // The peer had not yet seen the second pop when it dropped: 2 is right.
+    assert_eq!(watched_g_after_more_came_due(9).drop_desyncs(), vec![]);
+    // A round trip later, it had: all 5 should have dropped.
+    let late = watched_g_after_more_came_due(10).drop_desyncs();
+    assert!(
+        matches!(
+            late.as_slice(),
+            [Problem::Desync {
+                computed: GameMessage::Garbage { amount: 5 },
+                ..
+            }]
+        ),
+        "{late:?}"
+    );
+}

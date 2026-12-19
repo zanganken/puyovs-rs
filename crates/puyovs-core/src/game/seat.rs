@@ -609,7 +609,14 @@ struct Latency {
     round_trip: Option<i32>,
     /// Ticks since the Seat's garbage last came due from none.
     since_due: Option<u32>,
+    /// Ticks since each amount of the Seat's garbage came due, and how
+    /// much, over the last [`RECENT_DUE_TICKS`].
+    recent_due: VecDeque<(u32, i32)>,
 }
+
+/// How long [`Latency`] remembers garbage coming due: far longer than any
+/// round trip.
+const RECENT_DUE_TICKS: u32 = 600;
 
 impl Latency {
     /// A drop the peer will confirm was played here.
@@ -631,8 +638,24 @@ impl Latency {
         }
     }
 
-    fn came_due(&mut self) {
+    fn came_due(&mut self, amount: i32) {
+        if amount > 0 {
+            self.recent_due.push_back((0, amount));
+        }
+    }
+
+    fn came_due_from_none(&mut self) {
         self.since_due = Some(0);
+    }
+
+    /// Garbage that came due too recently for the peer to have seen it.
+    fn unseen_amount(&self) -> i32 {
+        let Some(rtt) = self.round_trip else { return 0 };
+        self.recent_due
+            .iter()
+            .filter(|(age, _)| ticks(*age) < rtt)
+            .map(|(_, amount)| amount)
+            .sum()
     }
 
     /// Garbage came due too recently for the peer to have seen it.
@@ -642,6 +665,16 @@ impl Latency {
 
     /// One Tick passed.
     fn age(&mut self) {
+        for (a, _) in &mut self.recent_due {
+            *a = a.saturating_add(1);
+        }
+        while self
+            .recent_due
+            .front()
+            .is_some_and(|(a, _)| *a > RECENT_DUE_TICKS)
+        {
+            self.recent_due.pop_front();
+        }
         for a in self
             .unconfirmed
             .iter_mut()
@@ -1062,10 +1095,13 @@ fn check_any_attacker(seats: &mut [Seat], j: usize) {
     }
     if g.accumulator.is_empty() {
         let was_due = g.gq > 0;
+        let added = g.cq;
         g.gq += g.cq;
         g.cq = 0;
-        if !was_due && g.gq > 0 {
-            seats[j].latency.came_due();
+        let now_due = g.gq > 0;
+        seats[j].latency.came_due(added);
+        if !was_due && now_due {
+            seats[j].latency.came_due_from_none();
         }
     }
 }
@@ -1215,9 +1251,11 @@ fn drop_garbage_local(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut Tic
 /// nothing), answers `d`, and moves on.
 fn wait_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
     let s = &mut seats[i];
-    let computed = if s.garbage.gq > 0 && !s.forgive_garbage {
+    // What had come due on the peer's client when it sent its `g`.
+    let seen = (s.garbage.gq - s.latency.unseen_amount()).max(0);
+    let computed = if seen > 0 && !s.forgive_garbage {
         GameMessage::Garbage {
-            amount: s.garbage.gq.min(MAX_DROP),
+            amount: seen.min(MAX_DROP),
         }
     } else {
         GameMessage::NoGarbage
