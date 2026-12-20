@@ -7,9 +7,59 @@
 
 use gilrs::ev::filter::axis_dpad_to_button;
 use gilrs::{Axis, Button, Event, EventType, Filter, Gamepad, GamepadId, GilrsBuilder};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Stick values with |v| below this are drift: not printed.
+const DEAD_ZONE: f32 = 0.25;
+/// The game's stick threshold.
+const GAME_THRESHOLD: f32 = 0.5;
+
+/// Decides which axis values are worth printing: silent inside the dead zone;
+/// printed when entering or leaving it, crossing +-0.5, or moving by at least
+/// 0.25 since the last printed value.
+struct AxisFilter {
+    last: f32,
+}
+
+impl AxisFilter {
+    fn new(resting: f32) -> Self {
+        Self { last: resting }
+    }
+
+    fn region(v: f32) -> i8 {
+        if v <= -GAME_THRESHOLD {
+            -2
+        } else if v <= -DEAD_ZONE {
+            -1
+        } else if v < DEAD_ZONE {
+            0
+        } else if v < GAME_THRESHOLD {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Returns true when `v` should be printed, and remembers it if so.
+    fn accept(&mut self, v: f32) -> bool {
+        let dead_now = v.abs() < DEAD_ZONE;
+        let dead_before = self.last.abs() < DEAD_ZONE;
+        let print = if dead_now {
+            !dead_before
+        } else {
+            dead_before
+                || Self::region(v) != Self::region(self.last)
+                || (v - self.last).abs() >= DEAD_ZONE
+        };
+        if print {
+            self.last = v;
+        }
+        print
+    }
+}
 
 /// Bevy `GamepadButton` variant name for a gilrs button; `Other(code)` for
 /// `Unknown`. Mirrors `convert_button` in bevy_gilrs 0.20.1, src/converter.rs.
@@ -70,6 +120,26 @@ impl Out {
     }
 }
 
+fn button_line(
+    id: GamepadId,
+    kind: &str,
+    button: Button,
+    code: gilrs::ev::Code,
+    value: Option<f32>,
+) -> String {
+    let raw = code.into_u32();
+    let value = value.map(|v| format!(" value={v:.3}")).unwrap_or_default();
+    let note = if button == Button::Unknown {
+        " [Unknown button: bevy_gilrs keeps it as Other(code)]"
+    } else {
+        ""
+    };
+    format!(
+        "pad {id}: {kind} {button:?} code={code} (raw {raw}){value} -> {}{note}",
+        bevy_button_name(button, raw)
+    )
+}
+
 fn describe(id: GamepadId, pad: Gamepad<'_>) -> String {
     let uuid: String = pad.uuid().iter().map(|b| format!("{b:02x}")).collect();
     format!(
@@ -85,6 +155,28 @@ fn describe(id: GamepadId, pad: Gamepad<'_>) -> String {
     )
 }
 
+/// Describes a pad and prints its resting axis values, seeding the axis filters.
+fn announce(
+    out: &mut Out,
+    filters: &mut HashMap<(GamepadId, u32), AxisFilter>,
+    id: GamepadId,
+    pad: Gamepad<'_>,
+) {
+    out.line(&describe(id, pad));
+    let mut resting: Vec<(u32, String, f32)> = pad
+        .state()
+        .axes()
+        .map(|(code, data)| (code.into_u32(), code.to_string(), data.value()))
+        .collect();
+    resting.sort_by_key(|r| r.0);
+    for (raw, code, value) in resting {
+        filters.insert((id, raw), AxisFilter::new(value));
+        out.line(&format!(
+            "pad {id}: resting axis code={code} (raw {raw}) value={value:.3}"
+        ));
+    }
+}
+
 fn main() {
     let path = std::env::current_exe()
         .ok()
@@ -92,7 +184,7 @@ fn main() {
         .unwrap_or_else(|| "pad-probe.txt".into());
     let file = File::create(&path).ok();
     let mut out = Out { file };
-    out.line("Press every button and move every stick; close the window to stop.");
+    out.line("Press every button one at a time (A B X Y, L R ZL ZR, + - Home Capture, the D-pad, both stick clicks), then move each stick. Close the window to stop.");
     if out.file.is_none() {
         println!("(could not write {}; printing only)", path.display());
     }
@@ -109,16 +201,15 @@ fn main() {
         }
     };
 
-    let pads: Vec<String> = gilrs
-        .gamepads()
-        .map(|(id, pad)| describe(id, pad))
-        .collect();
-    if pads.is_empty() {
+    let mut filters: HashMap<(GamepadId, u32), AxisFilter> = HashMap::new();
+    let ids: Vec<GamepadId> = gilrs.gamepads().map(|(id, _)| id).collect();
+    if ids.is_empty() {
         out.line("no gamepad connected yet");
     }
-    for pad in pads {
-        out.line(&pad);
+    for id in ids {
+        announce(&mut out, &mut filters, id, gilrs.gamepad(id));
     }
+    let mut last_held = Instant::now();
 
     loop {
         while let Some(Event { id, event, .. }) = gilrs
@@ -128,25 +219,55 @@ fn main() {
             gilrs.update(&Event::new(id, event));
             match event {
                 EventType::Connected => {
-                    out.line(&format!("connected: {}", describe(id, gilrs.gamepad(id))));
+                    out.line("event Connected");
+                    announce(&mut out, &mut filters, id, gilrs.gamepad(id));
                 }
-                EventType::Disconnected => out.line(&format!("pad {id}: disconnected")),
+                EventType::Disconnected => out.line(&format!("pad {id}: event Disconnected")),
+                EventType::Dropped => out.line(&format!("pad {id}: event Dropped")),
+                EventType::ForceFeedbackEffectCompleted => {
+                    out.line(&format!("pad {id}: event ForceFeedbackEffectCompleted"));
+                }
+                EventType::ButtonPressed(button, code) => {
+                    out.line(&button_line(id, "ButtonPressed", button, code, None));
+                }
+                EventType::ButtonReleased(button, code) => {
+                    out.line(&button_line(id, "ButtonReleased", button, code, None));
+                }
+                EventType::ButtonRepeated(button, code) => {
+                    out.line(&button_line(id, "ButtonRepeated", button, code, None));
+                }
                 EventType::ButtonChanged(button, value, code) => {
-                    let raw = code.into_u32();
-                    out.line(&format!(
-                        "pad {id}: Button {button:?} code={code} (raw {raw}) value={value:.3} -> {}",
-                        bevy_button_name(button, raw)
-                    ));
+                    out.line(&button_line(id, "ButtonChanged", button, code, Some(value)));
                 }
                 EventType::AxisChanged(axis, value, code) => {
                     let raw = code.into_u32();
-                    let bevy = bevy_axis_name(axis, raw)
-                        .unwrap_or_else(|| "(dropped by bevy_gilrs)".into());
-                    out.line(&format!(
-                        "pad {id}: Axis {axis:?} code={code} (raw {raw}) value={value:.3} -> {bevy}"
-                    ));
+                    let filter = filters
+                        .entry((id, raw))
+                        .or_insert_with(|| AxisFilter::new(0.0));
+                    if filter.accept(value) {
+                        let bevy = bevy_axis_name(axis, raw)
+                            .unwrap_or_else(|| "(dropped by bevy_gilrs)".into());
+                        out.line(&format!(
+                            "pad {id}: AxisChanged {axis:?} code={code} (raw {raw}) value={value:.3} -> {bevy}"
+                        ));
+                    }
                 }
-                _ => {}
+                other => out.line(&format!("pad {id}: event {other:?}")),
+            }
+        }
+        if last_held.elapsed() >= Duration::from_secs(1) {
+            last_held = Instant::now();
+            for (id, pad) in gilrs.gamepads() {
+                let mut held: Vec<u32> = pad
+                    .state()
+                    .buttons()
+                    .filter(|(_, data)| data.is_pressed())
+                    .map(|(code, _)| code.into_u32())
+                    .collect();
+                if !held.is_empty() {
+                    held.sort_unstable();
+                    out.line(&format!("pad {id}: raw state, pressed codes {held:?}"));
+                }
             }
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -182,5 +303,38 @@ mod tests {
             "GamepadAxis::Other(7)"
         );
         assert_eq!(bevy_axis_name(Axis::DPadX, 0), None);
+    }
+
+    #[test]
+    fn drift_inside_the_dead_zone_is_silent() {
+        let mut f = AxisFilter::new(-0.06);
+        assert!(!f.accept(-0.09));
+        assert!(!f.accept(0.1));
+        assert!(!f.accept(0.24));
+    }
+
+    #[test]
+    fn leaving_and_entering_the_dead_zone_prints() {
+        let mut f = AxisFilter::new(0.0);
+        assert!(f.accept(0.3));
+        assert!(!f.accept(0.35));
+        assert!(f.accept(0.1));
+    }
+
+    #[test]
+    fn crossing_the_game_threshold_prints() {
+        let mut f = AxisFilter::new(0.0);
+        assert!(f.accept(0.45));
+        assert!(f.accept(0.55));
+        assert!(f.accept(0.45));
+        assert!(f.accept(-0.6));
+    }
+
+    #[test]
+    fn a_big_move_inside_one_region_prints() {
+        let mut f = AxisFilter::new(0.0);
+        assert!(f.accept(0.55));
+        assert!(!f.accept(0.7));
+        assert!(f.accept(0.9));
     }
 }
