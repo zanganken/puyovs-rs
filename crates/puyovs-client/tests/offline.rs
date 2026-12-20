@@ -224,6 +224,68 @@ fn a_tap_between_ticks_still_counts() {
 }
 
 #[test]
+fn a_tap_within_one_frame_still_counts() {
+    use bevy::input::gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent};
+    let (mut app, _data) = offline(4);
+    play(&mut app);
+    let pad = spawn_pad(&mut app);
+    to_move(&mut app);
+    let start = column(&app);
+    // The key goes down and up before the frame that reads it.
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Pressed);
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Released);
+    run_ticks(&mut app, 1);
+    assert_eq!(column(&app), start - 1, "the key's tap");
+    run_ticks(&mut app, 1);
+    // So does a pad button.
+    for value in [1.0, 0.0] {
+        app.world_mut()
+            .write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                pad,
+                GamepadButton::DPadRight,
+                value,
+            )));
+    }
+    run_ticks(&mut app, 1);
+    assert_eq!(column(&app), start, "the pad's tap");
+    // Each tap counted once: nothing more moves.
+    run_ticks(&mut app, 30);
+    assert_eq!(column(&app), start);
+}
+
+#[test]
+fn held_keys_keep_their_tick_counts_at_30_hz() {
+    // About two Ticks a frame: every Tick run in a frame sees what is held
+    // at that frame, as in Legacy's catch-up; a tap inside one frame counts
+    // on that frame's first Tick only.
+    let (mut app, _data) = offline(33);
+    play(&mut app);
+    to_move(&mut app);
+    let mut expected = the_match(&app).clone();
+    let mut frame = |app: &mut App, first: Buttons, rest: Buttons| {
+        let before = tick(app);
+        app.update();
+        for t in before..tick(app) {
+            let held = if t == before { first } else { rest };
+            expected.tick(TickInput::new().hold(0, held));
+        }
+    };
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Pressed);
+    for _ in 0..6 {
+        frame(&mut app, Buttons::LEFT, Buttons::LEFT);
+    }
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Released);
+    frame(&mut app, Buttons::NONE, Buttons::NONE);
+    key(&mut app, KeyCode::ArrowRight, ButtonState::Pressed);
+    key(&mut app, KeyCode::ArrowRight, ButtonState::Released);
+    frame(&mut app, Buttons::RIGHT, Buttons::NONE);
+    for _ in 0..3 {
+        frame(&mut app, Buttons::NONE, Buttons::NONE);
+    }
+    assert_eq!(the_match(&app), &expected);
+}
+
+#[test]
 fn losing_focus_releases_every_button() {
     let (mut app, _data) = offline(16);
     play(&mut app);
