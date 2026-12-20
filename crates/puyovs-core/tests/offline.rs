@@ -174,3 +174,72 @@ fn offline_fever_starts_out_of_fever_with_the_characters_pieces() {
     use PieceShape::*;
     assert_eq!(shapes(&mut m, 4), [Doublet, Triplet, Doublet, TripletR]);
 }
+
+/// Places the next piece at `column` and `rotation`, holding Down to the
+/// floor or not, and returns the Ticks from its lock (the last Tick the
+/// Seat steers) to the next deal (the first Tick it steers again).
+fn lock_to_deal(m: &mut Match, column: i32, rotation: u32, soft_drop: bool) -> u32 {
+    let mut log = Vec::new();
+    to_move(m, &mut log);
+    for _ in 0..rotation {
+        m.tick(hold(Buttons::A));
+        m.tick(TickInput::new());
+    }
+    while axis(m).0 != column {
+        let dir = if axis(m).0 < column {
+            Buttons::RIGHT
+        } else {
+            Buttons::LEFT
+        };
+        m.tick(hold(dir));
+        m.tick(TickInput::new());
+    }
+    let down = if soft_drop {
+        Buttons::DOWN
+    } else {
+        Buttons::NONE
+    };
+    while phase(m) == Phase::Move {
+        m.tick(hold(down));
+    }
+    let lock = m.view().tick();
+    to_move(m, &mut log);
+    m.view().tick() - lock
+}
+
+fn tsu_seat(rule_set: RuleSetKind) -> Match {
+    Match::new(MatchSetup {
+        rule_set,
+        options: RoomOptions::default(),
+        seed: 6,
+        seats: vec![SeatSetup::local()],
+    })
+}
+
+/// Legacy's offline Tsu (`TsuRuleSet`, `RuleSet.cpp:391`) checks for a loss
+/// on the Tick its garbage has fallen, where online Tsu
+/// (`TsuOnlineRuleSet`, `RuleSet.cpp:1106-1114`) first waits a Tick for
+/// its peers' confirmations, so offline the next piece comes a Tick
+/// sooner. Headless Puyolib, playing a pair that lands whole: 26 Ticks
+/// from the lock to the next deal offline, 27 online.
+#[test]
+fn offline_tsu_deals_the_next_piece_a_tick_sooner_than_online_tsu() {
+    for soft_drop in [true, false] {
+        let mut offline = tsu_seat(RuleSetKind::OfflineTsu);
+        let mut online = tsu_seat(RuleSetKind::Tsu);
+        assert_eq!(lock_to_deal(&mut offline, 2, 0, soft_drop), 26);
+        assert_eq!(lock_to_deal(&mut online, 2, 0, soft_drop), 27);
+    }
+    // After a chain too: the same turn, a Tick sooner.
+    let mut offline = tsu_seat(RuleSetKind::OfflineTsu);
+    let mut online = tsu_seat(RuleSetKind::Tsu);
+    let (&last, setup) = TWO_CHAIN.split_last().unwrap();
+    for &(column, rotation) in setup {
+        place(&mut offline, column, rotation);
+        place(&mut online, column, rotation);
+    }
+    let chain_online = lock_to_deal(&mut online, last.0, last.1, true);
+    let chain_offline = lock_to_deal(&mut offline, last.0, last.1, true);
+    assert!(chain_online > 60, "the 2-chain plays: {chain_online}");
+    assert_eq!(chain_offline, chain_online - 1);
+}

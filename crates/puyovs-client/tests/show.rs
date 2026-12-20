@@ -83,6 +83,44 @@ fn the_next_pair_slides_into_place_over_16_ticks() {
     assert_eq!(a.show(0).next.pair2_y, 40.0, "and stays");
 }
 
+/// Ticks from the current piece's lock to the next piece's deal, and to
+/// the holder's first slide step, holding Down to the floor or not.
+fn lock_to_deal_and_slide(a: &mut ArenaMatch, soft_drop: bool) -> (u32, u32) {
+    let down = if soft_drop {
+        Buttons::DOWN
+    } else {
+        Buttons::NONE
+    };
+    while phase(a) == Phase::Move {
+        hold(a, down);
+    }
+    let lock = a.current().view().tick();
+    while phase(a) != Phase::Move {
+        idle(a);
+    }
+    let deal = a.current().view().tick();
+    assert_eq!(a.show(0).next.go_next, 0);
+    while a.show(0).next.go_next == 0 {
+        idle(a);
+    }
+    (deal - lock, a.current().view().tick() - lock)
+}
+
+/// Legacy's offline Tsu, from a pair that lands whole: the next piece is
+/// dealt 26 Ticks after the lock (`Player::prepare`, `Player.cpp:1164`),
+/// which resets the holder (`NextPuyo::update`, `Player.cpp:1744`), and
+/// the holder takes its first step on the Tick after
+/// (`Player.cpp:641-642`), 27 Ticks after the lock.
+#[test]
+fn offline_tsu_slides_the_next_pair_in_27_ticks_after_a_lock() {
+    use puyovs_client::play::OfflineRules;
+    for soft_drop in [true, false] {
+        let mut a = solo(OfflineRules::Tsu.kind(), 0, 6);
+        to_move(&mut a);
+        assert_eq!(lock_to_deal_and_slide(&mut a, soft_drop), (26, 27));
+    }
+}
+
 /// Plays `turns` pieces, spreading them over the columns so the field
 /// does not fill, and returns, per piece dealt, what the holder shows once
 /// it has settled (20 Ticks into the piece's Move) and the piece itself.

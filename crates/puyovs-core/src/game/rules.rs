@@ -12,6 +12,12 @@ use super::tables::{
 pub enum RuleSetKind {
     /// Legacy's online Tsu (`TsuOnlineRuleSet`).
     Tsu,
+    /// Legacy's offline Tsu (`TsuRuleSet`): online Tsu, but a Seat checks
+    /// for a loss on the Tick its garbage has fallen, with no confirmations
+    /// to wait for, so the next piece comes a Tick sooner. (Offline, an
+    /// offset does not take back the turn's forgiveness either; that
+    /// difference is not kept.)
+    OfflineTsu,
     /// Legacy's online Fever (`FeverOnlineRuleSet`).
     Fever,
     /// Legacy's online Fever 15th (`Fever15OnlineRuleSet`).
@@ -116,6 +122,11 @@ pub(crate) struct Rules {
     pub(crate) required_chain: i32,
     pub(crate) puyo_to_clear: i32,
     pub(crate) quick_drop: bool,
+    /// A Local Seat waits for its peers' confirmations before its loss
+    /// check (`WAITCONFIRMGARBAGE`): only the online Rule Sets have peers;
+    /// the offline ones go from the fallen garbage straight to the check
+    /// (`RuleSet.cpp:259,391,535,728,919`).
+    pub(crate) confirms_garbage: bool,
     /// Every Seat's colours, when the Room fixes them.
     pub(crate) fixed_colors: Option<u8>,
     /// Fever attack power in percent (`m_feverPower`, 1.0 unless the Room
@@ -190,7 +201,7 @@ pub(crate) struct Rules {
 impl Rules {
     pub(crate) fn resolve(kind: RuleSetKind, options: &RoomOptions) -> Self {
         use RuleSetKind::*;
-        let tsu = kind == Tsu;
+        let tsu = matches!(kind, Tsu | OfflineTsu);
         let endless = kind == Endless;
         // Tsu's turn order: no fever (Tsu and offline Endless).
         let no_fever = tsu || endless;
@@ -211,6 +222,7 @@ impl Rules {
                 4
             },
             quick_drop: options.quick_drop,
+            confirms_garbage: matches!(kind, Tsu | Fever | Fever15 | EndlessFeverVs),
             fixed_colors: match options.color_count {
                 ColorCount::Fixed(n @ 3..=5) => Some(n),
                 _ => None,
@@ -256,7 +268,7 @@ impl Rules {
     /// `endPhase` of each Rule Set: where each Phase goes when its handler
     /// ends it. A Remote Seat waits for its `g`/`n` where a Local Seat drops
     /// garbage, waits for `fe`/`fc` where a Local Seat checks its fever
-    /// time, and confirms nothing.
+    /// time, and confirms nothing; offline, no Seat confirms.
     pub(crate) fn next_phase(&self, phase: Phase, at: PhaseContext) -> Phase {
         let PhaseContext {
             found_chain,
@@ -264,7 +276,7 @@ impl Rules {
             ..
         } = at;
         match self.kind {
-            RuleSetKind::Tsu | RuleSetKind::Endless => match phase {
+            RuleSetKind::Tsu | RuleSetKind::OfflineTsu | RuleSetKind::Endless => match phase {
                 Phase::GetReady | Phase::CheckAllClear if remote => Phase::WaitGarbage,
                 Phase::GetReady | Phase::CheckAllClear => Phase::DropGarbage,
                 Phase::Prepare => Phase::Move,
@@ -277,7 +289,7 @@ impl Rules {
                 Phase::DestroyPuyo => Phase::Garbage,
                 Phase::Garbage => Phase::DropPuyo,
                 Phase::WaitGarbage | Phase::DropGarbage => Phase::FallGarbage,
-                Phase::FallGarbage if remote => Phase::CheckLoser,
+                Phase::FallGarbage if remote || !self.confirms_garbage => Phase::CheckLoser,
                 Phase::FallGarbage => Phase::WaitConfirmGarbage,
                 Phase::WaitConfirmGarbage => Phase::CheckLoser,
                 Phase::CheckLoser => Phase::Prepare,
@@ -316,7 +328,7 @@ impl Rules {
                     Phase::CheckEndFever if !at.popped_chain => garbage,
                     Phase::CheckEndFever => Phase::DropFever,
                     Phase::EndFever => garbage,
-                    Phase::FallGarbage if remote => Phase::CheckLoser,
+                    Phase::FallGarbage if remote || !self.confirms_garbage => Phase::CheckLoser,
                     Phase::FallGarbage => Phase::WaitConfirmGarbage,
                     Phase::WaitConfirmGarbage => Phase::CheckLoser,
                     Phase::CheckLoser if at.fever_mode => Phase::Prepare,
@@ -338,7 +350,7 @@ impl Rules {
     /// `getLinkBonus`: by group size, clamped to the table.
     pub(crate) fn link_bonus(&self, size: usize) -> i32 {
         let table = match self.kind {
-            RuleSetKind::Tsu => &LINK_BONUS_TSU,
+            RuleSetKind::Tsu | RuleSetKind::OfflineTsu => &LINK_BONUS_TSU,
             _ => &LINK_BONUS_FEVER,
         };
         match size {
@@ -350,7 +362,7 @@ impl Rules {
     /// `getColorBonus`: by number of distinct colours popped.
     pub(crate) fn color_bonus(&self, colors: usize) -> i32 {
         let table = match self.kind {
-            RuleSetKind::Tsu => &COLOR_BONUS_TSU,
+            RuleSetKind::Tsu | RuleSetKind::OfflineTsu => &COLOR_BONUS_TSU,
             _ => &COLOR_BONUS_FEVER,
         };
         match colors {
@@ -379,8 +391,10 @@ impl Rules {
             &CHAIN_BONUS_NORMAL
         };
         match self.kind {
-            RuleSetKind::Tsu if n >= 16 => (CHAIN_BONUS_TSU[15] + 32 * (n as i32 - 15)).min(999),
-            RuleSetKind::Tsu => CHAIN_BONUS_TSU[n],
+            RuleSetKind::Tsu | RuleSetKind::OfflineTsu if n >= 16 => {
+                (CHAIN_BONUS_TSU[15] + 32 * (n as i32 - 15)).min(999)
+            }
+            RuleSetKind::Tsu | RuleSetKind::OfflineTsu => CHAIN_BONUS_TSU[n],
             RuleSetKind::Fever if n == 0 => 0,
             _ if n > 23 => 999,
             RuleSetKind::Fever => table[character][n] * 699 / 999,
