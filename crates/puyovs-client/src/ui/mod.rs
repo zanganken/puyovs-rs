@@ -2,9 +2,12 @@
 
 pub mod arena;
 pub mod charselect;
+pub mod dock;
 pub mod icons;
 pub mod login;
 pub mod offline;
+pub mod play;
+pub mod rooms;
 pub mod shell;
 pub mod theme;
 pub mod widgets;
@@ -25,6 +28,9 @@ impl Plugin for UiScreensPlugin {
                 widgets::WidgetsPlugin,
                 login::LoginCardPlugin,
                 shell::ShellPlugin,
+                dock::DockPlugin,
+                play::PlayPlugin,
+                rooms::RoomsPlugin,
                 arena::ArenaPlugin,
                 charselect::CharSelectPlugin,
                 offline::OfflineScreenPlugin,

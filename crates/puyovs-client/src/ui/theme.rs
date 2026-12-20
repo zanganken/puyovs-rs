@@ -34,6 +34,12 @@ pub const ACCENT_TEXT: Color = rgb(0x7fb8ff);
 pub const ONLINE: Color = rgb(0x44cc44);
 pub const ERROR: Color = rgb(0xe07a6a);
 pub const AMBER: Color = rgb(0xe0b050);
+/// Ready and "you" text.
+pub const GREEN: Color = rgb(0x6fcf8a);
+/// Row dividers.
+pub const ROW_BORDER: Color = rgb(0x262c34);
+/// Text on the amber badge.
+pub const ON_AMBER: Color = rgb(0x222222);
 pub const WHITE: Color = Color::WHITE;
 
 /// Opacity of inactive rail items and the top bar's gear.
@@ -44,11 +50,19 @@ pub const DISABLED: f32 = 0.5;
 // Type scale (px).
 pub const BODY: f32 = 14.0;
 pub const SMALL: f32 = 12.0;
+/// Chat lines and the Users list.
+pub const CHAT: f32 = 13.0;
+/// Section headings (`h2`): uppercase, letter-spaced, muted.
+pub const HEADING: f32 = 13.0;
+/// Member list headers, counts, badges.
+pub const TINY: f32 = 11.0;
 pub const RAIL_LABEL: f32 = 10.0;
 pub const RAIL_ICON: f32 = 20.0;
 pub const LOGIN_BRAND: f32 = 22.0;
 pub const BOLD: u16 = 800;
 pub const SEMIBOLD: u16 = 600;
+/// `<b>`: names in chat, chatroom names.
+pub const STRONG: u16 = 700;
 
 // Radii (px).
 pub const BUTTON_RADIUS: f32 = 6.0;
@@ -63,6 +77,8 @@ pub const RAIL_ITEM_WIDTH: f32 = 56.0;
 pub const DOCK_MIN_WIDTH: f32 = 240.0;
 pub const DOCK_WIDTH_VW: f32 = 24.0;
 pub const DOCK_MAX_WIDTH: f32 = 340.0;
+/// The collapsed dock's strip.
+pub const DOCK_COLLAPSED_WIDTH: f32 = 40.0;
 /// The main panel's padding: 16px 20px, or 12px all round in windows
 /// narrower than [`NARROW_WINDOW`].
 pub const MAIN_PADDING: (f32, f32) = (16.0, 20.0);

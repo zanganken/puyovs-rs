@@ -28,6 +28,8 @@ pub struct Settings {
     pub remember_me: bool,
     /// The keyboard and gamepad Bindings of the 7 Buttons.
     pub controls: crate::controls::Bindings,
+    /// Legacy's "Save chat logs": chat goes to `User/Logs/`.
+    pub save_chat_logs: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +42,7 @@ impl Default for Settings {
             password: String::new(),
             remember_me: true,
             controls: crate::controls::Bindings::default(),
+            save_chat_logs: true,
         }
     }
 }

@@ -59,8 +59,9 @@ pub fn find_cjk_fallback() -> Option<PathBuf> {
     locate_cjk_fallback(exe_dir.as_deref(), Some(&dev_root))
 }
 
-/// The loaded CJK fallback font, waiting to be appended to the fallback
-/// lists once Bevy has put it in Parley's collection.
+/// The loaded CJK fallback font. The resource holds the font's only strong
+/// handle, so it lives as long as the app: dropping it removes the asset,
+/// and Bevy then clears Parley's collection, fallbacks included.
 #[derive(Resource)]
 struct PendingCjkFallback(#[allow(dead_code)] Handle<Font>);
 
@@ -88,9 +89,10 @@ fn load_cjk_fallback(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
 }
 
 /// Appends the CJK font to each CJK script's fallback list, after the
-/// families the system picked, once it is in the collection.
-fn append_cjk_fallback(mut commands: Commands, mut font_cx: ResMut<FontCx>) {
-    let collection = &mut font_cx.context.collection;
+/// families the system picked, once it is in the collection, and again if
+/// the collection is ever rebuilt without it.
+fn append_cjk_fallback(mut font_cx: ResMut<FontCx>) {
+    let collection = &mut font_cx.bypass_change_detection().context.collection;
     let Some(noto) = collection.family_id(CJK_FALLBACK_FAMILY) else {
         return;
     };
@@ -98,10 +100,9 @@ fn append_cjk_fallback(mut commands: Commands, mut font_cx: ResMut<FontCx>) {
         let mut families: Vec<_> = collection.fallback_families(script).collect();
         if !families.contains(&noto) {
             families.push(noto);
+            collection.set_fallbacks(script, families.into_iter());
         }
-        collection.set_fallbacks(script, families.into_iter());
     }
-    commands.remove_resource::<PendingCjkFallback>();
 }
 
 pub struct FontsPlugin;
