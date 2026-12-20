@@ -1,6 +1,7 @@
 //! The arena's art: the built-in default puyo skin and background (Legacy's
 //! `Puyo/Default.png` and `Backgrounds/Forest/`, ADR 0006), and character
-//! select's frames (`Data/CharSelect/`).
+//! select's frames (`Data/CharSelect/`), and the attack light
+//! (`Data/Light*.png`).
 //!
 //! Without a built-in Content Folder (tests, a checkout that never fetched
 //! the assets) every image is `None` and the arena draws the reference
@@ -28,6 +29,19 @@ pub struct ArenaSkin {
     /// The end-of-match menu's entries (`Data/Menu/menu<i><j>.png`, 200×40):
     /// Rematch, Select Character, Quit; `[i][0]` idle, `[i][1]` selected.
     pub menu: [[Option<Handle<Image>>; 2]; 3],
+    pub light: LightArt,
+}
+
+/// The attack and defence light's images (Legacy `Data/Light.png`,
+/// `Light_s.png`, `Light_hit.png`).
+#[derive(Debug, Clone, Default)]
+pub struct LightArt {
+    /// The flying light (128×128).
+    pub ball: Option<Handle<Image>>,
+    /// A piece of its tail (24×24).
+    pub tail: Option<Handle<Image>>,
+    /// The star where it lands (96×96).
+    pub hit: Option<Handle<Image>>,
 }
 
 impl Default for ArenaSkin {
@@ -39,6 +53,7 @@ impl Default for ArenaSkin {
             char_select: CharSelectArt::default(),
             fever_back: Vec::new(),
             menu: Default::default(),
+            light: LightArt::default(),
         }
     }
 }
@@ -111,6 +126,7 @@ pub const DEFAULT_BACKGROUND: &str = "Backgrounds/Forest";
 pub const CHAR_SELECT: &str = "Data/CharSelect";
 pub const FEVER_BACK: &str = "Data/Fever";
 pub const MENU: &str = "Data/Menu";
+pub const DATA: &str = "Data";
 
 /// Decodes the PNG at `path` into `images`, or logs why it can't.
 fn load_png(path: &Path, images: &mut Assets<Image>) -> Option<Handle<Image>> {
@@ -168,6 +184,12 @@ impl ArenaSkin {
         let menu = std::array::from_fn(|i| {
             std::array::from_fn(|j| load_png(&menu_dir.join(format!("menu{i}{j}.png")), images))
         });
+        let data = folder.join(DATA);
+        let light = LightArt {
+            ball: load_png(&data.join("Light.png"), images),
+            tail: load_png(&data.join("Light_s.png"), images),
+            hit: load_png(&data.join("Light_hit.png"), images),
+        };
         let puyo = load_png(&folder.join(DEFAULT_PUYO), images);
         let quad_centre = puyo
             .as_ref()
@@ -180,6 +202,7 @@ impl ArenaSkin {
             char_select,
             fever_back,
             menu,
+            light,
         }
     }
 }

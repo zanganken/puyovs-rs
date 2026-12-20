@@ -89,7 +89,7 @@ pub struct PauseOverlay;
 
 /// The pause overlay's place in the arena's stack: over everything,
 /// the next holders ([`super::arena::HOLDER_Z`]) included.
-const PAUSE_Z: ZIndex = ZIndex(4);
+const PAUSE_Z: ZIndex = ZIndex(5);
 
 /// Where the game's Buttons are on the setup form: one of the three
 /// selects, or "Choose characters". Shown once a Button has moved it.

@@ -17,9 +17,9 @@ use crate::skin::ArenaSkin;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 
-/// The menu's place in the arena's stack: over the next holders and
-/// READY / GO, under the pause overlay.
-pub const END_MENU_Z: ZIndex = ZIndex(3);
+/// The menu's place in the arena's stack: over the next holders, the
+/// lights and READY / GO, under the pause overlay.
+pub const END_MENU_Z: ZIndex = ZIndex(4);
 
 /// An entry's image: 200×40.
 const ENTRY: Vec2 = Vec2::new(200.0, 40.0);

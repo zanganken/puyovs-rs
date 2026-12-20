@@ -1058,3 +1058,78 @@ fn quit_on_the_end_menu_returns_to_the_setup() {
         view(app) == Some(OfflineView::Setup)
     });
 }
+
+/// Centres of the shown light sprites of `part`'s kind.
+fn light_sprites(
+    app: &mut App,
+    part: fn(&puyovs_client::ui::arena::LightPart) -> bool,
+) -> Vec<(Vec2, f32)> {
+    use puyovs_client::ui::arena::{ArenaRect, LightSprite};
+    let mut q = app
+        .world_mut()
+        .query::<(&LightSprite, &ArenaRect, &Node, &UiTransform)>();
+    q.iter(app.world())
+        .filter(|(s, _, n, _)| part(&s.1) && n.display != Display::None)
+        .map(|(_, r, _, t)| (r.0.center(), t.rotation.as_degrees()))
+        .collect()
+}
+
+#[test]
+fn the_arena_draws_the_cpus_attack_light_and_its_hit_star() {
+    use puyovs_client::show::light_path;
+    use puyovs_client::ui::arena::{LightPart, SeatLayout};
+    // 4 Ticks a frame (19.2 of a light's timer), to reach a CPU attack soon.
+    let (mut app, _data) = offline(64);
+    set_players(&mut app, 2);
+    choose_characters(&mut app);
+    pick_all_and_play(&mut app);
+    let flying = |app: &App| {
+        app.world()
+            .resource::<ArenaMatch>()
+            .lights()
+            .iter()
+            .position(|l| l.timer > 40.0 && l.timer < 60.0)
+    };
+    update_until(&mut app, "a light in flight", |app| flying(app).is_some());
+    let lights = app.world().resource::<ArenaMatch>().lights().to_vec();
+    let path = |i: usize| {
+        let l = lights[i];
+        let (from, to) = (SeatLayout::of(l.from, 2), SeatLayout::of(l.to, 2));
+        light_path(
+            (from.field, from.scale, from.local),
+            l.cell,
+            (to.field, to.scale),
+        )
+    };
+    let i = flying(&app).unwrap();
+    let head = lights[i].head(&path(i)).unwrap();
+    let heads = light_sprites(&mut app, |p| *p == LightPart::Head);
+    assert!(
+        heads.iter().any(|(c, _)| c.distance(head) < 0.01),
+        "{heads:?} vs {head}"
+    );
+    let tails: usize = (0..lights.len())
+        .map(|i| lights[i].tail(&path(i)).len())
+        .sum();
+    assert_eq!(
+        light_sprites(&mut app, |p| matches!(p, LightPart::Tail(_))).len(),
+        tails
+    );
+    // Once it lands: the star, twice, turned both ways at the tray.
+    let end = path(i).end;
+    let cell = lights[i].cell;
+    update_until(&mut app, "the hit star", |app| {
+        app.world()
+            .resource::<ArenaMatch>()
+            .lights()
+            .iter()
+            .any(|l| l.cell == cell && l.timer > 120.0)
+    });
+    let stars = light_sprites(&mut app, |p| matches!(p, LightPart::Hit(_)));
+    let at_end: Vec<_> = stars
+        .iter()
+        .filter(|(c, _)| c.distance(end) < 0.01)
+        .collect();
+    assert_eq!(at_end.len(), 2, "{stars:?} vs {end}");
+    assert!((at_end[0].1 + at_end[1].1).abs() < 1e-3 && at_end[0].1.abs() > 1.0);
+}
