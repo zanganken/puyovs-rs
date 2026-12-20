@@ -34,6 +34,8 @@ bevy = { workspace = true, features = [
 ] }
 bevy_brp_extras = { workspace = true, optional = true }
 dirs = "6"
+# Local time for chat log names and timestamps.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 serde = { version = "1", features = ["derive"] }

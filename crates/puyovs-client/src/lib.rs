@@ -7,6 +7,7 @@
 
 use bevy::prelude::*;
 
+pub mod chat;
 pub mod content;
 pub mod controls;
 pub mod data;
@@ -41,6 +42,7 @@ impl Plugin for ClientPlugin {
         app.insert_resource(settings::Settings::load(&folder.settings_file()))
             .add_plugins((
                 i18n::I18nPlugin,
+                chat::ChatPlugin,
                 net::NetPlugin,
                 servers::ServersPlugin,
                 session::SessionPlugin,

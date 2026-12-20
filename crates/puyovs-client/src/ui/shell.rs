@@ -6,8 +6,8 @@
 //! - [`MainPanel`]: the active [`Section`]'s content. A screen spawns its
 //!   content as children of the panel in `OnEnter(Section::…)`, with
 //!   `DespawnOnExit(Section::…)`.
-//! - [`DockSlot`]: the chat dock (#53), which also sets the slot's width
-//!   when it collapses.
+//! - [`DockSlot`]: the chat dock ([`super::dock`]), which also sets the
+//!   slot's width when it collapses.
 //! - [`GameTabsSlot`]: the open games' tabs (#59), between the server and
 //!   the player's name.
 //! - [`StripSlot`]: the "Reconnecting…" strip (#63), between the top bar and
@@ -141,7 +141,7 @@ impl Section {
     }
 }
 
-fn spawn_shell(mut commands: Commands, icons: Res<Icons>) {
+pub(crate) fn spawn_shell(mut commands: Commands, icons: Res<Icons>) {
     let root = commands
         .spawn((
             ShellRoot,

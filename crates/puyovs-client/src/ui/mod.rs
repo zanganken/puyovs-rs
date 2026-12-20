@@ -1,9 +1,12 @@
 //! The client's screens, after the reference prototype (#14).
 
 pub mod arena;
+pub mod dock;
 pub mod icons;
 pub mod login;
 pub mod offline;
+pub mod play;
+pub mod rooms;
 pub mod shell;
 pub mod theme;
 pub mod widgets;
@@ -24,6 +27,9 @@ impl Plugin for UiScreensPlugin {
                 widgets::WidgetsPlugin,
                 login::LoginCardPlugin,
                 shell::ShellPlugin,
+                dock::DockPlugin,
+                play::PlayPlugin,
+                rooms::RoomsPlugin,
                 arena::ArenaPlugin,
                 offline::OfflineScreenPlugin,
             ))
