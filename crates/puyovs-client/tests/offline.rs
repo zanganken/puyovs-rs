@@ -13,15 +13,16 @@ use bevy::window::{PrimaryWindow, WindowFocused};
 use common::*;
 use puyovs_client::charselect::CharacterSelect;
 use puyovs_client::play::{ArenaMatch, OfflineGame, OfflineRules, OfflineSetup, OfflineView};
-use puyovs_client::session::{LoginRequest, Section};
 use puyovs_client::ready_go;
+use puyovs_client::session::{LoginRequest, Section};
 use puyovs_client::ui::arena::{ArenaFit, ArenaRect, ArenaRoot, DeathCross, LoseArt, NextHolder};
 use puyovs_client::ui::charselect::{CellLabel, NameBanner, Portrait};
+use puyovs_client::ui::end_menu::{EndMenuEntry, EndMenuPanel};
 use puyovs_client::ui::login::LoginButton;
-use puyovs_client::ui::ready_go::ReadyGoSprite;
 use puyovs_client::ui::offline::{
     OfflineChoose, OfflineQuit, PlayersSelect, RulesSelect, SelectPlay, SelectUndo,
 };
+use puyovs_client::ui::ready_go::ReadyGoSprite;
 use puyovs_client::ui::widgets::Picked;
 use puyovs_core::game::{Buttons, Match, Phase, TickInput};
 use puyovs_net::transport::LoopbackNetwork;
@@ -395,7 +396,7 @@ fn choose_endless(app: &mut App) {
 }
 
 #[test]
-fn start_gives_up_a_solo_endless_game_and_then_plays_again() {
+fn start_gives_up_a_solo_endless_game_and_rematch_plays_again() {
     let (mut app, _data) = offline(16);
     choose_endless(&mut app);
     play(&mut app);
@@ -406,10 +407,11 @@ fn start_gives_up_a_solo_endless_game_and_then_plays_again() {
     key(&mut app, KeyCode::Enter, ButtonState::Released);
     assert!(the_match(&app).view().seat(0).lost());
     assert!(app.world().resource::<OfflineGame>().is_over());
-    run_ticks(&mut app, 80);
+    wait_for_end_menu(&mut app);
     let finished = tick(&app);
-    key(&mut app, KeyCode::Enter, ButtonState::Pressed);
+    key(&mut app, KeyCode::KeyX, ButtonState::Pressed);
     update_until(&mut app, "a new game", |app| tick(app) < finished);
+    key(&mut app, KeyCode::KeyX, ButtonState::Released);
     assert!(!app.world().resource::<OfflineGame>().is_over());
 }
 
@@ -536,28 +538,6 @@ fn the_arena_draws_from_the_skin_when_there_is_one() {
     // dealt, about to rise out, and the next pair, small (the one after is
     // still below the holder).
     assert_eq!(tiles.len(), 2 + 1 + 2 + 2, "{tiles:?}");
-}
-
-#[test]
-fn start_after_a_top_out_plays_a_fresh_game() {
-    let (mut app, _data) = offline(16);
-    play(&mut app);
-    key(&mut app, KeyCode::ArrowDown, ButtonState::Pressed);
-    update_until(&mut app, "the top-out", |app| {
-        app.world().resource::<OfflineGame>().is_over()
-    });
-    key(&mut app, KeyCode::ArrowDown, ButtonState::Released);
-    run_ticks(&mut app, 80);
-    let finished = tick(&app);
-    key(&mut app, KeyCode::Enter, ButtonState::Pressed);
-    for _ in 0..3 {
-        app.update();
-    }
-    key(&mut app, KeyCode::Enter, ButtonState::Released);
-    update_until(&mut app, "a new game", |app| tick(app) < finished);
-    run_ticks(&mut app, 200);
-    assert!(!app.world().resource::<OfflineGame>().is_over());
-    assert!(!the_match(&app).view().seat(0).lost());
 }
 
 #[test]
@@ -903,7 +883,8 @@ fn ready_go_plays_at_the_round_start_but_never_over_a_next_holder() {
         let expected = ready_go::ready_rect(&ready_go::at_tick(t).unwrap().ready);
         let ready = ready_go_shown(&mut app, ReadyGoSprite::Ready).expect("READY shows");
         assert!(
-            (ready.min - expected.min).length() < 1e-3 && (ready.max - expected.max).length() < 1e-3,
+            (ready.min - expected.min).length() < 1e-3
+                && (ready.max - expected.max).length() < 1e-3,
             "{players}P: READY at {ready:?}, Legacy {expected:?}"
         );
         // The holders: READY overlaps the local one as in Legacy...
@@ -917,12 +898,17 @@ fn ready_go_plays_at_the_round_start_but_never_over_a_next_holder() {
         // ...but every holder is drawn after (above) both sprites.
         let stack = app.world().resource::<bevy::ui::UiStack>().uinodes.clone();
         let at = |e: Entity| stack.iter().position(|x| *x == e).expect("in the stack");
-        let mut q = app.world_mut().query_filtered::<Entity, With<ReadyGoSprite>>();
+        let mut q = app
+            .world_mut()
+            .query_filtered::<Entity, With<ReadyGoSprite>>();
         let sprites: Vec<Entity> = q.iter(app.world()).collect();
         assert_eq!(sprites.len(), 2);
         for (holder, _) in &holders {
             for sprite in &sprites {
-                assert!(at(*holder) > at(*sprite), "{players}P: a holder under READY/GO");
+                assert!(
+                    at(*holder) > at(*sprite),
+                    "{players}P: a holder under READY/GO"
+                );
             }
         }
         // GO from Tick 101; all gone after Tick 180.
@@ -930,10 +916,145 @@ fn ready_go_plays_at_the_round_start_but_never_over_a_next_holder() {
         run_ticks(&mut app, n);
         app.update();
         assert!(ready_go_shown(&mut app, ReadyGoSprite::Ready).is_none());
-        assert!(ready_go_shown(&mut app, ReadyGoSprite::Go).is_some(), "GO shows");
+        assert!(
+            ready_go_shown(&mut app, ReadyGoSprite::Go).is_some(),
+            "GO shows"
+        );
         let n = 181 - tick(&app);
         run_ticks(&mut app, n);
         app.update();
-        assert!(ready_go_shown(&mut app, ReadyGoSprite::Go).is_none(), "over");
+        assert!(
+            ready_go_shown(&mut app, ReadyGoSprite::Go).is_none(),
+            "over"
+        );
     }
+}
+
+/// Whether the in-field end menu shows.
+fn end_menu_shown(app: &mut App) -> bool {
+    let mut q = app
+        .world_mut()
+        .query_filtered::<&Node, With<EndMenuPanel>>();
+    q.iter(app.world()).any(|n| n.display != Display::None)
+}
+
+/// Runs Ticks until the end menu opens.
+fn wait_for_end_menu(app: &mut App) {
+    update_until(app, "the end menu", |app| {
+        app.world().resource::<OfflineGame>().end_menu.is_some()
+    });
+    app.update();
+    assert!(end_menu_shown(app));
+}
+
+/// Presses and lets go of `code` over two Match Ticks.
+fn press_in_game(app: &mut App, code: KeyCode) {
+    key(app, code, ButtonState::Pressed);
+    run_ticks(app, 1);
+    key(app, code, ButtonState::Released);
+    run_ticks(app, 1);
+}
+
+/// Tops out a solo Tsu game by holding Down, and returns the Tick on
+/// which every Seat was done.
+fn top_out(app: &mut App) -> u32 {
+    key(app, KeyCode::ArrowDown, ButtonState::Pressed);
+    update_until(app, "the top-out", |app| {
+        app.world().resource::<OfflineGame>().settled_at.is_some()
+    });
+    key(app, KeyCode::ArrowDown, ButtonState::Released);
+    app.world().resource::<OfflineGame>().settled_at.unwrap()
+}
+
+/// Legacy's end menu (`Menu.cpp`, opened by `Game::checkEnd`,
+/// `Game.cpp:912-915`): 120 Ticks after the round is over, the local
+/// field dims (black at half opacity, `Menu.cpp:12-16`) and Rematch,
+/// Select Character and Quit show in it, centred at x 96 of the field,
+/// y 108, 148, 188 (`Menu.cpp:56-57`: `offsetY + centerY / 2 - 60 +
+/// 40 i`). Start does nothing there; A on Rematch plays the same game
+/// again at once (`Menu.cpp:94-100`).
+#[test]
+fn the_end_menu_opens_in_the_field_120_ticks_after_the_round_and_rematch_plays_again() {
+    let (mut app, _data) = offline(16);
+    play(&mut app);
+    let characters = app.world().resource::<OfflineGame>().characters().to_vec();
+    let settled = top_out(&mut app);
+    let n = settled + 118 - tick(&app);
+    run_ticks(&mut app, n);
+    assert!(!end_menu_shown(&mut app), "not on the 119th Tick");
+    run_ticks(&mut app, 1);
+    assert!(end_menu_shown(&mut app), "on the 120th Tick");
+    let mut q = app.world_mut().query::<(&EndMenuPanel, &ArenaRect)>();
+    let (_, panel) = q.single(app.world()).unwrap();
+    assert_eq!(
+        panel.0,
+        Rect::new(48.0, 84.0, 240.0, 420.0),
+        "the local field"
+    );
+    let mut q = app.world_mut().query::<(&EndMenuEntry, &ArenaRect)>();
+    let mut entries: Vec<(usize, Vec2, f32)> = q
+        .iter(app.world())
+        .map(|(e, r)| (e.0, r.0.center(), r.0.width()))
+        .collect();
+    entries.sort_by_key(|e| e.0);
+    let centres: Vec<Vec2> = entries.iter().map(|e| e.1).collect();
+    assert_eq!(
+        centres,
+        [vec2(96.0, 108.0), vec2(96.0, 148.0), vec2(96.0, 188.0)]
+    );
+    let widths: Vec<f32> = entries.iter().map(|e| e.2).collect();
+    assert_eq!(widths, [200.0, 160.0, 160.0], "Rematch selected");
+    // Start: nothing.
+    let finished = tick(&app);
+    press_in_game(&mut app, KeyCode::Enter);
+    run_ticks(&mut app, 5);
+    assert!(tick(&app) > finished && end_menu_shown(&mut app));
+    // A on Rematch: the same game again.
+    let finished = tick(&app);
+    key(&mut app, KeyCode::KeyX, ButtonState::Pressed);
+    update_until(&mut app, "a new game", |app| tick(app) < finished);
+    key(&mut app, KeyCode::KeyX, ButtonState::Released);
+    app.update();
+    assert!(!end_menu_shown(&mut app));
+    let game = app.world().resource::<OfflineGame>();
+    assert!(!game.is_over());
+    assert_eq!(game.characters(), characters);
+    run_ticks(&mut app, 200);
+    assert!(!the_match(&app).view().seat(0).lost());
+}
+
+/// Select Character (`Menu.cpp:142-145`) goes back to character select;
+/// played here with a pad: D-pad Down, then A on South.
+#[test]
+fn select_character_on_the_end_menu_goes_to_character_select() {
+    let (mut app, _data) = offline(16);
+    play(&mut app);
+    top_out(&mut app);
+    wait_for_end_menu(&mut app);
+    let pad = spawn_pad(&mut app);
+    set_pad_button(&mut app, pad, GamepadButton::DPadDown, true);
+    run_ticks(&mut app, 1);
+    set_pad_button(&mut app, pad, GamepadButton::DPadDown, false);
+    run_ticks(&mut app, 1);
+    set_pad_button(&mut app, pad, GamepadButton::South, true);
+    update_until(&mut app, "character select", |app| {
+        view(app) == Some(OfflineView::Select)
+    });
+    assert!(app.world().get_resource::<OfflineGame>().is_none());
+}
+
+/// Quit (`Menu.cpp:146-152` closes Legacy's game window) returns to the
+/// setup form the game came from.
+#[test]
+fn quit_on_the_end_menu_returns_to_the_setup() {
+    let (mut app, _data) = offline(16);
+    play(&mut app);
+    top_out(&mut app);
+    wait_for_end_menu(&mut app);
+    press_in_game(&mut app, KeyCode::ArrowDown);
+    press_in_game(&mut app, KeyCode::ArrowDown);
+    key(&mut app, KeyCode::KeyX, ButtonState::Pressed);
+    update_until(&mut app, "the setup", |app| {
+        view(app) == Some(OfflineView::Setup)
+    });
 }

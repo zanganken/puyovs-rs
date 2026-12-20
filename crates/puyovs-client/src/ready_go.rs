@@ -80,8 +80,8 @@ impl Key {
         if t < self.start {
             return None;
         }
-        let u = (f64::from(t.min(self.start + self.duration) - self.start))
-            / f64::from(self.duration);
+        let u =
+            (f64::from(t.min(self.start + self.duration) - self.start)) / f64::from(self.duration);
         let (s, e) = (self.from, self.to);
         let v = match self.tween {
             Tween::Linear => (e - s) * u + s,
@@ -97,7 +97,7 @@ impl Key {
 
 /// The last started key's value, or `reset`.
 fn apply(keys: &[Key], t: u32, reset: f32) -> f32 {
-    keys.iter().filter_map(|k| k.at(t)).last().unwrap_or(reset)
+    keys.iter().rev().find_map(|k| k.at(t)).unwrap_or(reset)
 }
 
 const fn key(start: u32, duration: u32, tween: Tween, from: f64, to: f64) -> Key {
@@ -119,13 +119,43 @@ pub fn frame(t: u32) -> Option<Frame> {
     let ready_alpha = [key(0, 10, Linear, 0.0, 1.0), key(100, 1, Linear, 1.0, 0.0)];
     // `move` along "movedown", (0, -240) to (0, 0); Legacy extrapolates the
     // path past its ends, so the overshoot goes below the centre.
-    let ready_drop = [key(0, 40, Elastic { alpha: -4.0, beta: 1.0 }, 0.0, 1.0)];
+    let ready_drop = [key(
+        0,
+        40,
+        Elastic {
+            alpha: -4.0,
+            beta: 1.0,
+        },
+        0.0,
+        1.0,
+    )];
     let ready_sx = [key(80, 20, Cubic, 1.0, 2.0)];
     let ready_sy = [key(80, 20, Cubic, 1.0, 0.0)];
-    let go_alpha = [key(100, 10, Linear, 0.0, 1.0), key(170, 10, Linear, 1.0, 0.0)];
-    let go_sx = [key(100, 60, Elastic { alpha: -3.0, beta: 2.0 }, 2.0, 1.0)];
-    let go_sy = [key(100, 60, Elastic { alpha: -3.0, beta: 2.0 }, 0.0, 1.0)];
-    let drop = ready_drop.iter().filter_map(|k| k.at(t)).last();
+    let go_alpha = [
+        key(100, 10, Linear, 0.0, 1.0),
+        key(170, 10, Linear, 1.0, 0.0),
+    ];
+    let go_sx = [key(
+        100,
+        60,
+        Elastic {
+            alpha: -3.0,
+            beta: 2.0,
+        },
+        2.0,
+        1.0,
+    )];
+    let go_sy = [key(
+        100,
+        60,
+        Elastic {
+            alpha: -3.0,
+            beta: 2.0,
+        },
+        0.0,
+        1.0,
+    )];
+    let drop = ready_drop.iter().rev().find_map(|k| k.at(t));
     let ready = Look {
         alpha: apply(&ready_alpha, t, Look::RESET.alpha),
         offset: drop.map_or(Vec2::ZERO, |x| vec2(0.0, -240.0 + 240.0 * x)),

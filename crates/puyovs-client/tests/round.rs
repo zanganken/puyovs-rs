@@ -4,7 +4,9 @@
 //! end-of-match menu (`Menu.cpp`, opened by `Game::checkEnd`).
 
 use bevy::math::{Vec2, vec2};
+use puyovs_client::end_menu::{self, END_MENU_AFTER, EndChoice, EndMenu};
 use puyovs_client::ready_go::{self, ReadyGoSound};
+use puyovs_core::game::Buttons;
 
 fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
@@ -32,7 +34,10 @@ fn ready_drops_in_wobbles_squashes_and_go_springs_in_then_fades() {
     let f = ready_go::frame(20).unwrap();
     assert!(close(f.ready.alpha, 1.0));
     assert!(close2(f.ready.offset, vec2(0.0, 37.564_234)));
-    assert!(close2(ready_go::frame(40).unwrap().ready.offset, Vec2::ZERO));
+    assert!(close2(
+        ready_go::frame(40).unwrap().ready.offset,
+        Vec2::ZERO
+    ));
     assert!(close2(ready_go::frame(79).unwrap().ready.scale, Vec2::ONE));
     // t 80-100: cubic squash, x 1→2, y 1→0.
     assert!(close2(
@@ -98,8 +103,81 @@ fn the_sprites_are_drawn_about_their_centres_at_the_arena_centre() {
     assert!(close2(r.min, vec2(180.0, 166.0)) && close2(r.max, vec2(460.0, 314.0)));
     let f = ready_go::frame(90).unwrap();
     let r = ready_go::ready_rect(&f.ready);
-    assert!(close2(r.min, vec2(320.0 - 140.0 * 1.125, 240.0 - 74.0 * 0.875)));
+    assert!(close2(
+        r.min,
+        vec2(320.0 - 140.0 * 1.125, 240.0 - 74.0 * 0.875)
+    ));
     let f = ready_go::frame(160).unwrap();
     let g = ready_go::go_rect(&f.go);
     assert!(close2(g.min, vec2(220.0, 184.0)) && close2(g.max, vec2(417.0, 296.0)));
+}
+
+/// `Game::checkEnd` (`Game.cpp:897-916`): once no active player is still
+/// playing, `m_timerEndMatch` counts up every Tick, from 1 on that Tick,
+/// and the menu opens (`m_menuSelect = 2`) when it reaches 120.
+#[test]
+fn the_end_menu_opens_on_the_120th_tick_with_every_seat_done() {
+    assert_eq!(END_MENU_AFTER, 120);
+    assert!(!end_menu::opens(500, 500 + 118));
+    assert!(end_menu::opens(500, 500 + 119));
+    assert!(end_menu::opens(500, 900));
+}
+
+/// `Menu.cpp`: three entries, Rematch, Select Character, Quit, top to
+/// bottom; it opens on Rematch (`m_select = 0`); Down and Up move one
+/// entry and stop at the ends (`Menu.cpp:77-84`); A confirms
+/// (`Menu.cpp:86`). B and Start do nothing (B only confirms with
+/// `swapABConfirm`).
+#[test]
+fn the_end_menu_lists_its_entries_and_is_steered_with_up_down_and_a() {
+    assert_eq!(
+        EndChoice::ALL,
+        [
+            EndChoice::Rematch,
+            EndChoice::SelectCharacter,
+            EndChoice::Quit
+        ]
+    );
+    let mut menu = EndMenu::default();
+    assert_eq!(menu.selected(), EndChoice::Rematch);
+    assert_eq!(menu.tick(Buttons::UP), None);
+    assert_eq!(menu.selected(), EndChoice::Rematch, "stops at the top");
+    menu.tick(Buttons::DOWN);
+    assert_eq!(menu.selected(), EndChoice::SelectCharacter);
+    menu.tick(Buttons::DOWN);
+    menu.tick(Buttons::DOWN);
+    assert_eq!(menu.selected(), EndChoice::Quit, "stops at the bottom");
+    assert_eq!(menu.tick(Buttons::B), None);
+    assert_eq!(menu.tick(Buttons::START), None);
+    menu.tick(Buttons::UP);
+    assert_eq!(menu.tick(Buttons::A), Some(EndChoice::SelectCharacter));
+    let mut menu = EndMenu::default();
+    assert_eq!(menu.tick(Buttons::A), Some(EndChoice::Rematch));
+    let mut menu = EndMenu::default();
+    menu.tick(Buttons::DOWN);
+    menu.tick(Buttons::DOWN);
+    assert_eq!(menu.tick(Buttons::A), Some(EndChoice::Quit));
+}
+
+/// `Menu.cpp:42-58`: each Tick, before reading the Buttons, the selected
+/// entry grows a third of the way to full size and the others are drawn
+/// at 0.8.
+#[test]
+fn the_selected_entry_grows_a_third_of_the_way_each_tick() {
+    let mut menu = EndMenu::default();
+    menu.tick(Buttons::NONE);
+    assert!(close(menu.scale(0), 1.0));
+    assert!(close(menu.scale(1), 0.8) && close(menu.scale(2), 0.8));
+    // The move is read after this Tick's sizes: Select Character grows
+    // from the next Tick.
+    menu.tick(Buttons::DOWN);
+    assert!(close(menu.scale(1), 0.8));
+    menu.tick(Buttons::NONE);
+    assert!(close(menu.scale(1), 0.8 + 0.2 / 3.0));
+    assert!(close(menu.scale(0), 0.8));
+    menu.tick(Buttons::NONE);
+    assert!(close(
+        menu.scale(1),
+        0.866_666_7 + (1.0 - 0.866_666_7) / 3.0
+    ));
 }

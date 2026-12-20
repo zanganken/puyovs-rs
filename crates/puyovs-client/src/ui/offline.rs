@@ -9,8 +9,9 @@
 //! so a keyboard or a gamepad alone reaches every mode.
 
 use super::arena::{ArenaRect, ArenaText, spawn_arena};
-use super::ready_go::spawn_ready_go;
 use super::charselect::{SlotClicked, spawn_char_select};
+use super::end_menu::spawn_end_menu;
+use super::ready_go::spawn_ready_go;
 use super::shell::MainPanel;
 use super::theme::{self, *};
 use super::widgets::{ButtonStyle, Choice, Picked, Select, TextField, button, select};
@@ -77,10 +78,6 @@ pub struct BannerHint;
 /// Pause / Resume.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct OfflinePause;
-
-/// "Play again", once the game is over.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct OfflinePlayAgain;
 
 /// "Quit": back to the setup form.
 #[derive(Component, Debug, Clone, Copy)]
@@ -645,6 +642,7 @@ fn spawn_game(
         spawn_arena_screen(&mut commands, *panel, OfflineView::Game, OfflineGameScreen);
     let root = spawn_arena(&mut commands, fit, seats, &skin);
     spawn_ready_go(&mut commands, root, &skin);
+    spawn_end_menu(&mut commands, root, seats, &skin);
     commands.spawn((
         ChildOf(root),
         PauseOverlay,
@@ -694,13 +692,6 @@ fn spawn_game(
         },
     ));
     spawn_hint(&mut commands, banner, "offline-hint");
-    commands
-        .spawn((
-            ChildOf(banner),
-            OfflinePlayAgain,
-            button(ButtonStyle::Primary, Tr::new("offline-play-again")),
-        ))
-        .observe(request(OfflineRequest::Play));
     commands
         .spawn((
             ChildOf(banner),
@@ -760,29 +751,18 @@ fn follow_game_texts(
     }
 }
 
-type AgainOnly = (
-    With<OfflinePlayAgain>,
-    Without<OfflinePause>,
-    Without<PauseOverlay>,
-);
 type PauseOnly = (With<OfflinePause>, Without<PauseOverlay>);
 
-/// Play again shows once the game is over, Pause until then; the pause
-/// overlay while paused.
+/// Pause shows until the game is over (the end menu takes over then); the
+/// pause overlay while paused.
 fn follow_game_buttons(
     game: Option<Res<OfflineGame>>,
-    mut again: Query<&mut Node, AgainOnly>,
     mut pause: Query<(&mut Node, &Children), PauseOnly>,
     mut overlay: Query<&mut Node, With<PauseOverlay>>,
     mut labels: Query<&mut Tr>,
 ) {
     let Some(game) = game else { return };
     let over = game.is_over();
-    for mut node in &mut again {
-        if node.display != shown(over) {
-            node.display = shown(over);
-        }
-    }
     let label = Tr::new(if game.paused {
         "offline-resume"
     } else {

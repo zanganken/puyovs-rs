@@ -13,6 +13,7 @@ pub mod content;
 pub mod controls;
 pub mod cpu;
 pub mod data;
+pub mod end_menu;
 pub mod fonts;
 pub mod i18n;
 pub mod net;

@@ -89,6 +89,7 @@ pub fn spawn_ready_go(commands: &mut Commands, root: Entity, skin: &ArenaSkin) {
 }
 
 /// Places, scales and fades both sprites for the round's current Tick.
+#[allow(clippy::type_complexity)]
 fn draw_ready_go(
     arena: Option<Res<ArenaMatch>>,
     mut sprites: Query<(

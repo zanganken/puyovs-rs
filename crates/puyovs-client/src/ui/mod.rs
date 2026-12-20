@@ -3,6 +3,7 @@
 pub mod arena;
 pub mod charselect;
 pub mod dock;
+pub mod end_menu;
 pub mod icons;
 pub mod login;
 pub mod offline;
@@ -34,6 +35,7 @@ impl Plugin for UiScreensPlugin {
                 rooms::RoomsPlugin,
                 arena::ArenaPlugin,
                 ready_go::ReadyGoPlugin,
+                end_menu::EndMenuPlugin,
                 charselect::CharSelectPlugin,
                 offline::OfflineScreenPlugin,
             ))
