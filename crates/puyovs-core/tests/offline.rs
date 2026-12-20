@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use puyovs_core::message::GameMessage;
 use puyovs_core::game::{
     Buttons, Event, Match, MatchSetup, Phase, PieceShape, RoomOptions, RuleSetKind, SeatSetup,
     TickInput,
@@ -242,4 +243,99 @@ fn offline_tsu_deals_the_next_piece_a_tick_sooner_than_online_tsu() {
     let chain_offline = lock_to_deal(&mut offline, last.0, last.1, true);
     assert!(chain_online > 60, "the 2-chain plays: {chain_online}");
     assert_eq!(chain_offline, chain_online - 1);
+}
+
+/// A vertical pair dropped into `column` from the top: `colors.0` lands
+/// first.
+fn drop_pair(colors: (i32, i32), column: i32) -> GameMessage {
+    remote_place(colors, (column, 12), (column, 13))
+}
+
+/// The end of a turn with an offset that leaves garbage. Local Seat 0
+/// against Remote Seat 1, target point 10, nothing soft dropped: Seat 0
+/// builds [`TWO_CHAIN`] while Seat 1 builds two columns of three reds.
+/// Seat 0 plays its last piece with nothing due, so it is forgiven the
+/// turn's drop; on the next Tick Seat 1 plays the pair that pops its 8
+/// reds as one group (40 garbage). Seat 0's first link sends 4, which that
+/// group offsets, countering with 36; Seat 0's second link offsets 32 of
+/// them, leaving 4. Returns
+/// what Seat 0 sent from its last lock to its next piece, the nuisance on
+/// its field and the garbage still due then.
+fn offset_with_garbage_left(rule_set: RuleSetKind) -> (Vec<GameMessage>, usize, i32) {
+    let mut m = Match::new(MatchSetup {
+        rule_set,
+        options: RoomOptions {
+            target_point: 10,
+            ..RoomOptions::default()
+        },
+        seed: 6,
+        seats: vec![SeatSetup::local(), SeatSetup::remote(7)],
+    });
+    let remote = |m: &mut Match, message: GameMessage| m.tick(TickInput::new().receive(1, message));
+    let seat_1 = |m: &Match| m.view().seat(1).phase();
+    run_until(&mut m, 400, |m| seat_1(m) == Phase::WaitGarbage);
+    remote(&mut m, GameMessage::NoGarbage);
+    let setup_1 = [
+        drop_pair((0, 0), 0),
+        drop_pair((0, 2), 0),
+        drop_pair((0, 0), 3),
+        drop_pair((0, 2), 3),
+    ];
+    let (&last, setup_0) = TWO_CHAIN.split_last().unwrap();
+    for (i, &(column, rotation)) in setup_0.iter().enumerate() {
+        if let Some(p) = setup_1.get(i) {
+            remote(&mut m, p.clone());
+        }
+        let log = place_with(&mut m, column, rotation, Drop::Off);
+        // The peer confirms each `g`/`n`, so that online Seat 0 never stalls.
+        let drops = messages(&log)
+            .into_iter()
+            .filter(|g| matches!(g, GameMessage::NoGarbage | GameMessage::Garbage { .. }))
+            .count();
+        let mut input = TickInput::new();
+        for _ in 0..drops {
+            input = input.receive(1, GameMessage::Ack);
+        }
+        if i < setup_1.len() {
+            input = input.receive(1, GameMessage::NoGarbage);
+        }
+        m.tick(input);
+    }
+    run_until(&mut m, 100, |m| seat_1(m) == Phase::Move);
+    assert_eq!(seat_1(&m), Phase::Move);
+    let mut log = Vec::new();
+    to_move(&mut m, &mut log);
+    while axis(&m).0 != last.0 {
+        log.push(m.tick(hold(Buttons::LEFT)));
+        log.push(m.tick(TickInput::new()));
+    }
+    while phase(&m) == Phase::Move {
+        log.push(m.tick(TickInput::new()));
+    }
+    log.clear();
+    log.push(remote(&mut m, remote_place((0, 0), (1, 12), (2, 12))));
+    to_move(&mut m, &mut log);
+    let drops = messages(&log)
+        .into_iter()
+        .filter(|g| !matches!(g, GameMessage::Move(_)))
+        .collect();
+    (drops, nuisance(&m, 0), m.view().seat(0).garbage().ready)
+}
+
+/// Legacy's offline `TsuRuleSet` has no `onOffset` of its own, so it keeps
+/// the base `RuleSet`'s, which does nothing (`RuleSet.cpp:171`): an offset
+/// (`Player.cpp:1653`) leaves the turn's forgiveness alone, and what the
+/// offset leaves waits for the next turn. Online, `TsuOnlineRuleSet`'s
+/// takes the forgiveness back (`RuleSet.cpp:1200-1203`), so it falls now.
+#[test]
+fn offline_tsu_keeps_the_turns_forgiveness_on_an_offset() {
+    use GameMessage::{FeverOffset, Garbage, NoGarbage};
+    assert_eq!(
+        offset_with_garbage_left(RuleSetKind::OfflineTsu),
+        (vec![FeverOffset, NoGarbage], 0, 4)
+    );
+    assert_eq!(
+        offset_with_garbage_left(RuleSetKind::Tsu),
+        (vec![FeverOffset, Garbage { amount: 4 }], 4, 0)
+    );
 }

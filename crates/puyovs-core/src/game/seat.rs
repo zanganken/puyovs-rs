@@ -1665,8 +1665,9 @@ fn check_any_attacker(seats: &mut [Seat], j: usize, tray: Tray) {
 }
 
 impl SeatTick<'_> {
-    /// `onOffset`, when a Seat's defence takes garbage off its tray. Tsu
-    /// takes back the turn's forgiveness. Legacy Rule `fever-offset`: in the
+    /// `onOffset`, when a Seat's defence takes garbage off its tray. Online
+    /// Tsu takes back the turn's forgiveness; offline Tsu does nothing
+    /// (`RuleSet.cpp:171`, `:1200-1203`). Legacy Rule `fever-offset`: in the
     /// Fever Rule Sets the Seat is forgiven its garbage this turn and earns a
     /// point of fever gauge; in Fever its last attacker, out of fever, also
     /// gets a second more fever time (up to 30).
@@ -1674,7 +1675,9 @@ impl SeatTick<'_> {
         let (seats, rules) = (&mut *self.seats, self.rules);
         let s = &mut seats[self.i];
         if !rules.offset_fills_gauge {
-            s.forgive_garbage = false;
+            if rules.offset_revokes_forgiveness {
+                s.forgive_garbage = false;
+            }
             return;
         }
         s.forgive_garbage = true;
