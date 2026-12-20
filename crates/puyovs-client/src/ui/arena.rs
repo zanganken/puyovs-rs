@@ -1032,7 +1032,7 @@ fn piece_looks(
     quad_centre: f32,
 ) -> Vec<Look> {
     let view = moment.current.view().seat(seat);
-    let Some(piece) = view.piece() else {
+    let Some(piece) = view.shown_piece() else {
         return Vec::new();
     };
     // Rows above the cell the piece is drawn at: 1 as it enters a row, 0

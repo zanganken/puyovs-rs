@@ -339,3 +339,54 @@ fn offline_tsu_keeps_the_turns_forgiveness_on_an_offset() {
         (vec![FeverOffset, Garbage { amount: 4 }], 4, 0)
     );
 }
+
+/// Legacy draws the steered pair while `MovePuyo::m_visible`: set on every
+/// Tick of the MOVE Phase (`MovePuyo.cpp:1101-1103`), cleared only when the
+/// pair is placed (`Field.cpp:676`) or the Seat is reset
+/// (`Player.cpp:219`). It moves only in MOVE (`MovePuyo.cpp:395, 431,
+/// 489`), so a Seat that wins while steering keeps its pair shown, frozen.
+#[test]
+fn a_seat_that_wins_while_steering_keeps_its_pair_shown_where_it_was() {
+    let mut m = Match::new(MatchSetup {
+        rule_set: RuleSetKind::OfflineTsu,
+        options: RoomOptions::default(),
+        seed: 6,
+        seats: vec![SeatSetup::local(), SeatSetup::local()],
+    });
+    let mut log = Vec::new();
+    to_move(&mut m, &mut log);
+    assert_eq!(m.view().seat(0).shown_piece(), m.view().seat(0).piece());
+    m.tick(hold(Buttons::RIGHT));
+    for _ in 0..10 {
+        m.tick(TickInput::new());
+    }
+    let mut steered = m.view().seat(0).piece().expect("steering");
+    m.tick(TickInput::new().give_up(1));
+    while let Some(piece) = m.view().seat(0).piece() {
+        steered = piece;
+        m.tick(TickInput::new());
+    }
+    assert!(m.view().seat(0).won());
+    let shown = m.view().seat(0).shown_piece().expect("still shown");
+    assert_eq!((shown.cells, shown.colors), (steered.cells, steered.colors));
+    for _ in 0..60 {
+        m.tick(TickInput::new());
+        assert_eq!(m.view().seat(0).shown_piece(), Some(shown));
+    }
+}
+
+/// Placed, the pair is no longer shown: the field has it.
+#[test]
+fn a_placed_pair_is_no_longer_shown() {
+    let mut m = tsu_seat(RuleSetKind::OfflineTsu);
+    let mut log = Vec::new();
+    to_move(&mut m, &mut log);
+    while phase(&m) == Phase::Move {
+        assert!(m.view().seat(0).shown_piece().is_some());
+        m.tick(hold(Buttons::DOWN));
+    }
+    while phase(&m) != Phase::Move {
+        assert_eq!(m.view().seat(0).shown_piece(), None, "{:?}", phase(&m));
+        m.tick(TickInput::new());
+    }
+}

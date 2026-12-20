@@ -739,9 +739,20 @@ impl SeatView<'_> {
         if self.s.phase != Phase::Move {
             return None;
         }
+        Some(self.piece_view())
+    }
+
+    /// The piece as shown on the field (`MovePuyo::m_visible`): from the
+    /// first Tick it is steered until it is placed, so a Seat whose MOVE
+    /// Phase ends otherwise (a win) keeps showing it where it stopped.
+    pub fn shown_piece(&self) -> Option<PieceView> {
+        self.s.piece_shown().then(|| self.piece_view())
+    }
+
+    fn piece_view(&self) -> PieceView {
         let p = &self.s.piece;
         let cells = p.cells();
-        Some(PieceView {
+        PieceView {
             shape: if p.transpose {
                 PieceShape::TripletR
             } else {
@@ -755,7 +766,7 @@ impl SeatView<'_> {
             rotate_counter: p.rotate_counter,
             flip_counter: p.flip_counter,
             flip: p.flip,
-        })
+        }
     }
 
     /// The whole board as text: every row from the bottom up, six cells

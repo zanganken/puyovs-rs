@@ -198,7 +198,9 @@ impl SeatShow {
             self.next_active = true;
         }
         let dealt = after.phase() == Phase::Move && before.phase() != Phase::Move;
-        if let Some(piece) = after.piece() {
+        // `MovePuyo::moveSpriteX` slides the pair on every Tick it is shown,
+        // so a pair frozen by a win still ends its slide.
+        if let Some(piece) = after.shown_piece() {
             if dealt {
                 // `Player::prepare`: the holder takes the queue as it was
                 // with the dealt piece still at its head; `setSpriteX`.
@@ -206,7 +208,7 @@ impl SeatShow {
                 colors.extend(after.next_pairs());
                 self.next = NextHolder::dealt(pairs(after, &colors, after.turns()));
                 self.piece_x = column_centre(2);
-            } else if let Some(old) = before.piece() {
+            } else if let Some(old) = before.shown_piece() {
                 self.piece_x = slide_towards(self.piece_x, column_centre(old.cells[0].0));
             }
         }

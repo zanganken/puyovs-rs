@@ -996,3 +996,54 @@ fn the_arena_draws_the_cpus_attack_light_and_its_hit_star() {
     assert_eq!(at_end.len(), 2, "{stars:?} vs {end}, {angle}");
     assert!((at_end[0].1 + at_end[1].1).abs() < 1e-3 && angle > 1.0);
 }
+
+/// The winner's pair stays drawn where it stopped (`MovePuyo::m_visible`
+/// is cleared only by placing the pair, `Field.cpp:676`, or a reset,
+/// `Player.cpp:219`; it only moves in MOVE, `MovePuyo.cpp:395, 431, 489`).
+/// The Match is stepped Tick by Tick outside the app.
+#[test]
+fn the_winners_pair_stays_drawn_frozen_after_the_win() {
+    use puyovs_core::game::{MatchSetup, RoomOptions, RuleSetKind, SeatSetup};
+    let (mut app, _data) = offline(16);
+    set_players(&mut app, 2);
+    choose_characters(&mut app);
+    pick_all_and_play(&mut app);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    let mut arena = ArenaMatch::new(Match::new(MatchSetup {
+        rule_set: RuleSetKind::OfflineTsu,
+        options: RoomOptions::default(),
+        seed: 6,
+        seats: vec![SeatSetup::local(), SeatSetup::local()],
+    }));
+    let show = |app: &mut App, arena: &ArenaMatch| {
+        app.insert_resource(arena.clone());
+        app.update();
+        drawn_piece(app)
+    };
+    while arena.current().view().seat(0).phase() != Phase::Move {
+        arena.tick(TickInput::new());
+    }
+    arena.tick(TickInput::new().hold(0, Buttons::RIGHT));
+    for _ in 0..10 {
+        arena.tick(TickInput::new());
+    }
+    arena.tick(TickInput::new().give_up(1));
+    let mut steered = show(&mut app, &arena);
+    while arena.current().view().seat(0).piece().is_some() {
+        steered = show(&mut app, &arena);
+        arena.tick(TickInput::new());
+    }
+    assert!(arena.current().view().seat(0).won());
+    // The win's Tick still steered it: at most a Tick's fall further down.
+    let frozen = show(&mut app, &arena);
+    assert_eq!(steered.len(), 2, "{steered:?}");
+    assert_eq!(frozen.len(), 2, "{frozen:?}");
+    for (f, s) in frozen.iter().zip(&steered) {
+        assert_eq!(f.min.x, s.min.x);
+        assert!(f.min.y >= s.min.y && f.min.y - s.min.y < 2.0, "{f:?} {s:?}");
+    }
+    for _ in 0..60 {
+        arena.tick(TickInput::new());
+        assert_eq!(show(&mut app, &arena), frozen);
+    }
+}

@@ -297,6 +297,9 @@ pub(crate) struct Seat {
     divider: i32,
     attack_state: AttackState,
     has_moved: bool,
+    /// `MovePuyo::m_visible`: the piece is drawn. Set on every MOVE Tick,
+    /// cleared when it is placed.
+    piece_shown: bool,
     forgive_garbage: bool,
     /// The normal and fever garbage trays.
     pub(crate) trays: [GarbageCounter; 2],
@@ -427,6 +430,7 @@ impl Seat {
             divider: 2,
             attack_state: AttackState::None,
             has_moved: false,
+            piece_shown: false,
             forgive_garbage: false,
             trays: Default::default(),
             active_tray: Tray::Normal,
@@ -1282,6 +1286,7 @@ impl SeatTick<'_> {
         s.move_piece(i, rules, n, self.tick, self.out);
         if s.phase == Phase::Move {
             s.has_moved = true;
+            s.piece_shown = true;
         }
         if s.phase == Phase::CreatePuyo {
             self.create_puyo();
@@ -1402,6 +1407,7 @@ impl SeatTick<'_> {
                 .map(|(x, y, c)| (x, y, Some(c)))
                 .collect()
         };
+        s.piece_shown = false;
         for (x, y, color) in cells {
             if let Some(color) = color {
                 s.field.add(x, y, PuyoKind::Color(color));
@@ -1419,6 +1425,10 @@ impl SeatTick<'_> {
 }
 
 impl Seat {
+    pub(super) fn piece_shown(&self) -> bool {
+        self.piece_shown
+    }
+
     /// In Fever, a Local Seat placing a piece with garbage on its way
     /// earns one more garbage on its next link (`m_bonusEq`). A Remote
     /// Seat's comes in its `p`.
