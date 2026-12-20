@@ -445,6 +445,11 @@ pub enum Event {
     Popped {
         seat: usize,
         chain: u32,
+        /// The link's points: 10 per puyo popped.
+        point: i32,
+        /// The link's bonus: chain, colour and group bonuses (1 at least on
+        /// the first link). The score grows by `point * bonus`.
+        bonus: i32,
         groups: Vec<PoppedGroup>,
     },
     /// A link's attack left the Seat.
@@ -658,6 +663,7 @@ impl<'a> MatchView<'a> {
     pub fn seat(&self, seat: usize) -> SeatView<'a> {
         SeatView {
             s: &self.m.seats[seat],
+            rules: &self.m.rules,
         }
     }
 }
@@ -666,6 +672,7 @@ impl<'a> MatchView<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct SeatView<'a> {
     s: &'a Seat,
+    rules: &'a Rules,
 }
 
 /// A puyo on the board.
@@ -690,6 +697,17 @@ pub struct PieceView {
     pub more: [Option<(i32, i32, Color)>; 2],
     /// Progress towards the next row down, 0-100.
     pub fall_counter: i32,
+    /// Colour 1 (the axis's) and colour 2 as dealt, before the shape lays
+    /// them out; a big piece's colour is in `cells`.
+    pub colors: (Color, Color),
+    /// The rotation animation: -8 after a clockwise turn, 8 after a
+    /// counter-clockwise one, one step back to 0 each Tick
+    /// (`m_rotateCounter`).
+    pub rotate_counter: i32,
+    /// The double-tap flip: its timer (`m_flipCounter`), and whether a flip
+    /// is turning the piece (`m_flip`).
+    pub flip_counter: i32,
+    pub flip: bool,
 }
 
 impl SeatView<'_> {
@@ -722,6 +740,10 @@ impl SeatView<'_> {
             cells: [cells[0], cells[1]],
             more: [cells.get(2).copied(), cells.get(3).copied()],
             fall_counter: p.fall_counter,
+            colors: (p.color1, p.color2),
+            rotate_counter: p.rotate_counter,
+            flip_counter: p.flip_counter,
+            flip: p.flip,
         })
     }
 
@@ -807,9 +829,25 @@ impl SeatView<'_> {
         FeverView {
             active: self.s.fever_mode,
             count: self.s.gauge.count,
+            shown: self.s.gauge.shown(),
             seconds: self.s.gauge.seconds,
             chain_length: self.s.fever_chain,
+            transition: self.s.transition_timer,
+            chains_dropped: self.s.fever_draws,
         }
+    }
+
+    /// The shape of the piece dealt at turn `turn` (counting pieces from
+    /// 0): the Character's drop pattern, or a doublet where the Rule Set
+    /// has none.
+    pub fn shape_of_turn(&self, turn: u32) -> PieceShape {
+        self.s.shape_at(self.rules, turn)
+    }
+
+    /// Ticks the Seat has spent losing, its field falling away
+    /// (`m_loseWinTimer` in LOSEDROP); 0 until it loses.
+    pub fn lose_timer(&self) -> i32 {
+        self.s.lose_win_timer
     }
 
     /// Messages received for this Seat so far, `d` and `o` included. The
@@ -839,10 +877,18 @@ pub struct FeverView {
     /// The gauge, 0-7, as offsets have filled it. The fever starts 45
     /// Ticks after it reaches 7.
     pub count: i32,
+    /// The gauge as shown: `count`, 45 Ticks late.
+    pub shown: i32,
     /// Fever time left, in Ticks.
     pub seconds: i32,
     /// Links of the next fever chain, 3-15.
     pub chain_length: i32,
+    /// The field's turn into or out of fever (`m_transitionTimer`): in
+    /// PREPAREFEVER it counts 0-150 (the field turns over at 101), in
+    /// ENDFEVER 0-100 (back at 51).
+    pub transition: i32,
+    /// Fever chains dropped so far.
+    pub chains_dropped: u32,
 }
 
 /// A Seat's garbage tray (Legacy's `cq` and `gq`). `ready` can go below 0

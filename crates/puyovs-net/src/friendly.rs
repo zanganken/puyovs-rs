@@ -166,8 +166,11 @@ fn rule_set_name(kind: RuleSetKind) -> &'static str {
         RuleSetKind::Fever => "Fever",
         RuleSetKind::Fever15 => "Fever(15th)",
         RuleSetKind::EndlessFeverVs => "EndlessFeverVS",
-        // Offline only: no Room is ever made for it.
+        // Offline only: no Room is ever made for these.
         RuleSetKind::Endless => "Endless",
+        RuleSetKind::OfflineFever => "Fever",
+        RuleSetKind::EndlessFever => "EndlessFever",
+        RuleSetKind::NonStopFever => "EndlessFeverVS",
     }
 }
 

@@ -5,8 +5,11 @@ use super::tables::FEVER_CHAINS;
 
 /// Fever time at the start and after each fever, in Ticks (15 seconds).
 pub(crate) const FEVER_SECONDS: i32 = 15 * 60;
-/// Fever time never goes past this, in seconds (`m_maxSeconds`).
-const MAX_SECONDS: i32 = 30;
+/// Fever time never goes past this, in seconds (`m_maxSeconds`), but in
+/// offline Endless Fever.
+pub(crate) const MAX_SECONDS: i32 = 30;
+/// Offline Endless Fever's fever time at the start, in Ticks.
+pub(crate) const TIMED_SECONDS: i32 = 60 * 60;
 /// Endless Fever VS's fever time, which never runs down, in Ticks.
 pub(crate) const ENDLESS_SECONDS: i32 = 99 * 60;
 /// A full gauge.
@@ -26,6 +29,8 @@ pub(crate) struct FeverGauge {
     pub(crate) seconds: i32,
     /// `m_endless`: fever time never runs down (Endless Fever VS).
     pub(crate) endless: bool,
+    /// `m_maxSeconds`: the most fever time it holds, in seconds.
+    pub(crate) max_seconds: i32,
 }
 
 impl FeverGauge {
@@ -36,6 +41,7 @@ impl FeverGauge {
             update_timer: 0,
             seconds: FEVER_SECONDS,
             endless: false,
+            max_seconds: MAX_SECONDS,
         }
     }
 
@@ -70,14 +76,25 @@ impl FeverGauge {
         self.shown == FULL
     }
 
-    /// `addTime`, capped at 30 seconds.
+    /// `addTime`, capped at `m_maxSeconds`.
     pub(crate) fn add_time(&mut self, ticks: i32) {
-        self.seconds = (self.seconds + ticks).min(MAX_SECONDS * 60);
+        self.seconds = (self.seconds + ticks).min(self.max_seconds * 60);
     }
 
-    /// Below the 30-second cap.
+    /// Below the `m_maxSeconds` cap.
     pub(crate) fn below_max(&self) -> bool {
+        self.seconds < self.max_seconds * 60
+    }
+
+    /// Below 30 seconds: some of Legacy's time bonuses check this fixed
+    /// figure rather than `m_maxSeconds`.
+    pub(crate) fn below_thirty(&self) -> bool {
         self.seconds < MAX_SECONDS * 60
+    }
+
+    /// `m_count`: what the gauge shows.
+    pub(crate) fn shown(&self) -> i32 {
+        self.shown
     }
 }
 
