@@ -5,6 +5,7 @@
 //! this module talks to the server and moves the app from
 //! [`Screen::Login`] to [`Screen::Shell`].
 
+use crate::data::DataFolder;
 use crate::i18n::Tr;
 use crate::net::{Net, NetEvent};
 use crate::settings::Settings;
@@ -72,8 +73,12 @@ pub struct LoginForm {
     pub custom: bool,
     pub custom_server: String,
     pub username: String,
+    /// What was typed this run, if anything.
     pub password: String,
-    pub auto_sign_in: bool,
+    /// The saved hash, until the password field is edited.
+    pub saved_hash: String,
+    /// "Remember me".
+    pub remember_me: bool,
 }
 
 impl LoginForm {
@@ -83,8 +88,21 @@ impl LoginForm {
             custom: settings.use_custom_server,
             custom_server: settings.custom_server.clone(),
             username: settings.username.clone(),
-            password: settings.password.clone(),
-            auto_sign_in: settings.auto_sign_in,
+            password: String::new(),
+            saved_hash: settings.password.clone(),
+            remember_me: settings.remember_me,
+        }
+    }
+
+    /// The hash the server receives: the saved one until the field is
+    /// edited, else the typed password's. Empty when there is neither.
+    pub fn password_hash(&self) -> String {
+        if !self.saved_hash.is_empty() {
+            self.saved_hash.clone()
+        } else if self.password.is_empty() {
+            String::new()
+        } else {
+            puyovs_net::password_md5(&self.password)
         }
     }
 
@@ -216,14 +234,15 @@ impl LoginStatus {
 
 fn start_login(form: &LoginForm, status: &mut LoginStatus, net: &Net) {
     let (server, name) = (form.host().to_owned(), form.username.trim().to_owned());
-    if server.is_empty() || name.is_empty() || form.password.is_empty() {
+    let hash = form.password_hash();
+    if server.is_empty() || name.is_empty() || hash.is_empty() {
         *status = LoginStatus::Failed(LoginError::Missing);
         return;
     }
     let command = Command::Connect {
         server: server.clone(),
         username: name.clone(),
-        password: form.password.clone(),
+        password_md5: hash,
     };
     *status = match net.send(command) {
         Ok(()) => LoginStatus::Connecting { server, name },
@@ -354,8 +373,8 @@ pub fn follow_login(
     }
 }
 
-/// Saves the account that just logged in. The password is only kept for
-/// "Sign in automatically".
+/// Saves the account that just logged in. The password's hash is only kept
+/// for "Remember me"; with it off, a hash saved earlier is dropped now.
 fn remember_account(settings: &mut Settings, form: &LoginForm) {
     settings.use_custom_server = form.custom;
     if form.custom {
@@ -364,23 +383,32 @@ fn remember_account(settings: &mut Settings, form: &LoginForm) {
         settings.server = form.server.clone();
     }
     settings.username = form.username.trim().to_owned();
-    settings.auto_sign_in = form.auto_sign_in;
-    settings.password = if form.auto_sign_in {
-        form.password.clone()
+    settings.remember_me = form.remember_me;
+    settings.password = if form.remember_me {
+        form.password_hash()
     } else {
         String::new()
     };
 }
 
-/// Signs in at once when "Sign in automatically" is on with a saved account.
-pub fn sign_in_automatically(
-    settings: Res<Settings>,
+/// On exit, "Remember me" off drops the hash saved earlier. Saves at once:
+/// the settings saver won't run again.
+fn forget_on_exit(
+    mut exits: MessageReader<AppExit>,
     form: Res<LoginForm>,
-    mut status: ResMut<LoginStatus>,
-    net: Res<Net>,
+    mut settings: ResMut<Settings>,
+    folder: Res<DataFolder>,
 ) {
-    if settings.auto_sign_in && !settings.username.is_empty() && !settings.password.is_empty() {
-        start_login(&form, &mut status, &net);
+    if exits.read().next().is_none() {
+        return;
+    }
+    settings.remember_me = form.remember_me;
+    if !form.remember_me {
+        settings.password.clear();
+    }
+    let path = folder.settings_file();
+    if let Err(e) = settings.save(&path) {
+        error!("cannot save {}: {e}", path.display());
     }
 }
 
@@ -394,7 +422,7 @@ impl Plugin for SessionPlugin {
             .init_resource::<LoginStatus>()
             .insert_resource(form)
             .add_message::<LoginRequest>()
-            .add_systems(Startup, sign_in_automatically)
+            .add_systems(Last, forget_on_exit)
             .add_systems(Update, (handle_login_requests, follow_login).chain());
     }
 }

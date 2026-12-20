@@ -111,8 +111,8 @@ impl Session {
             Command::Connect {
                 server,
                 username,
-                password,
-            } => self.connect(&server, username, &password),
+                password_md5,
+            } => self.connect(&server, username, password_md5),
             Command::Register => {
                 if self.stage == Stage::UnknownAccount {
                     self.stage = Stage::Registering;
@@ -211,7 +211,7 @@ impl Session {
         }
     }
 
-    fn connect(&mut self, server: &str, username: String, password: &str) {
+    fn connect(&mut self, server: &str, username: String, password_md5: String) {
         if self.server.is_some() {
             return;
         }
@@ -229,7 +229,7 @@ impl Session {
                 self.stage = Stage::Connecting;
                 self.id = 0;
                 self.username = username;
-                self.password_md5 = md5_hex(password);
+                self.password_md5 = password_md5;
             }
             Err(e) => self.emit(Event::ConnectFailed {
                 reason: e.to_string(),
@@ -515,6 +515,10 @@ fn login_level(reply: &str) -> Option<UserLevel> {
 }
 
 /// The lowercase hex MD5 the server expects instead of the password.
+pub fn password_md5(password: &str) -> String {
+    md5_hex(password)
+}
+
 pub(crate) fn md5_hex(password: &str) -> String {
     Md5::digest(password.as_bytes())
         .iter()

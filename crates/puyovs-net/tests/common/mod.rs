@@ -49,7 +49,7 @@ pub fn connect(handle: &NetHandle, server: SocketAddr, username: &str) {
     handle.send(Command::Connect {
         server: server.to_string(),
         username: username.into(),
-        password: "secret".into(),
+        password_md5: SECRET_MD5.into(),
     });
 }
 

@@ -1,5 +1,5 @@
 //! The login card (prototype state `login`, screenshot 01): server select,
-//! username, password, "Sign in automatically", Connect, "Play offline
+//! username, password, "Remember me", Connect, "Play offline
 //! instead" and "Plays with PuyoVS Build 31", centred on the app background.
 //! Below the fields it adds what the prototype lacks: the status line
 //! (connecting, errors) and the register prompt.
@@ -11,6 +11,7 @@ use super::widgets::{
 use crate::i18n::Tr;
 use crate::servers::ServerList;
 use crate::session::{LoginForm, LoginRequest, LoginStatus, Screen};
+use crate::settings::Settings;
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::prelude::*;
 use bevy::text::EditableText;
@@ -35,9 +36,12 @@ pub struct UsernameInput;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PasswordInput;
 
-/// "Sign in automatically".
+/// What the password field's stand-in for a saved hash holds.
+const SAVED_PASSWORD: &str = "••••••••";
+
+/// "Remember me".
 #[derive(Component, Debug, Clone, Copy)]
-pub struct AutoSignInBox;
+pub struct RememberMeBox;
 
 /// The status line: connecting, the register prompt, or an error.
 #[derive(Component, Debug, Clone, Copy)]
@@ -131,21 +135,31 @@ fn spawn_login_card(mut commands: Commands, form: Res<LoginForm>, list: Res<Serv
             UsernameInput,
         ),
     ));
+    // A saved hash can't be shown: the field holds a masked stand-in, and
+    // Connect sends the hash until the field is edited.
+    let (stand_in, masked) = if form.saved_hash.is_empty() {
+        (String::new(), Masked::default())
+    } else {
+        (
+            Masked::bullets(SAVED_PASSWORD),
+            Masked::with_secret(SAVED_PASSWORD),
+        )
+    };
     commands.spawn((
         ChildOf(card),
         text_field(
             Tr::new("login-password-placeholder"),
-            &form.password,
-            (PasswordInput, Masked::default()),
+            &stand_in,
+            (PasswordInput, masked),
         ),
     ));
     let auto = commands
         .spawn((
             ChildOf(card),
-            checkbox(Tr::new("login-auto"), AutoSignInBox),
+            checkbox(Tr::new("login-remember"), RememberMeBox),
         ))
         .id();
-    if form.auto_sign_in {
+    if form.remember_me {
         commands.entity(auto).insert(Checked);
     }
     commands.spawn((
@@ -239,10 +253,11 @@ fn pick_server(
 /// Copies the fields into the [`LoginForm`].
 fn read_fields(
     mut form: ResMut<LoginForm>,
+    mut settings: ResMut<Settings>,
     custom: Query<&EditableText, With<CustomServerInput>>,
     username: Query<&EditableText, With<UsernameInput>>,
     password: Query<&Masked, With<PasswordInput>>,
-    auto: Query<Has<Checked>, With<AutoSignInBox>>,
+    auto: Query<Has<Checked>, With<RememberMeBox>>,
 ) {
     let text = |t: &EditableText| t.value().to_string();
     let mut next = form.clone();
@@ -253,10 +268,17 @@ fn read_fields(
         next.username = text(t);
     }
     if let Ok(m) = password.single() {
-        next.password = m.secret().to_owned();
+        // Any change to the stand-in drops the saved hash, here and on disk.
+        if !next.saved_hash.is_empty() && m.secret() != SAVED_PASSWORD {
+            next.saved_hash.clear();
+            settings.password.clear();
+        }
+        if next.saved_hash.is_empty() {
+            next.password = m.secret().to_owned();
+        }
     }
     if let Ok(checked) = auto.single() {
-        next.auto_sign_in = checked;
+        next.remember_me = checked;
     }
     form.set_if_neq(next);
 }
