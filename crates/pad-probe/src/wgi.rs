@@ -4,6 +4,9 @@
 //! polls `GetCurrentReading` at about 120 Hz and prints every change of the
 //! buttons or switches. Axes are silent unless they cross +-0.5. Windows only.
 
+// The pure helpers are only called from the Windows loop; their tests run everywhere.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 /// One poll of a controller, reduced to what is printed.
 #[derive(Clone, PartialEq, Debug, Default)]
 struct Snapshot {
