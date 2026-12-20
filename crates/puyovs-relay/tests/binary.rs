@@ -38,7 +38,7 @@ fn the_relay_binary_logs_a_handle_in() {
     handle.send(Command::Connect {
         server: addr.to_string(),
         username: "alice".into(),
-        password: "secret".into(),
+        password_md5: puyovs_net::password_md5("secret"),
     });
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

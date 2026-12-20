@@ -18,11 +18,12 @@ pub(crate) const SERVICE_INTERVAL: Duration = Duration::from_millis(2);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Connects to `server` (`host` or `host:port`; the port defaults to
-    /// 2424) and logs in as `username`. Ignored while connected.
+    /// 2424) and logs in as `username`, sending `password_md5` (see
+    /// [`crate::password_md5`]) as the proof. Ignored while connected.
     Connect {
         server: String,
         username: String,
-        password: String,
+        password_md5: String,
     },
     /// Registers the account after [`Event::UnknownAccount`], then logs in.
     Register,

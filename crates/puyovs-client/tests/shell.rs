@@ -138,7 +138,7 @@ fn the_login_card_holds_the_prototypes_contents_in_order() {
             "Server address",
             "Username",
             "Password",
-            "Sign in automatically",
+            "Remember me",
             "Connect",
             "Cancel",
             "Register",
