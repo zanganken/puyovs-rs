@@ -5,13 +5,13 @@
 mod common;
 
 use common::*;
+use puyovs_client::session::LoginRequest;
 use puyovs_client::session::{Screen, Section, Session};
 use puyovs_client::ui::login::{
     CustomServerInput, LoginButton, LoginMessage, PasswordInput, ServerSelect, UsernameInput,
 };
 use puyovs_client::ui::shell::{PlayerLabel, ServerStatus};
 use puyovs_client::ui::widgets::{Picked, Select};
-use puyovs_client::session::LoginRequest;
 use puyovs_net::packet::{ClientPacket, ServerPacket};
 use puyovs_net::transport::LoopbackNetwork;
 use puyovs_relay::Relay;
@@ -73,7 +73,11 @@ fn signing_in_on_the_relay_opens_the_lobby() {
 
 /// Connects to a scripted server at `10.0.0.1` and answers up to `user`'s
 /// login request.
-fn start(net: &LoopbackNetwork, data: &std::path::Path, user: &str) -> (bevy::prelude::App, ScriptedServer) {
+fn start(
+    net: &LoopbackNetwork,
+    data: &std::path::Path,
+    user: &str,
+) -> (bevy::prelude::App, ScriptedServer) {
     let mut server = ScriptedServer::listen(net, "10.0.0.1:2424");
     let mut app = app(net, data);
     fill_card(&mut app, "10.0.0.1", user, "secret");
@@ -98,7 +102,11 @@ fn the_password_field_shows_bullets_and_sends_what_was_typed() {
     let shown = app.world().get::<bevy::text::EditableText>(field).unwrap();
     assert_eq!(shown.editor().raw_text(), "••••••");
     // Backspace over the last character, then type the right one.
-    press(&mut app, bevy::prelude::KeyCode::Backspace, bevy::input::keyboard::Key::Backspace);
+    press(
+        &mut app,
+        bevy::prelude::KeyCode::Backspace,
+        bevy::input::keyboard::Key::Backspace,
+    );
     type_into::<PasswordInput>(&mut app, "t");
     connect(&mut app);
     server.accept(&mut app, 7);
@@ -161,7 +169,10 @@ fn an_unknown_name_can_be_registered_and_signs_in() {
     server.reply(REGISTER, "ok");
     assert!(matches!(
         server.expect(&mut app),
-        ClientPacket::MesServer { subchannel: LOGIN, .. }
+        ClientPacket::MesServer {
+            subchannel: LOGIN,
+            ..
+        }
     ));
     server.reply(LOGIN, "ok");
     assert!(matches!(server.expect(&mut app), ClientPacket::Name { .. }));
@@ -203,7 +214,10 @@ fn an_empty_field_is_refused_before_connecting() {
     let mut app = app(&net, data.path());
     type_into::<UsernameInput>(&mut app, "alice");
     connect(&mut app);
-    assert_eq!(message(&mut app), "Enter a server, a username and a password.");
+    assert_eq!(
+        message(&mut app),
+        "Enter a server, a username and a password."
+    );
 }
 
 #[test]
@@ -239,7 +253,9 @@ fn the_server_select_lists_the_server_list_then_custom() {
     let data = tempfile::tempdir().unwrap();
     let mut app = app(&net, data.path());
     update_until(&mut app, "the server list", |app| {
-        app.world().resource::<puyovs_client::servers::ServerList>().fetched
+        app.world()
+            .resource::<puyovs_client::servers::ServerList>()
+            .fetched
     });
     app.update();
     let select = find::<ServerSelect>(&mut app);
@@ -252,5 +268,43 @@ fn the_server_select_lists_the_server_list_then_custom() {
             puyovs_client::ui::widgets::Choice::Ui(tr) => tr.resolve(strings),
         })
         .collect();
-    assert_eq!(shown, ["bayoen.fr", "ds-net.jp", "sinotan.ddo.jp", "Custom server…"]);
+    assert_eq!(
+        shown,
+        ["bayoen.fr", "ds-net.jp", "sinotan.ddo.jp", "Custom server…"]
+    );
+}
+
+#[test]
+fn the_server_select_opens_and_picks_a_server() {
+    let net = LoopbackNetwork::new();
+    let data = tempfile::tempdir().unwrap();
+    let mut app = app(&net, data.path());
+    update_until(&mut app, "the server list", |app| {
+        app.world()
+            .resource::<puyovs_client::servers::ServerList>()
+            .fetched
+    });
+    let select = find::<ServerSelect>(&mut app);
+    activate(&mut app, select);
+    app.update();
+    assert_eq!(
+        texts_under(&mut app, select),
+        [
+            "bayoen.fr",
+            "bayoen.fr",
+            "ds-net.jp",
+            "sinotan.ddo.jp",
+            "Custom server…"
+        ]
+    );
+    let row = parent_of_text(&mut app, "ds-net.jp");
+    activate(&mut app, row);
+    app.update();
+    assert_eq!(texts_under(&mut app, select), ["ds-net.jp"]);
+    assert_eq!(
+        app.world()
+            .resource::<puyovs_client::session::LoginForm>()
+            .server,
+        "ds-net.jp"
+    );
 }

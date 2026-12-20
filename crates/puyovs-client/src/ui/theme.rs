@@ -83,3 +83,8 @@ pub fn font_weight(size: f32, weight: u16) -> TextFont {
         ..TextFont::from_font_size(size)
     }
 }
+
+/// Line height of text in controls (buttons, fields, selects): the
+/// prototype's `line-height: normal` for 14px text, which makes a field 36px
+/// and a button 33px tall.
+pub const CONTROL_LINE: bevy::text::LineHeight = bevy::text::LineHeight::Px(19.0);

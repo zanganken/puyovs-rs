@@ -60,7 +60,11 @@ impl Icon {
                 let tip = c + Vec2::from_angle(-PI * 0.95) * 7.5;
                 let head = polygon(
                     p,
-                    &[tip + vec2(-3.8, -0.6), tip + vec2(3.4, -0.6), tip + vec2(-0.2, 4.2)],
+                    &[
+                        tip + vec2(-3.8, -0.6),
+                        tip + vec2(3.4, -0.6),
+                        tip + vec2(-0.2, 4.2),
+                    ],
                 );
                 ring.min(head)
             }

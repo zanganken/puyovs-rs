@@ -5,7 +5,9 @@
 //! (connecting, errors) and the register prompt.
 
 use super::theme::{self, *};
-use super::widgets::{ButtonStyle, Choice, Masked, Picked, Select, button, checkbox, select, text_field};
+use super::widgets::{
+    ButtonStyle, Choice, Masked, Picked, Select, button, checkbox, select, text_field,
+};
 use crate::i18n::Tr;
 use crate::servers::ServerList;
 use crate::session::{LoginForm, LoginRequest, LoginStatus, Screen};
@@ -116,11 +118,18 @@ fn spawn_login_card(mut commands: Commands, form: Res<LoginForm>, list: Res<Serv
         ))
         .id();
     if !form.custom {
-        commands.entity(custom).entry::<Node>().and_modify(|mut n| n.display = Display::None);
+        commands
+            .entity(custom)
+            .entry::<Node>()
+            .and_modify(|mut n| n.display = Display::None);
     }
     commands.spawn((
         ChildOf(card),
-        text_field(Tr::new("login-username-placeholder"), &form.username, UsernameInput),
+        text_field(
+            Tr::new("login-username-placeholder"),
+            &form.username,
+            UsernameInput,
+        ),
     ));
     commands.spawn((
         ChildOf(card),
@@ -131,7 +140,10 @@ fn spawn_login_card(mut commands: Commands, form: Res<LoginForm>, list: Res<Serv
         ),
     ));
     let auto = commands
-        .spawn((ChildOf(card), checkbox(Tr::new("login-auto"), AutoSignInBox)))
+        .spawn((
+            ChildOf(card),
+            checkbox(Tr::new("login-auto"), AutoSignInBox),
+        ))
         .id();
     if form.auto_sign_in {
         commands.entity(auto).insert(Checked);
@@ -165,10 +177,18 @@ fn spawn_login_card(mut commands: Commands, form: Res<LoginForm>, list: Res<Serv
         .id();
     for (request, style, label) in [
         (LoginRequest::Cancel, ButtonStyle::Ghost, "login-cancel"),
-        (LoginRequest::Register, ButtonStyle::Primary, "login-register"),
+        (
+            LoginRequest::Register,
+            ButtonStyle::Primary,
+            "login-register",
+        ),
     ] {
         commands
-            .spawn((ChildOf(row), LoginButton(request), button(style, Tr::new(label))))
+            .spawn((
+                ChildOf(row),
+                LoginButton(request),
+                button(style, Tr::new(label)),
+            ))
             .entry::<Node>()
             .and_modify(|mut n| n.flex_grow = 1.0);
     }
@@ -253,7 +273,10 @@ fn follow_form(
     if list.is_changed() || form.is_changed() {
         let (choices, selected) = server_choices(&list, &form);
         for mut select in &mut selects {
-            let next = Select { choices: choices.clone(), selected };
+            let next = Select {
+                choices: choices.clone(),
+                selected,
+            };
             select.set_if_neq(next);
         }
     }
@@ -277,7 +300,7 @@ fn follow_form(
 fn show_status(
     status: Res<LoginStatus>,
     mut message: Query<(Entity, &mut Node, &mut TextColor), With<LoginMessage>>,
-    connect: Query<(Entity, &LoginButton, &ChildOf)>,
+    buttons: Query<(Entity, &LoginButton)>,
     mut rows: Query<&mut Node, (With<RegisterRow>, Without<LoginMessage>)>,
     mut nodes: Query<&mut Node, (Without<RegisterRow>, Without<LoginMessage>)>,
     added: Query<(), Added<LoginMessage>>,
@@ -307,7 +330,7 @@ fn show_status(
     for mut row in &mut rows {
         row.display = if asking { Display::Flex } else { Display::None };
     }
-    for (entity, button, parent) in &connect {
+    for (entity, button) in &buttons {
         let disable = match button.0 {
             LoginRequest::Connect => {
                 if let Ok(mut node) = nodes.get_mut(entity) {
@@ -316,10 +339,7 @@ fn show_status(
                 status.busy()
             }
             LoginRequest::PlayOffline => status.busy(),
-            LoginRequest::Register | LoginRequest::Cancel => {
-                let _ = parent;
-                false
-            }
+            LoginRequest::Register | LoginRequest::Cancel => false,
         };
         if disable {
             commands.entity(entity).insert(InteractionDisabled);

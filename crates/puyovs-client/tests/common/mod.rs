@@ -21,9 +21,11 @@ use puyovs_client::i18n::{Strings, Tr};
 use puyovs_client::net::Net;
 use puyovs_client::servers::ServerListSource;
 use puyovs_client::session::{Screen, Section};
-use puyovs_net::packet::{ClientPacket, ServerPacket};
-use puyovs_net::transport::{LoopbackNetwork, LoopbackTransport, PeerId, Transport, TransportEvent};
 use puyovs_net::NetHandle;
+use puyovs_net::packet::{ClientPacket, ServerPacket};
+use puyovs_net::transport::{
+    LoopbackNetwork, LoopbackTransport, PeerId, Transport, TransportEvent,
+};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -120,7 +122,13 @@ pub fn activate(app: &mut App, entity: Entity) {
     app.update();
 }
 
-fn key_event(window: Entity, key_code: KeyCode, logical_key: Key, text: Option<&str>, state: ButtonState) -> KeyboardInput {
+fn key_event(
+    window: Entity,
+    key_code: KeyCode,
+    logical_key: Key,
+    text: Option<&str>,
+    state: ButtonState,
+) -> KeyboardInput {
     KeyboardInput {
         key_code,
         logical_key,
@@ -132,7 +140,9 @@ fn key_event(window: Entity, key_code: KeyCode, logical_key: Key, text: Option<&
 }
 
 pub fn window(app: &mut App) -> Entity {
-    let mut q = app.world_mut().query_filtered::<Entity, With<PrimaryWindow>>();
+    let mut q = app
+        .world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>();
     q.single(app.world()).expect("a primary window")
 }
 
@@ -140,7 +150,13 @@ pub fn window(app: &mut App) -> Entity {
 pub fn press(app: &mut App, key_code: KeyCode, logical_key: Key) {
     let window = window(app);
     for state in [ButtonState::Pressed, ButtonState::Released] {
-        app.world_mut().write_message(key_event(window, key_code, logical_key.clone(), None, state));
+        app.world_mut().write_message(key_event(
+            window,
+            key_code,
+            logical_key.clone(),
+            None,
+            state,
+        ));
         app.update();
     }
 }
@@ -156,7 +172,9 @@ pub fn focus_and_press(app: &mut App, entity: Entity, key_code: KeyCode, logical
 /// Focuses the field holding component `C` and types `text` into it.
 pub fn type_into<C: Component>(app: &mut App, text: &str) {
     let field = find::<C>(app);
-    app.world_mut().resource_mut::<InputFocus>().set(field, bevy::input_focus::FocusCause::Navigated);
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(field, bevy::input_focus::FocusCause::Navigated);
     let window = window(app);
     for c in text.chars() {
         let s = c.to_string();
@@ -191,7 +209,11 @@ pub fn ui_strings(app: &mut App) -> Vec<String> {
 
 /// What a text node shows.
 pub fn text_of(app: &mut App, entity: Entity) -> String {
-    app.world().get::<Text>(entity).expect("a text node").0.clone()
+    app.world()
+        .get::<Text>(entity)
+        .expect("a text node")
+        .0
+        .clone()
 }
 
 /// The texts shown by `entity` and its descendants, in tree order.
@@ -241,7 +263,10 @@ impl ScriptedServer {
             if let Some(event) = self.transport.poll().unwrap() {
                 return event;
             }
-            assert!(Instant::now() < deadline, "timed out waiting for the client");
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the client"
+            );
             app.update();
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -278,4 +303,13 @@ impl ScriptedServer {
             other => panic!("expected a packet, got {other:?}"),
         }
     }
+}
+
+/// The parent of the text node showing exactly `text` (a list row, a button).
+pub fn parent_of_text(app: &mut App, text: &str) -> Entity {
+    let mut q = app.world_mut().query::<(&Text, &ChildOf)>();
+    q.iter(app.world())
+        .find(|(t, _)| t.0 == text)
+        .map(|(_, p)| p.parent())
+        .expect("a text node with that text")
 }

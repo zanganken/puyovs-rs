@@ -45,7 +45,10 @@ impl Plugin for ClientPlugin {
                 ui::UiScreensPlugin,
             ))
             .add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin)
-            .add_systems(PreStartup, (data::create_folders, content::insert_builtin_content))
+            .add_systems(
+                PreStartup,
+                (data::create_folders, content::insert_builtin_content),
+            )
             .add_systems(Last, settings::save_settings);
     }
 }

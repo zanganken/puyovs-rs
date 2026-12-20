@@ -60,7 +60,14 @@ fn the_gear_opens_settings_on_the_general_tab() {
     let panel = find::<MainPanel>(&mut app);
     assert_eq!(
         texts_under(&mut app, panel),
-        ["General", "Rules", "Controls", "Skins", "Characters", "Music"]
+        [
+            "General",
+            "Rules",
+            "Controls",
+            "Skins",
+            "Characters",
+            "Music"
+        ]
     );
 
     let music = find_eq(&mut app, SettingsTabButton(SettingsTab::Music));
@@ -101,7 +108,13 @@ fn every_shell_string_comes_from_the_english_fluent_file() {
     for key in &keys {
         assert!(strings.has(key), "{key} is not in shell.ftl");
     }
-    for key in ["login-connect", "login-offline", "login-plays-with", "nav-play", "settings-music"] {
+    for key in [
+        "login-connect",
+        "login-offline",
+        "login-plays-with",
+        "nav-play",
+        "settings-music",
+    ] {
         assert!(keys.contains(&key), "{key} is not shown");
     }
 }
@@ -148,7 +161,10 @@ fn f11_toggles_fullscreen() {
     };
     assert_eq!(mode(&mut app), WindowMode::Windowed);
     press(&mut app, KeyCode::F11, Key::F11);
-    assert!(matches!(mode(&mut app), WindowMode::BorderlessFullscreen(_)));
+    assert!(matches!(
+        mode(&mut app),
+        WindowMode::BorderlessFullscreen(_)
+    ));
     press(&mut app, KeyCode::F11, Key::F11);
     assert_eq!(mode(&mut app), WindowMode::Windowed);
 }
@@ -228,6 +244,9 @@ fn tab_moves_through_the_login_card_and_a_click_can_focus_each_field() {
         );
     }
     focus_and_press(&mut app, username, KeyCode::Tab, Key::Tab);
-    let focus = app.world().resource::<bevy::input_focus::InputFocus>().get();
+    let focus = app
+        .world()
+        .resource::<bevy::input_focus::InputFocus>()
+        .get();
     assert_eq!(focus, Some(password));
 }

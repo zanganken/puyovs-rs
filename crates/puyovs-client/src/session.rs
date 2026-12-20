@@ -114,13 +114,25 @@ pub enum LoginRequest {
 pub enum LoginError {
     /// A field is empty.
     Missing,
-    WrongPassword { name: String },
-    NameTaken { name: String },
+    WrongPassword {
+        name: String,
+    },
+    NameTaken {
+        name: String,
+    },
     TooManyAccounts,
-    NameRefused { name: String },
-    TempBanned { seconds: u32 },
-    Unreachable { server: String },
-    Lost { server: String },
+    NameRefused {
+        name: String,
+    },
+    TempBanned {
+        seconds: u32,
+    },
+    Unreachable {
+        server: String,
+    },
+    Lost {
+        server: String,
+    },
 }
 
 impl LoginError {
@@ -144,7 +156,9 @@ impl LoginError {
             LoginError::Unreachable { server } => {
                 Tr::new("login-error-unreachable").arg("server", server.as_str())
             }
-            LoginError::Lost { server } => Tr::new("login-error-lost").arg("server", server.as_str()),
+            LoginError::Lost { server } => {
+                Tr::new("login-error-lost").arg("server", server.as_str())
+            }
         }
     }
 }
@@ -155,10 +169,19 @@ pub enum LoginStatus {
     #[default]
     Idle,
     /// Connecting and logging in to `server` as `name`.
-    Connecting { server: String, name: String },
+    Connecting {
+        server: String,
+        name: String,
+    },
     /// The server has no account `name`: register it, or cancel.
-    AskRegister { server: String, name: String },
-    Registering { server: String, name: String },
+    AskRegister {
+        server: String,
+        name: String,
+    },
+    Registering {
+        server: String,
+        name: String,
+    },
     Failed(LoginError),
 }
 
@@ -191,11 +214,7 @@ impl LoginStatus {
     }
 }
 
-fn start_login(
-    form: &LoginForm,
-    status: &mut LoginStatus,
-    net: &Net,
-) {
+fn start_login(form: &LoginForm, status: &mut LoginStatus, net: &Net) {
     let (server, name) = (form.host().to_owned(), form.username.trim().to_owned());
     if server.is_empty() || name.is_empty() || form.password.is_empty() {
         *status = LoginStatus::Failed(LoginError::Missing);
@@ -376,9 +395,6 @@ impl Plugin for SessionPlugin {
             .insert_resource(form)
             .add_message::<LoginRequest>()
             .add_systems(Startup, sign_in_automatically)
-            .add_systems(
-                Update,
-                (handle_login_requests, follow_login).chain(),
-            );
+            .add_systems(Update, (handle_login_requests, follow_login).chain());
     }
 }

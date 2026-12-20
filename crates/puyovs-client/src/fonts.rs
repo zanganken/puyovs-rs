@@ -134,13 +134,19 @@ mod tests {
     fn the_installed_font_beats_the_checkouts() {
         let (exe, dev) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (x, d) = (with_font(exe.path()), with_font(dev.path()));
-        assert_eq!(locate_cjk_fallback(Some(exe.path()), Some(dev.path())), Some(x));
+        assert_eq!(
+            locate_cjk_fallback(Some(exe.path()), Some(dev.path())),
+            Some(x)
+        );
         assert_eq!(locate_cjk_fallback(None, Some(dev.path())), Some(d));
     }
 
     #[test]
     fn no_font_anywhere_is_none() {
         let root = tempfile::tempdir().unwrap();
-        assert_eq!(locate_cjk_fallback(Some(root.path()), Some(root.path())), None);
+        assert_eq!(
+            locate_cjk_fallback(Some(root.path()), Some(root.path())),
+            None
+        );
     }
 }

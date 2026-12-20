@@ -47,7 +47,11 @@ impl Net {
     }
 
     fn poll(&self) -> Option<Event> {
-        self.handle.lock().expect("net handle lock").as_ref()?.poll()
+        self.handle
+            .lock()
+            .expect("net handle lock")
+            .as_ref()?
+            .poll()
     }
 }
 

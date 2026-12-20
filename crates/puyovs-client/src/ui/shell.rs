@@ -19,8 +19,8 @@ use super::theme::{self, *};
 use super::widgets::ButtonStyle;
 use crate::i18n::Tr;
 use crate::session::{Screen, Section, Session};
-use bevy::picking::hover::Hovered;
 use bevy::input_focus::tab_navigation::TabGroup;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::PrimaryWindow;
@@ -316,7 +316,6 @@ fn spawn_shell(mut commands: Commands, icons: Res<Icons>) {
                     padding: UiRect::vertical(px(8)),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    row_gap: px(3),
                     border_radius: BorderRadius::all(px(RAIL_ITEM_RADIUS)),
                     ..default()
                 },
@@ -327,6 +326,8 @@ fn spawn_shell(mut commands: Commands, icons: Res<Icons>) {
                         Node {
                             width: px(RAIL_ICON),
                             height: px(RAIL_ICON),
+                            // The prototype's 20px icon glyph sits in a 27px line.
+                            margin: UiRect::vertical(px(3.5)),
                             ..default()
                         },
                         Pickable::IGNORE,
@@ -334,6 +335,7 @@ fn spawn_shell(mut commands: Commands, icons: Res<Icons>) {
                     (
                         Tr::new(section.label()),
                         theme::font(RAIL_LABEL),
+                        bevy::text::LineHeight::Px(14.0),
                         TextColor(TEXT),
                         Pickable::IGNORE,
                     ),
@@ -390,7 +392,11 @@ fn light_rail(
     for (item, mut fill, children) in &mut items {
         let on = item.0 == *section.get();
         fill.0 = if on { SELECTED_BG } else { Color::NONE };
-        let color = if on { ACCENT_TEXT } else { TEXT.with_alpha(DIM) };
+        let color = if on {
+            ACCENT_TEXT
+        } else {
+            TEXT.with_alpha(DIM)
+        };
         for child in children {
             if let Ok(mut image) = images.get_mut(*child) {
                 image.color = color;
@@ -402,11 +408,13 @@ fn light_rail(
     }
 }
 
+type ServerNameOnly = (With<ServerName>, Without<PlayerLabel>);
+
 /// Shows the server, the connection and the player in the top bar.
 fn show_session(
     session: Option<Res<Session>>,
     mut dots: Query<&mut BackgroundColor, With<StatusDot>>,
-    mut names: Query<(Entity, &mut Text), (With<ServerName>, Without<PlayerLabel>)>,
+    mut names: Query<(Entity, &mut Text), ServerNameOnly>,
     mut players: Query<(Entity, &mut Text, &mut Node), With<PlayerLabel>>,
     added: Query<(), Added<PlayerLabel>>,
     mut commands: Commands,
@@ -485,10 +493,7 @@ fn fit_padding(
     }
 }
 
-fn spawn_settings(
-    mut commands: Commands,
-    panel: Single<Entity, With<MainPanel>>,
-) {
+fn spawn_settings(mut commands: Commands, panel: Single<Entity, With<MainPanel>>) {
     let strip = commands
         .spawn((
             ChildOf(*panel),
@@ -526,9 +531,11 @@ fn spawn_settings(
                     Pickable::IGNORE
                 )],
             ))
-            .observe(move |_: On<Activate>, mut next: ResMut<NextState<SettingsTab>>| {
-                next.set(tab);
-            });
+            .observe(
+                move |_: On<Activate>, mut next: ResMut<NextState<SettingsTab>>| {
+                    next.set(tab);
+                },
+            );
     }
     commands.spawn((
         ChildOf(*panel),

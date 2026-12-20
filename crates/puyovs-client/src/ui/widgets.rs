@@ -58,7 +58,7 @@ pub fn button(style: ButtonStyle, label: Tr) -> impl Bundle {
             ..default()
         },
         BackgroundColor(style.fill(false)),
-        children![(label, theme::font(BODY), TextColor(WHITE))],
+        children![(label, theme::font(BODY), CONTROL_LINE, TextColor(WHITE))],
     )
 }
 
@@ -142,6 +142,7 @@ pub fn text_field(placeholder: Tr, initial: &str, input: impl Bundle) -> impl Bu
                 TabIndex(0),
                 EditableText::new(initial),
                 theme::font(BODY),
+                CONTROL_LINE,
                 TextColor(TEXT),
                 Node {
                     flex_grow: 1.0,
@@ -152,6 +153,7 @@ pub fn text_field(placeholder: Tr, initial: &str, input: impl Bundle) -> impl Bu
                 Placeholder,
                 placeholder,
                 theme::font(BODY),
+                CONTROL_LINE,
                 TextColor(MUTED),
                 Pickable::IGNORE,
                 Node {
@@ -287,7 +289,7 @@ pub fn checkbox(label: Tr, marker: impl Bundle) -> impl Bundle {
                 BackgroundColor(Color::NONE),
                 BorderColor::all(MUTED),
             ),
-            (label, theme::font(BODY), TextColor(TEXT)),
+            (label, theme::font(BODY), CONTROL_LINE, TextColor(TEXT)),
         ],
     )
 }
@@ -296,57 +298,53 @@ pub fn checkbox(label: Tr, marker: impl Bundle) -> impl Bundle {
 #[derive(Component, Debug, Clone, Copy)]
 struct CheckBox;
 
-#[derive(Component, Debug, Clone, Copy)]
-struct CheckMark;
-
-fn setup_checkboxes(
-    added: Query<Entity, Added<Checkbox>>,
-    mut commands: Commands,
-) {
+fn setup_checkboxes(added: Query<Entity, Added<Checkbox>>, mut commands: Commands) {
     for entity in &added {
         commands.entity(entity).observe(checkbox_self_update);
     }
 }
 
 fn style_checkboxes(
-    checkboxes: Query<(Has<Checked>, &Children), (With<Checkbox>, Or<(Added<Checkbox>, Changed<Checked>)>)>,
-    mut unchecked: RemovedComponents<Checked>,
-    all: Query<(Has<Checked>, &Children), With<Checkbox>>,
-    mut boxes: Query<(Entity, &mut BackgroundColor, &mut BorderColor, Option<&Children>), With<CheckBox>>,
+    checkboxes: Query<(Has<Checked>, &Children), With<Checkbox>>,
+    mut boxes: Query<
+        (
+            Entity,
+            &mut BackgroundColor,
+            &mut BorderColor,
+            Option<&Children>,
+        ),
+        With<CheckBox>,
+    >,
     icons: Option<Res<Icons>>,
     mut commands: Commands,
 ) {
-    let mut restyle = |checked: bool, children: &[Entity]| {
+    for (checked, children) in &checkboxes {
         for child in children {
-            if let Ok((entity, mut fill, mut border, marks)) = boxes.get_mut(*child) {
-                fill.0 = if checked { ACCENT } else { Color::NONE };
-                *border = BorderColor::all(if checked { ACCENT } else { MUTED });
-                if let Some(marks) = marks {
-                    for mark in marks {
-                        commands.entity(*mark).despawn();
-                    }
-                }
-                if checked && let Some(icons) = &icons {
-                    commands.entity(entity).with_child((
-                        CheckMark,
-                        ImageNode::new(icons.get(Icon::Check)).with_color(WHITE),
-                        Node {
-                            width: px(11),
-                            height: px(11),
-                            ..default()
-                        },
-                    ));
-                }
+            let Ok((entity, mut fill, mut border, marks)) = boxes.get_mut(*child) else {
+                continue;
+            };
+            let color = if checked { ACCENT } else { MUTED };
+            fill.set_if_neq(BackgroundColor(if checked { ACCENT } else { Color::NONE }));
+            if border.top != color {
+                *border = BorderColor::all(color);
             }
-        }
-    };
-    let changed: Vec<_> = checkboxes.iter().map(|(c, ch)| (c, ch.to_vec())).collect();
-    for (checked, children) in changed {
-        restyle(checked, &children);
-    }
-    for entity in unchecked.read() {
-        if let Ok((checked, children)) = all.get(entity) {
-            restyle(checked, children);
+            let marked = marks.is_some_and(|m| !m.is_empty());
+            if checked
+                && !marked
+                && let Some(icons) = &icons
+            {
+                commands.entity(entity).with_child((
+                    ImageNode::new(icons.get(Icon::Check)).with_color(WHITE),
+                    Node {
+                        width: px(11),
+                        height: px(11),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ));
+            } else if !checked && marked {
+                commands.entity(entity).despawn_children();
+            }
         }
     }
 }
@@ -393,7 +391,7 @@ struct SelectRow {
 pub fn select(choices: Vec<Choice>, selected: usize, marker: impl Bundle) -> impl Bundle {
     let (mut frame, fill, border) = field_frame();
     frame.justify_content = JustifyContent::SpaceBetween;
-    frame.padding = UiRect::axes(px(13), px(9));
+    frame.padding = UiRect::axes(px(13), px(8.5));
     (
         marker,
         Select { choices, selected },
@@ -404,12 +402,23 @@ pub fn select(choices: Vec<Choice>, selected: usize, marker: impl Bundle) -> imp
         fill,
         border,
         children![
-            (SelectLabel, Text::default(), theme::font(BODY), TextColor(TEXT), Pickable::IGNORE),
-            (SelectChevron, Pickable::IGNORE, Node {
-                width: px(14),
-                height: px(14),
-                ..default()
-            }),
+            (
+                SelectLabel,
+                Text::default(),
+                theme::font(BODY),
+                CONTROL_LINE,
+                TextColor(TEXT),
+                Pickable::IGNORE
+            ),
+            (
+                SelectChevron,
+                Pickable::IGNORE,
+                Node {
+                    width: px(14),
+                    height: px(14),
+                    ..default()
+                }
+            ),
         ],
     )
 }
@@ -501,8 +510,7 @@ fn toggle_select(
             .with_children(|list| {
                 for (index, choice) in select.choices.iter().enumerate() {
                     let (text, tr) = choice_bundle(choice);
-                    let mut label = list.spawn_empty();
-                    let row = label.insert((
+                    list.spawn((
                         SelectRow {
                             select: select_entity,
                             index,
@@ -518,18 +526,19 @@ fn toggle_select(
                         } else {
                             Color::NONE
                         }),
-                    ));
-                    let row = row.id();
-                    let mut text_entity = list.spawn((
-                        text,
-                        theme::font(BODY),
-                        TextColor(TEXT),
-                        Pickable::IGNORE,
-                        ChildOf(row),
-                    ));
-                    if let Some(tr) = tr {
-                        text_entity.insert(tr);
-                    }
+                    ))
+                    .with_children(|row| {
+                        let mut label = row.spawn((
+                            text,
+                            theme::font(BODY),
+                            CONTROL_LINE,
+                            TextColor(TEXT),
+                            Pickable::IGNORE,
+                        ));
+                        if let Some(tr) = tr {
+                            label.insert(tr);
+                        }
+                    });
                 }
             });
     });
@@ -562,7 +571,9 @@ fn hover_rows(
     selects: Query<&Select>,
 ) {
     for (row, hovered, mut fill) in &mut rows {
-        let selected = selects.get(row.select).is_ok_and(|s| s.selected == row.index);
+        let selected = selects
+            .get(row.select)
+            .is_ok_and(|s| s.selected == row.index);
         fill.0 = if hovered.0 || selected {
             SELECTED_BG
         } else {

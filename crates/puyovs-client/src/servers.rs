@@ -3,8 +3,8 @@
 
 use bevy::prelude::*;
 use puyovs_net::server_list::{FALLBACK_SERVER, SERVER_LIST_URL, fetch_server_list};
-use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 
 type Fetch = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 

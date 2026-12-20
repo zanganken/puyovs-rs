@@ -46,7 +46,10 @@ impl Settings {
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-                warn!("{} is not valid settings ({e}); using defaults", path.display());
+                warn!(
+                    "{} is not valid settings ({e}); using defaults",
+                    path.display()
+                );
                 Self::default()
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
@@ -67,15 +70,6 @@ impl Settings {
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, path)
-    }
-
-    /// The host the login card connects to.
-    pub fn effective_server(&self) -> &str {
-        if self.use_custom_server {
-            self.custom_server.trim()
-        } else {
-            &self.server
-        }
     }
 }
 

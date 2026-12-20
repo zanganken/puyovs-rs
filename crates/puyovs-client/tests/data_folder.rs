@@ -2,16 +2,18 @@
 
 mod common;
 
+use bevy::input::keyboard::Key;
+use bevy::prelude::KeyCode;
 use common::*;
 use puyovs_client::data::{APP_DIR, DataFolder, PORTABLE_MARKER};
 use puyovs_client::session::{LoginRequest, Screen};
 use puyovs_client::settings::Settings;
-use puyovs_client::ui::login::{AutoSignInBox, LoginButton, PasswordInput, ServerSelect, UsernameInput};
+use puyovs_client::ui::login::{
+    AutoSignInBox, LoginButton, PasswordInput, ServerSelect, UsernameInput,
+};
 use puyovs_client::ui::widgets::Picked;
 use puyovs_net::transport::LoopbackNetwork;
 use puyovs_relay::Relay;
-use bevy::input::keyboard::Key;
-use bevy::prelude::KeyCode;
 use std::fs;
 
 #[test]
@@ -22,7 +24,10 @@ fn settings_persist_across_restarts() {
 
     let mut first = app(&net, data.path());
     let select = find::<ServerSelect>(&mut first);
-    first.world_mut().trigger(Picked { entity: select, index: 3 });
+    first.world_mut().trigger(Picked {
+        entity: select,
+        index: 3,
+    });
     first.update();
     type_into::<puyovs_client::ui::login::CustomServerInput>(&mut first, "10.0.0.9");
     type_into::<UsernameInput>(&mut first, "alice");
@@ -34,13 +39,16 @@ fn settings_persist_across_restarts() {
     drop(first);
 
     let saved: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(data.path().join("Settings.json")).unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string(data.path().join("Settings.json")).unwrap())
+            .unwrap();
     assert_eq!(saved["username"], "alice");
     assert_eq!(saved["customServer"], "10.0.0.9");
 
     // "Sign in automatically" is on by default, so the next start signs in.
     let mut second = app(&net, data.path());
-    update_until(&mut second, "signing in again", |app| screen(app) == Screen::Shell);
+    update_until(&mut second, "signing in again", |app| {
+        screen(app) == Screen::Shell
+    });
 }
 
 #[test]
@@ -50,7 +58,10 @@ fn without_sign_in_automatically_the_password_is_not_kept() {
     let data = tempfile::tempdir().unwrap();
     let mut first = app(&net, data.path());
     let select = find::<ServerSelect>(&mut first);
-    first.world_mut().trigger(Picked { entity: select, index: 3 });
+    first.world_mut().trigger(Picked {
+        entity: select,
+        index: 3,
+    });
     first.update();
     type_into::<puyovs_client::ui::login::CustomServerInput>(&mut first, "10.0.0.9");
     type_into::<UsernameInput>(&mut first, "alice");
@@ -106,7 +117,10 @@ fn a_portable_file_keeps_settings_and_user_beside_the_program() {
     app.update();
 
     assert!(exe.path().join("User").is_dir());
-    assert_eq!(Settings::load(&exe.path().join("Settings.json")).username, "bob");
+    assert_eq!(
+        Settings::load(&exe.path().join("Settings.json")).username,
+        "bob"
+    );
     assert!(!os.path().join(APP_DIR).exists());
 }
 
