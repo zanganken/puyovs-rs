@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-default-members = ["crates/puyovs-core", "crates/puyovs-net", "crates/puyovs-client", "crates/puyovs-relay", "crates/xtask", "crates/puyolib-oracle"]
+default-members = ["crates/puyovs-core", "crates/puyovs-net", "crates/puyovs-client", "crates/puyovs-relay", "crates/xtask", "crates/puyolib-oracle", "crates/pad-probe"]
 
 [workspace.package]
 version = "0.1.0"
