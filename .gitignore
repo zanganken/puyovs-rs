@@ -18,3 +18,6 @@ target/
 
 # built-in Content Folder: Legacy default assets fetched by `cargo xtask fetch-assets` (ADR 0006; upstream's, never committed)
 /builtin-content/
+
+# CJK fallback font fetched by `cargo xtask fetch-assets` (ADR 0009; 16 MB, never committed)
+/fonts/

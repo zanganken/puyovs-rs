@@ -156,6 +156,22 @@ pub fn fetch(entries: &[Entry], dest: &Path, source: &dyn Source) -> Result<Repo
     Ok(report)
 }
 
+/// The CJK fallback font's manifest (ADR 0009): Noto Sans CJK SC and its
+/// OFL text, fetched into `fonts/` (the client's `fonts::FONTS_DIR`).
+pub const FONTS_MANIFEST: &str = include_str!("../fonts.sha256");
+pub const NOTO_CJK_UPSTREAM: &str = "notofonts/noto-cjk";
+pub const NOTO_CJK_COMMIT: &str = "f8d157532fbfaeda587e826d4cd5b21a49186f7c";
+
+fn download(url: &str) -> Result<Vec<u8>, String> {
+    let mut response = ureq::get(url).call().map_err(|e| e.to_string())?;
+    response
+        .body_mut()
+        .with_config()
+        .limit(64 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|e| e.to_string())
+}
+
 /// Downloads from raw.githubusercontent.com at the pinned commit.
 pub struct GithubSource;
 
@@ -174,15 +190,32 @@ impl GithubSource {
 
 impl Source for GithubSource {
     fn get(&self, path: &str) -> Result<Vec<u8>, String> {
-        let mut response = ureq::get(&Self::url(path))
-            .call()
-            .map_err(|e| e.to_string())?;
-        response
-            .body_mut()
-            .with_config()
-            .limit(64 * 1024 * 1024)
-            .read_to_vec()
-            .map_err(|e| e.to_string())
+        download(&Self::url(path))
+    }
+}
+
+/// Downloads the CJK fallback font from `notofonts/noto-cjk` at the pinned
+/// commit.
+pub struct NotoCjkSource;
+
+impl NotoCjkSource {
+    /// Upstream path of a fonts manifest path, or `None` for an unknown one.
+    pub fn url(path: &str) -> Option<String> {
+        let upstream = match path {
+            "NotoSansCJKsc-Regular.otf" => "Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+            "NotoSansCJK-OFL.txt" => "Sans/LICENSE",
+            _ => return None,
+        };
+        Some(format!(
+            "https://raw.githubusercontent.com/{NOTO_CJK_UPSTREAM}/{NOTO_CJK_COMMIT}/{upstream}"
+        ))
+    }
+}
+
+impl Source for NotoCjkSource {
+    fn get(&self, path: &str) -> Result<Vec<u8>, String> {
+        let url = Self::url(path).ok_or_else(|| format!("no upstream for {path}"))?;
+        download(&url)
     }
 }
 
@@ -322,6 +355,18 @@ mod tests {
             );
             assert!(!p.starts_with("Language/"));
         }
+    }
+
+    #[test]
+    fn every_font_file_has_a_pinned_upstream() {
+        let entries = parse_manifest(FONTS_MANIFEST).unwrap();
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["NotoSansCJKsc-Regular.otf", "NotoSansCJK-OFL.txt"]);
+        assert_eq!(
+            NotoCjkSource::url("NotoSansCJKsc-Regular.otf").unwrap(),
+            "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"
+        );
+        assert!(NotoCjkSource::url("other.otf").is_none());
     }
 
     #[test]

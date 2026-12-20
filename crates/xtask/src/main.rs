@@ -2,7 +2,7 @@
 use std::{path::PathBuf, process::ExitCode};
 use xtask::{
     conformance,
-    fetch_assets::{self, GithubSource},
+    fetch_assets::{self, GithubSource, NotoCjkSource},
 };
 
 fn main() -> ExitCode {
@@ -39,6 +39,19 @@ fn run_fetch_assets() -> Result<(), fetch_assets::Error> {
         entries.len(),
         fetch_assets::UPSTREAM,
         fetch_assets::PINNED_COMMIT
+    );
+    // The CJK fallback font (ADR 0009); the client looks for it in fonts/.
+    let fonts = root.join("fonts");
+    let entries = fetch_assets::parse_manifest(fetch_assets::FONTS_MANIFEST)?;
+    let report = fetch_assets::fetch(&entries, &fonts, &NotoCjkSource)?;
+    println!(
+        "{}: {} downloaded, {} already cached ({} files, {} @ {})",
+        fonts.display(),
+        report.downloaded,
+        report.cached,
+        entries.len(),
+        fetch_assets::NOTO_CJK_UPSTREAM,
+        &fetch_assets::NOTO_CJK_COMMIT[..7]
     );
     Ok(())
 }
