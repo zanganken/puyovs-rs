@@ -184,10 +184,18 @@ impl Gilrs {
                         {
                             None => {
                                 let reading = match WgiGamepad::FromGameController(controller) {
-                                    Ok(wgi_gamepad) => Reading::Gamepad(
-                                        wgi_gamepad.GetCurrentReading().unwrap(),
-                                        hat_reading(controller),
-                                    ),
+                                    Ok(wgi_gamepad) => {
+                                        // PATCHED (puyovs-rs): per-pad fix and raw reading.
+                                        let quirk = gamepad_view_quirk(
+                                            controller.HardwareVendorId().unwrap_or(0),
+                                            controller.HardwareProductId().unwrap_or(0),
+                                        );
+                                        Reading::Gamepad(
+                                            wgi_gamepad.GetCurrentReading().unwrap(),
+                                            raw_reading(controller, quirk),
+                                            quirk,
+                                        )
+                                    }
                                     _ => Reading::Raw(RawGamepadReading::new(controller).unwrap()),
                                 };
 
@@ -364,21 +372,71 @@ fn direction_from_switch(switch: GameControllerSwitchPosition) -> (i32, i32) {
     }
 }
 
-/// PATCHED (puyovs-rs, see vendor/README.md): the controller's first switch (hat), read
-/// through `RawGameController` beside the `Gamepad` reading.
+/// PATCHED (puyovs-rs, see vendor/README.md): the controller's `RawGameController`
+/// reading, taken beside the `Gamepad` reading.
 ///
 /// Windows maps some HID pads (e.g. the Nintendo Switch Pro Controller, 057e:2009) to a
 /// `Gamepad` whose `Buttons` get no D-pad bit while the hat is on a diagonal, although the
 /// same controller's `RawGameController` reports the diagonal on its EightWay switch.
-type HatReading = Option<RawGamepadReading>;
+type RawReading = Option<RawGamepadReading>;
 
-/// PATCHED (puyovs-rs): a raw reading when the controller has a switch, else `None`.
-fn hat_reading(controller: &RawGameController) -> HatReading {
-    if controller.SwitchCount().unwrap_or(0) > 0 {
+/// PATCHED (puyovs-rs): pads whose `Gamepad` view needs more than the hat fix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GamepadViewQuirk {
+    None,
+    /// Nintendo Switch Pro Controller (057e:2009). Windows' `Gamepad` view maps Home to
+    /// Menu and Capture to View, and drops + and −. The raw buttons follow SDL's Windows
+    /// entry for this pad (`back:b8`, `start:b9`, `guide:b12`, `misc1:b13`), confirmed by
+    /// `pad-probe --wgi` on hardware: Start and Select come from raw 9 (+) and 8 (−).
+    SwitchPro,
+}
+
+/// PATCHED (puyovs-rs): raw button numbers of the Switch Pro's + and −.
+const SWITCH_PRO_RAW_PLUS: usize = 9;
+const SWITCH_PRO_RAW_MINUS: usize = 8;
+
+/// PATCHED (puyovs-rs): the quirk for a controller's USB vendor and product ids.
+/// Only pads whose raw numbering was checked on hardware are listed.
+fn gamepad_view_quirk(vendor_id: u16, product_id: u16) -> GamepadViewQuirk {
+    match (vendor_id, product_id) {
+        (0x057e, 0x2009) => GamepadViewQuirk::SwitchPro,
+        _ => GamepadViewQuirk::None,
+    }
+}
+
+/// PATCHED (puyovs-rs): a raw reading when the controller has a switch or a quirk that
+/// needs raw buttons, else `None`.
+fn raw_reading(controller: &RawGameController, quirk: GamepadViewQuirk) -> RawReading {
+    if quirk != GamepadViewQuirk::None || controller.SwitchCount().unwrap_or(0) > 0 {
         RawGamepadReading::new(controller).ok()
     } else {
         None
     }
+}
+
+/// PATCHED (puyovs-rs): the `Gamepad` reading's `Buttons` with the raw reading merged in:
+/// the hat's D-pad bits (`with_hat_dpad`) for every pad, and, for the Switch Pro, Menu and
+/// View taken from + and − instead of Home and Capture.
+fn merged_buttons(
+    gamepad: GamepadButtons,
+    quirk: GamepadViewQuirk,
+    raw: Option<&RawGamepadReading>,
+) -> GamepadButtons {
+    let Some(raw) = raw else {
+        return gamepad;
+    };
+    let mut buttons = with_hat_dpad(gamepad, raw.switches.first().copied());
+    if quirk == GamepadViewQuirk::SwitchPro {
+        let held = |i: usize| raw.buttons.get(i).copied().unwrap_or(false);
+        buttons &= !(GamepadButtons::Menu | GamepadButtons::View);
+        if held(SWITCH_PRO_RAW_PLUS) {
+            buttons |= GamepadButtons::Menu;
+        }
+        if held(SWITCH_PRO_RAW_MINUS) {
+            buttons |= GamepadButtons::View;
+        }
+    }
+    buttons
 }
 
 /// PATCHED (puyovs-rs): adds the D-pad bits for the hat's direction to `buttons`, so a
@@ -408,15 +466,15 @@ fn with_hat_dpad(
 #[derive(Clone)]
 enum Reading {
     Raw(RawGamepadReading),
-    // PATCHED (puyovs-rs): also holds the hat's raw reading.
-    Gamepad(GamepadReading, HatReading),
+    // PATCHED (puyovs-rs): also holds the raw reading and the pad's quirk.
+    Gamepad(GamepadReading, RawReading, GamepadViewQuirk),
 }
 
 impl Reading {
     fn time(&self) -> (u64, u64) {
         match self {
             Reading::Raw(r) => (r.time, 0),
-            Reading::Gamepad(r, hat) => (r.Timestamp, hat.as_ref().map_or(0, |h| h.time)),
+            Reading::Gamepad(r, raw, _) => (r.Timestamp, raw.as_ref().map_or(0, |h| h.time)),
         }
     }
 
@@ -425,14 +483,14 @@ impl Reading {
             Reading::Raw(raw_reading) => {
                 raw_reading.update(controller)?;
             }
-            Reading::Gamepad(gamepad_reading, hat) => {
+            Reading::Gamepad(gamepad_reading, raw, quirk) => {
                 let gamepad: WgiGamepad = WgiGamepad::FromGameController(controller)?;
                 *gamepad_reading = gamepad.GetCurrentReading()?;
-                if let Some(hat) = hat {
-                    hat.update(controller)?;
-                    gamepad_reading.Buttons =
-                        with_hat_dpad(gamepad_reading.Buttons, hat.switches.first().copied());
+                if let Some(raw) = raw {
+                    raw.update(controller)?;
                 }
+                gamepad_reading.Buttons =
+                    merged_buttons(gamepad_reading.Buttons, *quirk, raw.as_ref());
             }
         }
         Ok(())
@@ -508,7 +566,7 @@ impl Reading {
                 }
             }
             // WGI Gamepad
-            (Reading::Gamepad(old, _), Reading::Gamepad(new, _)) => {
+            (Reading::Gamepad(old, ..), Reading::Gamepad(new, ..)) => {
                 #[rustfmt::skip]
                 let axes = [
                     (new.LeftTrigger, old.LeftTrigger, nec::AXIS_LT2, 1.0),
@@ -1047,5 +1105,90 @@ mod puyovs_hat_tests {
             B::A | B::DPadUp
         );
         assert_eq!(with_hat_dpad(B::B, None), B::B);
+    }
+}
+
+// PATCHED (puyovs-rs): pins the Switch Pro + / − fix. Windows only, like `puyovs_hat_tests`.
+#[cfg(test)]
+mod puyovs_switch_pro_tests {
+    use super::{gamepad_view_quirk, merged_buttons, GamepadViewQuirk, RawGamepadReading};
+    use windows::Gaming::Input::{GameControllerSwitchPosition as Pos, GamepadButtons as B};
+
+    /// A Switch Pro Controller's raw reading: 16 buttons, one hat. The numbering is the
+    /// maintainer's `pad-probe --wgi` log (057e:2009, Windows 11, Steam closed) and SDL's
+    /// Windows entry for this pad: 8 = −, 9 = +, 12 = Home, 13 = Capture.
+    fn switch_pro_raw(pressed: &[usize], hat: Pos) -> RawGamepadReading {
+        let mut buttons = vec![false; 16];
+        for &i in pressed {
+            buttons[i] = true;
+        }
+        RawGamepadReading {
+            axes: vec![0.5; 4],
+            buttons,
+            switches: vec![hat],
+            time: 0,
+        }
+    }
+
+    #[test]
+    fn only_the_switch_pro_controller_gets_the_quirk() {
+        assert_eq!(
+            gamepad_view_quirk(0x057e, 0x2009),
+            GamepadViewQuirk::SwitchPro
+        );
+        // Xbox One S, and a Joy-Con (L): other numbering, not verified on hardware.
+        assert_eq!(gamepad_view_quirk(0x045e, 0x02ea), GamepadViewQuirk::None);
+        assert_eq!(gamepad_view_quirk(0x057e, 0x2006), GamepadViewQuirk::None);
+    }
+
+    #[test]
+    fn switch_pro_plus_is_start_and_minus_is_select() {
+        let raw = switch_pro_raw(&[9], Pos::Center);
+        assert_eq!(
+            merged_buttons(B::None, GamepadViewQuirk::SwitchPro, Some(&raw)),
+            B::Menu
+        );
+        let raw = switch_pro_raw(&[8], Pos::Center);
+        assert_eq!(
+            merged_buttons(B::None, GamepadViewQuirk::SwitchPro, Some(&raw)),
+            B::View
+        );
+    }
+
+    #[test]
+    fn switch_pro_home_and_capture_send_nothing() {
+        // Windows' Gamepad view turns Home into Menu and Capture into View.
+        let raw = switch_pro_raw(&[12, 13], Pos::Center);
+        assert_eq!(
+            merged_buttons(B::Menu | B::View, GamepadViewQuirk::SwitchPro, Some(&raw)),
+            B::None
+        );
+    }
+
+    #[test]
+    fn switch_pro_keeps_the_face_buttons_and_the_diagonals() {
+        let raw = switch_pro_raw(&[1, 9], Pos::DownLeft);
+        assert_eq!(
+            merged_buttons(
+                B::A | B::LeftShoulder,
+                GamepadViewQuirk::SwitchPro,
+                Some(&raw)
+            ),
+            B::A | B::LeftShoulder | B::Menu | B::DPadDown | B::DPadLeft
+        );
+    }
+
+    #[test]
+    fn other_pads_keep_menu_and_view_from_the_gamepad_view() {
+        // An Xbox pad has no raw reading (no switch); one with a hat keeps its bits too.
+        assert_eq!(
+            merged_buttons(B::Menu | B::View, GamepadViewQuirk::None, None),
+            B::Menu | B::View
+        );
+        let raw = switch_pro_raw(&[], Pos::UpRight);
+        assert_eq!(
+            merged_buttons(B::Menu, GamepadViewQuirk::None, Some(&raw)),
+            B::Menu | B::DPadUp | B::DPadRight
+        );
     }
 }

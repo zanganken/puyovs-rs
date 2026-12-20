@@ -6,7 +6,7 @@
 //!
 //! When `Gamepad::FromGameController` works for a controller, gilrs reads that
 //! `Gamepad` view instead of the raw one, so each line also shows the `Gamepad`
-//! view's D-pad bits.
+//! view's D-pad, Menu (Start) and View (Select) bits.
 
 // The pure helpers are only called from the Windows loop; their tests run everywhere.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -19,9 +19,9 @@ struct Snapshot {
     switches: Vec<String>,
     /// Per axis: -1 below -0.5, 0 inside, 1 above +0.5 (axis rescaled to -1..1).
     axis_regions: Vec<i8>,
-    /// D-pad bits of the controller's `Gamepad` view (`dpad_name`), or `None`
-    /// when Windows gives it no `Gamepad` view.
-    gamepad_dpad: Option<String>,
+    /// D-pad, Menu and View bits of the controller's `Gamepad` view
+    /// (`gamepad_view_name`), or `None` when Windows gives it no `Gamepad` view.
+    gamepad_view: Option<String>,
 }
 
 /// `GamepadButtons` D-pad bits by name: "Up", "Down+Left", ... or "none".
@@ -37,6 +37,19 @@ fn dpad_name(buttons: u32) -> String {
     } else {
         held.join("+")
     }
+}
+
+/// `GamepadButtons` D-pad, Menu and View bits: "Down+Left, Menu 1, View 0".
+/// gilrs-core turns Menu into Start and View into Select.
+fn gamepad_view_name(buttons: u32) -> String {
+    const MENU: u32 = 1;
+    const VIEW: u32 = 2;
+    format!(
+        "{}, Menu {}, View {}",
+        dpad_name(buttons),
+        u8::from(buttons & MENU != 0),
+        u8::from(buttons & VIEW != 0)
+    )
 }
 
 /// Region of a raw WGI axis value (0..1, 0.5 is centred).
@@ -81,8 +94,8 @@ fn change_line(old: &Snapshot, new: &Snapshot) -> Option<String> {
     if !moved.is_empty() {
         line.push_str(&format!(", axes crossed +-0.5: {}", moved.join(" ")));
     }
-    if let Some(dpad) = &new.gamepad_dpad {
-        line.push_str(&format!(", Gamepad view D-pad {dpad}"));
+    if let Some(view) = &new.gamepad_view {
+        line.push_str(&format!(", Gamepad view D-pad {view}"));
     }
     Some(line)
 }
@@ -99,7 +112,7 @@ pub fn run() {
 
 #[cfg(windows)]
 mod imp {
-    use super::{Snapshot, axis_region, change_line, dpad_name};
+    use super::{Snapshot, axis_region, change_line, gamepad_view_name};
     use crate::Out;
     use std::collections::HashMap;
     use std::fs::File;
@@ -216,11 +229,11 @@ mod imp {
                 buttons: self.buttons.clone(),
                 switches: self.switches.iter().map(|s| switch_name(*s)).collect(),
                 axis_regions: self.axes.iter().map(|a| axis_region(*a)).collect(),
-                gamepad_dpad: self
+                gamepad_view: self
                     .gamepad
                     .as_ref()
                     .map(|g| g.GetCurrentReading().map_or(0, |r| r.Buttons.0))
-                    .map(dpad_name),
+                    .map(gamepad_view_name),
             })
         }
     }
@@ -285,7 +298,7 @@ mod tests {
             buttons: buttons.to_vec(),
             switches: switches.iter().map(|s| s.to_string()).collect(),
             axis_regions: axes.to_vec(),
-            gamepad_dpad: None,
+            gamepad_view: None,
         }
     }
 
@@ -296,10 +309,10 @@ mod tests {
         assert_eq!(dpad_name(128 | 256), "Down+Left");
         let a = snap(&[], &["Center"], &[]);
         let mut b = snap(&[], &["DownLeft"], &[]);
-        b.gamepad_dpad = Some(dpad_name(0));
+        b.gamepad_view = Some(gamepad_view_name(0));
         let line = change_line(&a, &b).unwrap();
         assert!(
-            line.contains("0=DownLeft], Gamepad view D-pad none"),
+            line.contains("0=DownLeft], Gamepad view D-pad none, Menu 0, View 0"),
             "{line}"
         );
     }
@@ -335,5 +348,24 @@ mod tests {
         let a = snap(&[], &[], &[0]);
         let b = snap(&[], &[], &[1]);
         assert!(change_line(&a, &b).unwrap().contains("axis 0=+1"));
+    }
+
+    #[test]
+    fn the_gamepad_view_menu_and_view_bits_show_next_to_the_raw_buttons() {
+        // GamepadButtons: Menu = 1, View = 2, DPadDown = 128.
+        let a = snap(&[false; 14], &["Center"], &[]);
+        let mut home = a.clone();
+        home.buttons[12] = true;
+        home.gamepad_view = Some(gamepad_view_name(1));
+        let line = change_line(&a, &home).unwrap();
+        assert!(
+            line.contains("buttons pressed [12]") && line.ends_with("D-pad none, Menu 1, View 0"),
+            "{line}"
+        );
+        let mut capture = a.clone();
+        capture.buttons[13] = true;
+        capture.gamepad_view = Some(gamepad_view_name(2 | 128));
+        let line = change_line(&a, &capture).unwrap();
+        assert!(line.ends_with("D-pad Down, Menu 0, View 1"), "{line}");
     }
 }

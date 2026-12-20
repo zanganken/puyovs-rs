@@ -166,7 +166,7 @@ impl OfflineRules {
 
     pub fn kind(self) -> RuleSetKind {
         match self {
-            OfflineRules::Tsu => RuleSetKind::Tsu,
+            OfflineRules::Tsu => RuleSetKind::OfflineTsu,
             OfflineRules::Fever => RuleSetKind::OfflineFever,
             OfflineRules::Endless => RuleSetKind::Endless,
             OfflineRules::EndlessFever => RuleSetKind::EndlessFever,
