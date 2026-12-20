@@ -7,9 +7,11 @@
 
 use bevy::prelude::*;
 
+pub mod charselect;
 pub mod chat;
 pub mod content;
 pub mod controls;
+pub mod cpu;
 pub mod data;
 pub mod fonts;
 pub mod i18n;

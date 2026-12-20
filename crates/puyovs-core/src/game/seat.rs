@@ -1997,7 +1997,8 @@ fn chaining(phase: Phase) -> bool {
 
 impl SeatTick<'_> {
     /// `Player::loseGame`: the others check whether they won, and a Local
-    /// Seat's loss becomes final once every other active Seat confirmed it.
+    /// Seat's loss becomes final once every other active Remote Seat confirmed
+    /// it (at once offline, where there is none).
     fn lose_game(&mut self) {
         let (seats, i) = (&mut *self.seats, self.i);
         let others_check = |seats: &mut [Seat]| {
@@ -2012,13 +2013,15 @@ impl SeatTick<'_> {
         }
         seats[i].lose_win_timer += 1;
         if seats[i].lose_win == LoseWin::LoseWait {
-            let active = seats.iter().filter(|s| s.active).count();
-            let confirmed = seats
+            // Only a Remote Seat's peer confirms. Offline every Seat is
+            // Local (the player's and the CPUs'), so a loss is final at
+            // once, as in Legacy's offline rule sets (`RuleSet::onLose`).
+            let peers = seats
                 .iter()
                 .enumerate()
-                .filter(|(j, s)| *j != i && s.active && s.lose_confirm)
-                .count();
-            if confirmed + 1 == active {
+                .filter(|(j, s)| *j != i && s.active && s.remote());
+            let unconfirmed = peers.filter(|(_, s)| !s.lose_confirm).count();
+            if unconfirmed == 0 {
                 seats[i].lose_win = LoseWin::Lost;
                 others_check(seats);
             }
@@ -2029,7 +2032,8 @@ impl SeatTick<'_> {
 /// `Player::checkWinner`: the last active Seat not lost wins.
 ///
 /// Legacy Rule `win-check`: a loss counts once it is final, a Local Seat's
-/// when every other active Seat has confirmed its `l` with `o`, a Remote
+/// when every other active Remote Seat has confirmed its `l` with `o` (at
+/// once when there is none, offline), a Remote
 /// Seat's as its `l` is taken. A Seat checks at its own CHECKALLCLEAR, and
 /// whenever a loser's LOSEDROP handler runs (in the Tick after the loss, and
 /// as it becomes final) unless the Seat is chaining. Winning puts the Seat in

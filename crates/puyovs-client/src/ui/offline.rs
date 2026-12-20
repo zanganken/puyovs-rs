@@ -1,17 +1,20 @@
 //! The Offline section: the setup form (prototype `S.offline`, screenshot
-//! 18) and a solo game in the arena with its banner (prototype `S.game`,
-//! `.gamemain`, screenshot 20).
+//! 18), character select in the arena (prototype `S['offline-select']`,
+//! screenshot 19), and the game in the arena with its banner (prototype
+//! `S.game`, `.gamemain`, screenshot 20).
 //!
-//! The form offers what a solo game needs: Rules (Tsu, Endless) and
-//! Colours. #55 adds Players and character select, #56 the Fever modes.
+//! The form offers Rules (Tsu, Endless; #56 adds the Fever modes), Players
+//! (1-8: the player and a CPU in every other Seat) and Colours.
 
 use super::arena::{ArenaRect, ArenaText, spawn_arena};
+use super::charselect::{SlotClicked, spawn_char_select};
 use super::shell::MainPanel;
 use super::theme::{self, *};
 use super::widgets::{ButtonStyle, Choice, Picked, button, select};
+use crate::charselect::CharacterSelect;
 use crate::i18n::{Strings, Tr};
 use crate::play::{
-    ArenaMatch, OfflineGame, OfflineRequest, OfflineRules, OfflineSetup, OfflineView,
+    ArenaMatch, MAX_PLAYERS, OfflineGame, OfflineRequest, OfflineRules, OfflineSetup, OfflineView,
 };
 use crate::skin::ArenaSkin;
 use bevy::prelude::*;
@@ -21,13 +24,37 @@ use bevy::ui_widgets::Activate;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct RulesSelect;
 
+/// The Players select.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct PlayersSelect;
+
 /// The Colours select.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct ColorsSelect;
 
-/// "Play": starts a game with the form's choices.
+/// "Choose characters": on to character select with the form's choices.
 #[derive(Component, Debug, Clone, Copy)]
-pub struct OfflinePlay;
+pub struct OfflineChoose;
+
+/// Character select's screen: arena and banner.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SelectScreen;
+
+/// Character select's banner title: "Offline · Tsu · choosing for".
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SelectTitle;
+
+/// Who is choosing, in bold after the title.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SelectWho;
+
+/// "Undo" (B), or "Back" to the form when nothing is picked.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SelectUndo;
+
+/// "Play", once everyone has chosen.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SelectPlay;
 
 /// The game screen: arena and banner.
 #[derive(Component, Debug, Clone, Copy)]
@@ -106,10 +133,20 @@ fn spawn_setup(
         .map(|c| Choice::Plain(c.to_string()))
         .collect();
     let colors_index = COLORS.iter().position(|c| *c == setup.colors).unwrap_or(1);
+    let players = (1..=MAX_PLAYERS)
+        .map(|n| Choice::Plain(n.to_string()))
+        .collect();
+    let players_index = usize::from(setup.players.clamp(1, MAX_PLAYERS) - 1);
     for (label, field) in [
         (
             "offline-rules",
             commands.spawn(select(rules, rules_index, RulesSelect)).id(),
+        ),
+        (
+            "offline-players",
+            commands
+                .spawn(select(players, players_index, PlayersSelect))
+                .id(),
         ),
         (
             "offline-colours",
@@ -172,25 +209,28 @@ fn spawn_setup(
     commands
         .spawn((
             ChildOf(bar),
-            OfflinePlay,
-            button(ButtonStyle::Primary, Tr::new("offline-play")),
+            OfflineChoose,
+            button(ButtonStyle::Primary, Tr::new("offline-choose")),
         ))
-        .observe(
-            |_: On<Activate>, mut requests: MessageWriter<OfflineRequest>| {
-                requests.write(OfflineRequest::Play);
-            },
-        );
+        .observe(request(OfflineRequest::ChooseCharacters));
 }
 
 fn pick(
     picked: On<Picked>,
     rules: Query<(), With<RulesSelect>>,
+    players: Query<(), With<PlayersSelect>>,
     colors: Query<(), With<ColorsSelect>>,
     mut setup: ResMut<OfflineSetup>,
 ) {
     if rules.contains(picked.entity) {
         if let Some(r) = OfflineRules::ALL.get(picked.index) {
             setup.rules = *r;
+        }
+    } else if players.contains(picked.entity) {
+        if let Ok(n) = u8::try_from(picked.index + 1)
+            && n <= MAX_PLAYERS
+        {
+            setup.players = n;
         }
     } else if colors.contains(picked.entity)
         && let Some(c) = COLORS.get(picked.index)
@@ -205,19 +245,20 @@ fn request(request: OfflineRequest) -> impl Fn(On<Activate>, MessageWriter<Offli
     }
 }
 
-fn spawn_game(
-    mut commands: Commands,
-    panel: Single<Entity, With<MainPanel>>,
-    skin: Res<ArenaSkin>,
-    arena: Option<Res<ArenaMatch>>,
-) {
-    let seats = arena.map_or(1, |a| a.current().view().seat_count());
-    // Fills the whole panel, its padding included (`.gamemain`).
+/// A screen filling the whole panel, its padding included (`.gamemain`):
+/// the arena's area over a 48 px banner. Returns (screen, arena area,
+/// banner).
+fn spawn_arena_screen(
+    commands: &mut Commands,
+    panel: Entity,
+    view: OfflineView,
+    marker: impl Bundle,
+) -> (Entity, Entity, Entity) {
     let screen = commands
         .spawn((
-            ChildOf(*panel),
-            OfflineGameScreen,
-            DespawnOnExit(OfflineView::Game),
+            ChildOf(panel),
+            marker,
+            DespawnOnExit(view),
             Node {
                 position_type: PositionType::Absolute,
                 left: px(0),
@@ -241,6 +282,217 @@ fn spawn_game(
             },
         ))
         .id();
+    let banner = commands
+        .spawn((
+            ChildOf(screen),
+            Node {
+                height: px(BANNER_HEIGHT),
+                flex_shrink: 0.0,
+                align_items: AlignItems::Center,
+                column_gap: px(12),
+                padding: UiRect::horizontal(px(16)),
+                border: UiRect::top(px(1)),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(BANNER_BG),
+            BorderColor::all(CARD_BORDER),
+        ))
+        .id();
+    (screen, fit, banner)
+}
+
+fn spawn_hint(commands: &mut Commands, banner: Entity, key: &'static str) {
+    commands.spawn((
+        ChildOf(banner),
+        BannerHint,
+        Tr::new(key),
+        theme::font(BODY),
+        TextColor(TEXT.with_alpha(DIM)),
+        Node {
+            flex_shrink: 0.0,
+            ..default()
+        },
+    ));
+}
+
+/// Character select: the arena with the grid, and a banner saying whose
+/// pick it is.
+fn spawn_select(
+    mut commands: Commands,
+    panel: Single<Entity, With<MainPanel>>,
+    skin: Res<ArenaSkin>,
+    select: Option<Res<CharacterSelect>>,
+) {
+    let players = select.map_or(1, |s| s.pickers().len());
+    let (_, fit, banner) =
+        spawn_arena_screen(&mut commands, *panel, OfflineView::Select, SelectScreen);
+    let root = spawn_arena(&mut commands, fit, 0, &skin);
+    let labels = (0..players)
+        .map(|i| {
+            let n = i as u32 + 1;
+            if i == 0 {
+                Tr::new("select-caption-you").arg("n", n)
+            } else {
+                Tr::new("select-caption-cpu")
+                    .arg("n", n)
+                    .arg("cpu", i as u32)
+            }
+        })
+        .collect();
+    spawn_char_select(&mut commands, root, labels, &skin.char_select);
+    let title = commands
+        .spawn((
+            ChildOf(banner),
+            Node {
+                flex_grow: 1.0,
+                min_width: px(0),
+                column_gap: px(5),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+        ))
+        .id();
+    commands.spawn((
+        ChildOf(title),
+        SelectTitle,
+        Tr::new("select-banner"),
+        theme::font(16.0),
+        TextColor(TEXT),
+        Node {
+            flex_shrink: 0.0,
+            ..default()
+        },
+    ));
+    commands.spawn((
+        ChildOf(title),
+        SelectWho,
+        Tr::new("player-you"),
+        theme::font_weight(16.0, BOLD),
+        TextColor(TEXT),
+        Node {
+            flex_shrink: 0.0,
+            ..default()
+        },
+    ));
+    spawn_hint(&mut commands, banner, "select-hint");
+    commands
+        .spawn((
+            ChildOf(banner),
+            SelectUndo,
+            button(ButtonStyle::Ghost, Tr::new("select-back")),
+        ))
+        .observe(request(OfflineRequest::Undo));
+    commands
+        .spawn((
+            ChildOf(banner),
+            SelectPlay,
+            button(ButtonStyle::Primary, Tr::new("select-play")),
+        ))
+        .observe(request(OfflineRequest::Play));
+}
+
+type UndoOnly = (With<SelectUndo>, Without<SelectPlay>);
+
+/// The banner follows the picks: whose turn it is, Undo or Back, Play once
+/// everyone has chosen.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn follow_select(
+    select: Option<Res<CharacterSelect>>,
+    setup: Res<OfflineSetup>,
+    strings: Res<Strings>,
+    screens: Query<&ComputedNode, With<SelectScreen>>,
+    mut title: Query<&mut Tr, (With<SelectTitle>, Without<SelectWho>)>,
+    mut who: Query<(&mut Tr, &mut Node), (With<SelectWho>, Without<SelectTitle>)>,
+    mut hints: Query<
+        &mut Node,
+        (
+            With<BannerHint>,
+            Without<SelectWho>,
+            Without<SelectUndo>,
+            Without<SelectPlay>,
+        ),
+    >,
+    mut undo: Query<(&mut Node, &Children), (UndoOnly, Without<SelectWho>, Without<BannerHint>)>,
+    mut play: Query<
+        &mut Node,
+        (
+            With<SelectPlay>,
+            Without<SelectWho>,
+            Without<BannerHint>,
+            Without<SelectUndo>,
+        ),
+    >,
+    mut labels: Query<&mut Tr, (Without<SelectTitle>, Without<SelectWho>)>,
+) {
+    let Some(select) = select else { return };
+    let rules = strings.get(setup.rules.label());
+    let choosing = select.choosing();
+    let key = if choosing.is_some() {
+        "select-banner"
+    } else {
+        "select-banner-done"
+    };
+    for mut tr in &mut title {
+        tr.set_if_neq(Tr::new(key).arg("rules", rules.clone()));
+    }
+    for (mut tr, mut node) in &mut who {
+        let name = match choosing {
+            Some(0) | None => Tr::new("player-you"),
+            Some(i) => Tr::new("player-cpu").arg("n", i as u32),
+        };
+        tr.set_if_neq(name);
+        if node.display != shown(choosing.is_some()) {
+            node.display = shown(choosing.is_some());
+        }
+    }
+    let wide = screens
+        .iter()
+        .next()
+        .is_none_or(|n| n.size().x * n.inverse_scale_factor() > HINT_MIN_WIDTH);
+    for mut node in &mut hints {
+        if node.display != shown(wide) {
+            node.display = shown(wide);
+        }
+    }
+    let label = Tr::new(if select.any_chosen() {
+        "select-undo"
+    } else {
+        "select-back"
+    });
+    for (_, children) in &mut undo {
+        for child in children {
+            if let Ok(mut tr) = labels.get_mut(*child) {
+                tr.set_if_neq(label.clone());
+            }
+        }
+    }
+    for mut node in &mut play {
+        if node.display != shown(choosing.is_none()) {
+            node.display = shown(choosing.is_none());
+        }
+    }
+}
+
+/// A click on a grid cell picks that slot.
+fn forward_clicks(
+    mut clicks: MessageReader<SlotClicked>,
+    mut requests: MessageWriter<OfflineRequest>,
+) {
+    for SlotClicked(slot) in clicks.read() {
+        requests.write(OfflineRequest::Pick(*slot));
+    }
+}
+
+fn spawn_game(
+    mut commands: Commands,
+    panel: Single<Entity, With<MainPanel>>,
+    skin: Res<ArenaSkin>,
+    arena: Option<Res<ArenaMatch>>,
+) {
+    let seats = arena.map_or(1, |a| a.current().view().seat_count());
+    let (_, fit, banner) =
+        spawn_arena_screen(&mut commands, *panel, OfflineView::Game, OfflineGameScreen);
     let root = spawn_arena(&mut commands, fit, seats, &skin);
     commands.spawn((
         ChildOf(root),
@@ -277,23 +529,6 @@ fn spawn_game(
         ],
     ));
 
-    let banner = commands
-        .spawn((
-            ChildOf(screen),
-            Node {
-                height: px(BANNER_HEIGHT),
-                flex_shrink: 0.0,
-                align_items: AlignItems::Center,
-                column_gap: px(12),
-                padding: UiRect::horizontal(px(16)),
-                border: UiRect::top(px(1)),
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            BackgroundColor(BANNER_BG),
-            BorderColor::all(CARD_BORDER),
-        ))
-        .id();
     commands.spawn((
         ChildOf(banner),
         BannerTitle,
@@ -306,17 +541,7 @@ fn spawn_game(
             ..default()
         },
     ));
-    commands.spawn((
-        ChildOf(banner),
-        BannerHint,
-        Tr::new("offline-hint"),
-        theme::font(BODY),
-        TextColor(TEXT.with_alpha(DIM)),
-        Node {
-            flex_shrink: 0.0,
-            ..default()
-        },
-    ));
+    spawn_hint(&mut commands, banner, "offline-hint");
     commands
         .spawn((
             ChildOf(banner),
@@ -346,18 +571,21 @@ fn shown(on: bool) -> Display {
 
 /// The banner's title and hint follow the game.
 fn follow_game_texts(
-    game: Res<OfflineGame>,
+    game: Option<Res<OfflineGame>>,
+    arena: Option<Res<ArenaMatch>>,
     strings: Res<Strings>,
     screens: Query<&ComputedNode, With<OfflineGameScreen>>,
     mut titles: Query<&mut Tr, (With<BannerTitle>, Without<BannerHint>)>,
     mut hints: Query<(&mut Tr, &mut Node), With<BannerHint>>,
 ) {
+    let Some(game) = game else { return };
     let over = game.is_over();
+    let won = arena.is_some_and(|a| a.current().view().seat(0).won());
     let rules = strings.get(game.setup.rules.label());
-    let title = Tr::new(if over {
-        "offline-banner-over"
-    } else {
-        "offline-banner"
+    let title = Tr::new(match (over, won) {
+        (true, true) => "offline-banner-won",
+        (true, false) => "offline-banner-over",
+        _ => "offline-banner",
     })
     .arg("rules", rules);
     for mut tr in &mut titles {
@@ -368,10 +596,11 @@ fn follow_game_texts(
         .next()
         .is_none_or(|n| n.size().x * n.inverse_scale_factor() > HINT_MIN_WIDTH);
     for (mut tr, mut node) in &mut hints {
-        tr.set_if_neq(Tr::new(if over {
-            "offline-hint-over"
-        } else {
-            "offline-hint"
+        tr.set_if_neq(Tr::new(match (over, game.solo()) {
+            (true, _) => "offline-hint-over",
+            (false, true) => "offline-hint",
+            // Start gives up only a game alone.
+            (false, false) => "offline-hint-versus",
         }));
         if node.display != shown(wide) {
             node.display = shown(wide);
@@ -389,12 +618,13 @@ type PauseOnly = (With<OfflinePause>, Without<PauseOverlay>);
 /// Play again shows once the game is over, Pause until then; the pause
 /// overlay while paused.
 fn follow_game_buttons(
-    game: Res<OfflineGame>,
+    game: Option<Res<OfflineGame>>,
     mut again: Query<&mut Node, AgainOnly>,
     mut pause: Query<(&mut Node, &Children), PauseOnly>,
     mut overlay: Query<&mut Node, With<PauseOverlay>>,
     mut labels: Query<&mut Tr>,
 ) {
+    let Some(game) = game else { return };
     let over = game.is_over();
     for mut node in &mut again {
         if node.display != shown(over) {
@@ -429,12 +659,18 @@ impl Plugin for OfflineScreenPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(pick)
             .add_systems(OnEnter(OfflineView::Setup), spawn_setup)
+            .add_systems(OnEnter(OfflineView::Select), spawn_select)
             .add_systems(OnEnter(OfflineView::Game), spawn_game)
             .add_systems(
                 Update,
-                (follow_game_texts, follow_game_buttons)
-                    .run_if(in_state(OfflineView::Game))
-                    .run_if(resource_exists::<OfflineGame>),
+                (
+                    (follow_game_texts, follow_game_buttons)
+                        .run_if(in_state(OfflineView::Game))
+                        .run_if(resource_exists::<OfflineGame>),
+                    (follow_select, forward_clicks)
+                        .run_if(in_state(OfflineView::Select))
+                        .run_if(resource_exists::<CharacterSelect>),
+                ),
             );
     }
 }

@@ -1,22 +1,50 @@
-# The Offline section: the setup form, and a solo game in the arena.
+# The Offline section: the setup form, character select in the arena, and
+# the game in the arena.
 
 ## Setup
 
 # A section label, shown in capitals.
 offline-title = OFFLINE MATCH
 offline-rules = Rules
+offline-players = Players
 offline-colours = Colours
 rules-tsu = Tsu
 rules-endless = Endless
-offline-note = You play alone: Esc pauses, and Start gives up.
-offline-play = Play
+offline-note = Characters are chosen in the arena next, as in Legacy: you pick first, then each CPU in turn.
+offline-choose = Choose characters
+
+## Character select in the arena
+
+# The banner while someone is choosing; the chooser's name follows in bold.
+# $rules: the Rule Set's name.
+select-banner = Offline · { $rules } · choosing for
+select-banner-done = Offline · { $rules } · all characters chosen
+select-hint = Arrows move · A confirm · B undo
+select-undo = Undo
+select-back = Back
+select-play = Play
+player-you = You
+# $n: the CPU's number, from 1.
+player-cpu = CPU { $n }
+# A player's caption over their name banner. $n: the player's number, from
+# 1; $cpu: the CPU's number; $chosen: "yes" once the character is picked.
+select-caption-you = { $n }P · You{ $chosen ->
+    [yes] {" "}✓
+   *[no] {""}
+}
+select-caption-cpu = { $n }P · CPU { $cpu }{ $chosen ->
+    [yes] {" "}✓
+   *[no] {""}
+}
 
 ## The game's banner and the arena
 
 # $rules: the Rule Set's name.
 offline-banner = Offline · { $rules }
 offline-banner-over = Offline · { $rules } · game over
+offline-banner-won = Offline · { $rules } · you win
 offline-hint = Esc pause · Start give up · F11 fullscreen
+offline-hint-versus = Esc pause · F11 fullscreen
 offline-hint-over = Start play again · B back to setup
 offline-pause = Pause
 offline-resume = Resume

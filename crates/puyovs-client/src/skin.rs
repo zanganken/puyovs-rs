@@ -1,5 +1,6 @@
 //! The arena's art: the built-in default puyo skin and background (Legacy's
-//! `Puyo/Default.png` and `Backgrounds/Forest/`, ADR 0006).
+//! `Puyo/Default.png` and `Backgrounds/Forest/`, ADR 0006), and character
+//! select's frames (`Data/CharSelect/`).
 //!
 //! Without a built-in Content Folder (tests, a checkout that never fetched
 //! the assets) every image is `None` and the arena draws the reference
@@ -18,6 +19,25 @@ use std::path::Path;
 pub struct ArenaSkin {
     pub puyo: Option<Handle<Image>>,
     pub background: Background,
+    pub char_select: CharSelectArt,
+}
+
+/// Character select's frames (Legacy `Data/CharSelect/`). Character art
+/// itself (icons, portraits, names) comes from character Bundles (#64,
+/// #65); without one a slot is drawn as a placeholder.
+#[derive(Debug, Clone, Default)]
+pub struct CharSelectArt {
+    /// A grid cell's frame (67×56).
+    pub holder: Option<Handle<Image>>,
+    /// A player's cursor (67×56).
+    pub cursor: Option<Handle<Image>>,
+    /// The drop-pattern pieces (112×24: doublet 16 wide, then triplet,
+    /// mirrored triplet, quadruplet and big, 24 wide each).
+    pub dropset: Option<Handle<Image>>,
+    /// The banner under a name (256×48).
+    pub name_holder: Option<Handle<Image>>,
+    /// Digits 0-9 then P, 24×32 each.
+    pub player_number: Option<Handle<Image>>,
 }
 
 /// A background folder's images (`Backgrounds/<Name>/`).
@@ -43,6 +63,7 @@ pub struct Background {
 /// The built-in skin and background.
 pub const DEFAULT_PUYO: &str = "Puyo/Default.png";
 pub const DEFAULT_BACKGROUND: &str = "Backgrounds/Forest";
+pub const CHAR_SELECT: &str = "Data/CharSelect";
 
 /// Decodes the PNG at `path` into `images`, or logs why it can't.
 fn load_png(path: &Path, images: &mut Assets<Image>) -> Option<Handle<Image>> {
@@ -79,9 +100,19 @@ impl ArenaSkin {
             win: image("win.png"),
             lose: image("lose.png"),
         };
+        let cs = folder.join(CHAR_SELECT);
+        let mut image = |name: &str| load_png(&cs.join(name), images);
+        let char_select = CharSelectArt {
+            holder: image("charHolder.png"),
+            cursor: image("charSelect.png"),
+            dropset: image("dropset.png"),
+            name_holder: image("nameHolder.png"),
+            player_number: image("playernumber.png"),
+        };
         Self {
             puyo: load_png(&folder.join(DEFAULT_PUYO), images),
             background,
+            char_select,
         }
     }
 }
