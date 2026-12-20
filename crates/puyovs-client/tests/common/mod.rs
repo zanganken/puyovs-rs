@@ -216,15 +216,21 @@ pub fn text_of(app: &mut App, entity: Entity) -> String {
         .clone()
 }
 
-/// The texts shown by `entity` and its descendants, in tree order.
+/// The texts shown by `entity` and its descendants (text spans included),
+/// in tree order.
 pub fn texts_under(app: &mut App, entity: Entity) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![entity];
     while let Some(e) = stack.pop() {
-        if let Some(text) = app.world().get::<Text>(e)
-            && !text.0.is_empty()
+        let text = app
+            .world()
+            .get::<Text>(e)
+            .map(|t| t.0.clone())
+            .or_else(|| app.world().get::<TextSpan>(e).map(|t| t.0.clone()));
+        if let Some(text) = text
+            && !text.is_empty()
         {
-            out.push(text.0.clone());
+            out.push(text);
         }
         if let Some(children) = app.world().get::<Children>(e) {
             stack.extend(children.iter().rev());
@@ -312,4 +318,104 @@ pub fn parent_of_text(app: &mut App, text: &str) -> Entity {
         .find(|(t, _)| t.0 == text)
         .map(|(_, p)| p.parent())
         .expect("a text node with that text")
+}
+
+/// Picks "Custom server…" on the login card and types `addr` and the account.
+pub fn fill_login_card(app: &mut App, addr: &str, user: &str, password: &str) {
+    use puyovs_client::ui::login::{CustomServerInput, PasswordInput, ServerSelect, UsernameInput};
+    use puyovs_client::ui::widgets::{Picked, Select};
+    let select = find::<ServerSelect>(app);
+    let last = app.world().get::<Select>(select).unwrap().choices.len() - 1;
+    app.world_mut().trigger(Picked {
+        entity: select,
+        index: last,
+    });
+    app.update();
+    type_into::<CustomServerInput>(app, addr);
+    type_into::<UsernameInput>(app, user);
+    type_into::<PasswordInput>(app, password);
+}
+
+/// A client app signed in as `user` on the relay at `addr`, in the lobby
+/// chatroom.
+pub fn online_app(net: &LoopbackNetwork, data: &Path, addr: &str, user: &str) -> App {
+    use puyovs_client::session::LoginRequest;
+    use puyovs_client::ui::login::LoginButton;
+    let mut app = app(net, data);
+    fill_login_card(&mut app, addr, user, "secret");
+    let connect = find_eq(&mut app, LoginButton(LoginRequest::Connect));
+    activate(&mut app, connect);
+    update_until(&mut app, "the lobby", |app| screen(app) == Screen::Shell);
+    app
+}
+
+/// Another player on the relay, through a bare net handle.
+pub struct Peer {
+    pub handle: NetHandle,
+    pub id: u32,
+    pub name: String,
+}
+
+impl Peer {
+    /// Logs `name` in at `addr`, running `app`'s frames meanwhile.
+    pub fn log_in(net: &LoopbackNetwork, addr: &str, name: &str, app: &mut App) -> Self {
+        use puyovs_net::{Command, Event};
+        let handle = NetHandle::spawn(net.client());
+        handle.send(Command::Connect {
+            server: addr.into(),
+            username: name.into(),
+            password: "secret".into(),
+        });
+        let mut peer = Self {
+            handle,
+            id: 0,
+            name: String::new(),
+        };
+        match peer.wait_for(app, |e| matches!(e, Event::LoggedIn { .. })) {
+            Event::LoggedIn { id, name, .. } => {
+                peer.id = id;
+                peer.name = name;
+            }
+            _ => unreachable!(),
+        }
+        peer
+    }
+
+    /// Joins the lobby chatroom, returning who is there (itself included).
+    pub fn join_lobby(&self, app: &mut App) -> Vec<puyovs_net::packet::ChannelPeer> {
+        use puyovs_net::{Command, Event};
+        self.handle.send(Command::JoinLobby);
+        match self.wait_for(app, |e| matches!(e, Event::ChannelJoined { .. })) {
+            Event::ChannelJoined { peers, .. } => peers,
+            _ => unreachable!(),
+        }
+    }
+
+    pub fn send(&self, command: puyovs_net::Command) {
+        self.handle.send(command);
+    }
+
+    /// The next event matching `wanted`, running `app`'s frames meanwhile.
+    pub fn wait_for(
+        &self,
+        app: &mut App,
+        mut wanted: impl FnMut(&puyovs_net::Event) -> bool,
+    ) -> puyovs_net::Event {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            while let Some(event) = self.handle.poll() {
+                if wanted(&event) {
+                    return event;
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for the peer");
+            app.update();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// Presses Enter on the focused entity.
+pub fn press_enter(app: &mut App) {
+    press(app, KeyCode::Enter, Key::Enter);
 }

@@ -25,6 +25,8 @@ pub struct Settings {
     pub password: String,
     /// "Sign in automatically": connect at startup with the saved account.
     pub auto_sign_in: bool,
+    /// Legacy's "Save chat logs": chat goes to `User/Logs/`.
+    pub save_chat_logs: bool,
 }
 
 impl Default for Settings {
@@ -36,6 +38,7 @@ impl Default for Settings {
             username: String::new(),
             password: String::new(),
             auto_sign_in: true,
+            save_chat_logs: true,
         }
     }
 }

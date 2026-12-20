@@ -13,7 +13,10 @@ use std::borrow::Cow;
 use unic_langid::LanguageIdentifier;
 
 /// The English source files, one per area. Later tickets add theirs here.
-const ENGLISH: &[(&str, &str)] = &[("shell.ftl", include_str!("../assets/i18n/en/shell.ftl"))];
+const ENGLISH: &[(&str, &str)] = &[
+    ("shell.ftl", include_str!("../assets/i18n/en/shell.ftl")),
+    ("lobby.ftl", include_str!("../assets/i18n/en/lobby.ftl")),
+];
 
 /// The loaded UI language.
 #[derive(Resource)]
