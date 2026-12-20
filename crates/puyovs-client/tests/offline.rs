@@ -274,7 +274,7 @@ fn any_gamepad_drives_the_seat_until_it_disconnects() {
 }
 
 #[test]
-fn the_pad_presses_a_and_b_on_east_and_south() {
+fn the_pad_presses_a_and_b_on_south_and_east() {
     let (mut app, _data) = offline(16);
     play(&mut app);
     let pad = spawn_pad(&mut app);
@@ -288,12 +288,12 @@ fn the_pad_presses_a_and_b_on_east_and_south() {
             gamepad.digital_mut().release(button);
         }
     };
-    press(&mut app, GamepadButton::East, true);
+    press(&mut app, GamepadButton::South, true);
     run_ticks(&mut app, 1);
     assert_eq!(rotation(&app), 1, "A turns clockwise");
-    press(&mut app, GamepadButton::East, false);
+    press(&mut app, GamepadButton::South, false);
     run_ticks(&mut app, 1);
-    press(&mut app, GamepadButton::South, true);
+    press(&mut app, GamepadButton::East, true);
     run_ticks(&mut app, 1);
     assert_eq!(rotation(&app), 0, "B turns back");
 }
@@ -678,7 +678,7 @@ fn the_setup_form_is_played_with_the_game_buttons() {
         set_pad_button(&mut app, pad, button, true);
         set_pad_button(&mut app, pad, button, false);
     }
-    set_pad_button(&mut app, pad, GamepadButton::East, true);
+    set_pad_button(&mut app, pad, GamepadButton::South, true);
     app.update();
     assert_eq!(view(&app), Some(OfflineView::Select));
 }
