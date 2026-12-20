@@ -559,8 +559,11 @@ fn a_newcomer_gets_each_players_update_and_snapshot() {
     });
 
     let mut carol = join(&net, addr, "carol", "alice1", 3, fixed);
+    let carol_id = carol.id;
     run(&mut [&mut alice, &mut bob, &mut carol], idle, |c| {
-        c[2].room.seat(2).rematch() && c[2].room.local_seat().is_some()
+        c[2].room.seat(2).rematch()
+            && c[2].room.local_seat().is_some()
+            && sent_to(c[1], carol_id).len() >= 2
     });
     // Carol sits at 0, then Alice and Bob in join order.
     assert_eq!(carol.room.seat(1).name(), Some("alice"));
@@ -611,8 +614,9 @@ fn a_newcomer_to_a_waiting_room_gets_the_pregame_snapshot() {
         c.rule_set = RuleSetKind::EndlessFeverVs;
         c.options = fixed;
     });
+    let bob_id = bob.id;
     run(&mut [&mut alice, &mut bob], idle, |c| {
-        c[1].room.seat(1).name() == Some("alice")
+        c[1].room.seat(1).name() == Some("alice") && sent_to(c[0], bob_id).len() >= 2
     });
 
     let to_bob = sent_to(&alice, bob.id);
