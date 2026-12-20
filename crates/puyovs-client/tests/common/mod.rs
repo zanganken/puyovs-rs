@@ -320,17 +320,31 @@ pub fn parent_of_text(app: &mut App, text: &str) -> Entity {
         .expect("a text node with that text")
 }
 
-/// Picks "Custom server…" on the login card and types `addr` and the account.
-pub fn fill_login_card(app: &mut App, addr: &str, user: &str, password: &str) {
-    use puyovs_client::ui::login::{CustomServerInput, PasswordInput, ServerSelect, UsernameInput};
+/// Picks "Custom server…" on the login card, once the server list has
+/// arrived. The list is fetched on its own thread, and until it answers the
+/// card offers only the fallback server, so picking by position earlier
+/// would pick nothing.
+pub fn pick_custom_server(app: &mut App) {
+    use puyovs_client::servers::ServerList;
+    use puyovs_client::ui::login::ServerSelect;
     use puyovs_client::ui::widgets::{Picked, Select};
+    update_until(app, "the server list", |app| {
+        app.world().resource::<ServerList>().fetched
+    });
     let select = find::<ServerSelect>(app);
     let last = app.world().get::<Select>(select).unwrap().choices.len() - 1;
+    assert_eq!(last, SERVERS.len(), "the card offers the fetched list");
     app.world_mut().trigger(Picked {
         entity: select,
         index: last,
     });
     app.update();
+}
+
+/// Picks "Custom server…" on the login card and types `addr` and the account.
+pub fn fill_login_card(app: &mut App, addr: &str, user: &str, password: &str) {
+    use puyovs_client::ui::login::{CustomServerInput, PasswordInput, UsernameInput};
+    pick_custom_server(app);
     type_into::<CustomServerInput>(app, addr);
     type_into::<UsernameInput>(app, user);
     type_into::<PasswordInput>(app, password);

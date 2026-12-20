@@ -11,7 +11,7 @@ use puyovs_client::ui::login::{
     CustomServerInput, LoginButton, LoginMessage, PasswordInput, ServerSelect, UsernameInput,
 };
 use puyovs_client::ui::shell::{PlayerLabel, ServerStatus};
-use puyovs_client::ui::widgets::{Picked, Select};
+use puyovs_client::ui::widgets::Select;
 use puyovs_net::packet::{ClientPacket, ServerPacket};
 use puyovs_net::transport::LoopbackNetwork;
 use puyovs_relay::Relay;
@@ -23,13 +23,7 @@ const REGISTER: u8 = 3;
 
 /// Picks "Custom server…" and types `addr`, then the account.
 fn fill_card(app: &mut bevy::prelude::App, addr: &str, user: &str, password: &str) {
-    let select = find::<ServerSelect>(app);
-    let last = app.world().get::<Select>(select).unwrap().choices.len() - 1;
-    app.world_mut().trigger(Picked {
-        entity: select,
-        index: last,
-    });
-    app.update();
+    pick_custom_server(app);
     type_into::<CustomServerInput>(app, addr);
     type_into::<UsernameInput>(app, user);
     type_into::<PasswordInput>(app, password);
