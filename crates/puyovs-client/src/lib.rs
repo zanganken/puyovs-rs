@@ -20,6 +20,7 @@ pub mod play;
 pub mod servers;
 pub mod session;
 pub mod settings;
+pub mod show;
 pub mod skin;
 pub mod ui;
 pub mod window;

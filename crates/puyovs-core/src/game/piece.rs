@@ -76,7 +76,7 @@ pub(crate) struct Piece {
     pub(crate) fall_counter: i32,
     pub(crate) rotate_counter: i32,
     pub(crate) flip_counter: i32,
-    flip: bool,
+    pub(crate) flip: bool,
     /// Prepared and not yet announced with `m` (`m_initCalled`).
     pub(crate) fresh: bool,
     drop_counter: i32,

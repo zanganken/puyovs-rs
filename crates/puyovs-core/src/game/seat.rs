@@ -11,7 +11,7 @@
 
 use std::collections::VecDeque;
 
-use super::fever::{self, ENDLESS_SECONDS, FEVER_SECONDS, FULL, FeverGauge};
+use super::fever::{self, ENDLESS_SECONDS, FEVER_SECONDS, FULL, FeverGauge, TIMED_SECONDS};
 use super::field::Field;
 use super::piece::{Controls, Piece, SPAWN};
 use super::rng::{MersenneTwister, NuisanceBag, PieceRng, fever_garbage_column};
@@ -273,7 +273,7 @@ pub(crate) struct Seat {
     /// Links of the next fever chain (`m_currentFeverChainAmount`).
     pub(crate) fever_chain: i32,
     /// The fever start and end animations (`m_transitionTimer`).
-    transition_timer: i32,
+    pub(crate) transition_timer: i32,
     /// Ticks from a group's pop to its attack, and the garbage animation,
     /// shorter in fever (`m_chainPopSpeed`, `m_garbageSpeed`,
     /// `m_garbageEndTime`, `m_puyoBounceEnd`).
@@ -315,7 +315,7 @@ pub(crate) struct Seat {
     /// This Remote Seat's peer confirmed a Local Seat's loss with `o`.
     lose_confirm: bool,
     pub(crate) lose_win: LoseWin,
-    lose_win_timer: i32,
+    pub(crate) lose_win_timer: i32,
     pub(crate) inbox: Inbox,
     /// What this Seat, rebuilt from a `spectate|` snapshot, does not know
     /// (all clear for any other Seat).
@@ -443,6 +443,9 @@ impl Seat {
         if rules.endless_fever {
             seat.start_endless_fever();
         }
+        if rules.timed_fever {
+            seat.start_timed_fever(rules);
+        }
         if rules.fixed_colors.is_none() {
             seat.trays[Tray::Normal as usize].gq += setup.handicap.max(0);
         }
@@ -462,6 +465,15 @@ impl Seat {
         self.gauge.seconds = ENDLESS_SECONDS;
         self.gauge.endless = true;
         self.trays[Tray::Normal as usize].gq = ENDLESS_GARBAGE;
+    }
+
+    /// `EndlessFeverRuleSet::onInit` (offline Endless Fever): a full gauge,
+    /// so the fever starts right after the get-ready, and 60 seconds of
+    /// fever time, up to 99.
+    fn start_timed_fever(&mut self, rules: &Rules) {
+        self.gauge.set_count(FULL);
+        self.gauge.seconds = TIMED_SECONDS;
+        self.gauge.max_seconds = rules.max_fever_seconds;
     }
 
     /// `initNextList`: two 3-colour pairs, then one of the Seat's colours.
@@ -580,7 +592,7 @@ impl Seat {
     /// Character deals its own repeating cycle of 16 shapes (doublets,
     /// triplets, transposed triplets, quadruplets and big pieces); in Tsu
     /// every piece is a doublet.
-    fn shape_at(&self, rules: &Rules, turn: u32) -> PieceShape {
+    pub(crate) fn shape_at(&self, rules: &Rules, turn: u32) -> PieceShape {
         if !rules.drop_pattern {
             return PieceShape::Doublet;
         }
@@ -825,6 +837,8 @@ impl Seat {
             out.events.push(Event::Popped {
                 seat,
                 chain: self.chain,
+                point,
+                bonus,
                 groups: groups
                     .into_iter()
                     .map(|(color, cells)| PoppedGroup { color, cells })
@@ -1668,7 +1682,7 @@ impl SeatTick<'_> {
         if rules.offset_rewards_attacker
             && let Some(a) = s.last_attacker
             && !seats[a].fever_mode
-            && seats[a].gauge.below_max()
+            && seats[a].gauge.below_thirty()
         {
             seats[a].gauge.add_time(60);
         }
@@ -1789,7 +1803,7 @@ impl SeatTick<'_> {
             // `onAttack`: in Fever 15th a Seat out of fever earns a second of
             // fever time (up to 30) with every attack.
             let s = &mut seats[i];
-            if rules.attack_adds_fever_time && !s.fever_mode && s.gauge.below_max() {
+            if rules.attack_adds_fever_time && !s.fever_mode && s.gauge.below_thirty() {
                 s.gauge.add_time(60);
             }
             s.attack_state = AttackState::None;
@@ -2197,7 +2211,7 @@ impl Seat {
             if self.all_clear {
                 self.all_clear = false;
                 self.fever_chain += 2;
-                if self.gauge.below_max() && self.gauge.seconds != 0 {
+                if self.gauge.below_thirty() && self.gauge.seconds != 0 {
                     self.gauge.add_time(5 * 60);
                 }
             }
@@ -2205,6 +2219,14 @@ impl Seat {
             if !self.fever_end {
                 self.field.clear();
             }
+        }
+        // `EndlessFeverRuleSet::endPhase`: offline Endless Fever ends in a
+        // loss when the time is up, unless the fever field already lost.
+        if rules.timed_fever && self.gauge.seconds == 0 {
+            if self.lose_win == LoseWin::Playing {
+                self.set_lose(i, out);
+            }
+            return;
         }
         self.end_phase(rules);
     }

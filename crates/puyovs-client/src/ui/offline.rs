@@ -3,22 +3,27 @@
 //! screenshot 19), and the game in the arena with its banner (prototype
 //! `S.game`, `.gamemain`, screenshot 20).
 //!
-//! The form offers Rules (Tsu, Endless; #56 adds the Fever modes), Players
-//! (1-8: the player and a CPU in every other Seat) and Colours.
+//! The form offers Rules (Tsu, Fever, Endless, Endless Fever, Non-stop
+//! Fever), Players (1-8: the player and a CPU in every other Seat) and
+//! Colours. Besides the mouse, the game's Buttons play it ([`SetupCursor`]),
+//! so a keyboard or a gamepad alone reaches every mode.
 
 use super::arena::{ArenaRect, ArenaText, spawn_arena};
 use super::charselect::{SlotClicked, spawn_char_select};
 use super::shell::MainPanel;
 use super::theme::{self, *};
-use super::widgets::{ButtonStyle, Choice, Picked, button, select};
+use super::widgets::{ButtonStyle, Choice, Picked, Select, TextField, button, select};
 use crate::charselect::CharacterSelect;
+use crate::controls::ButtonSampler;
 use crate::i18n::{Strings, Tr};
 use crate::play::{
     ArenaMatch, MAX_PLAYERS, OfflineGame, OfflineRequest, OfflineRules, OfflineSetup, OfflineView,
 };
 use crate::skin::ArenaSkin;
+use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
+use puyovs_core::game::Buttons;
 
 /// The Rules select.
 #[derive(Component, Debug, Clone, Copy)]
@@ -83,6 +88,19 @@ pub struct OfflineQuit;
 /// The arena's pause overlay.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PauseOverlay;
+
+/// Where the game's Buttons are on the setup form: one of the three
+/// selects, or "Choose characters". Shown once a Button has moved it.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SetupCursor {
+    pub row: usize,
+    pub shown: bool,
+    /// The Buttons held on the last frame, to see fresh presses.
+    last: Buttons,
+}
+
+/// The form's rows: Rules, Players, Colours, "Choose characters".
+const SETUP_ROWS: usize = 4;
 
 /// Colours offered.
 const COLORS: [u8; 3] = [3, 4, 5];
@@ -237,6 +255,133 @@ fn pick(
     {
         setup.colors = *c;
     }
+}
+
+/// The game's Buttons on the setup form: Up and Down move between the rows,
+/// Left and Right change a select's choice, A on "Choose characters" or
+/// Start anywhere goes on. Typing in a text field (the chat) keeps them.
+#[allow(clippy::too_many_arguments)]
+fn navigate_setup(
+    mut cursor: ResMut<SetupCursor>,
+    mut sampler: ResMut<ButtonSampler>,
+    focus: Res<InputFocus>,
+    fields: Query<&Children, With<TextField>>,
+    mut selects: Query<(Entity, &mut Select, Has<RulesSelect>, Has<PlayersSelect>)>,
+    colors: Query<(), With<ColorsSelect>>,
+    mut requests: MessageWriter<OfflineRequest>,
+    mut commands: Commands,
+) {
+    let held = sampler.sample();
+    let fresh = held.without(cursor.last);
+    cursor.last = held;
+    let typing = focus
+        .get()
+        .is_some_and(|f| fields.iter().any(|c| c.contains(&f)));
+    if typing || fresh == Buttons::NONE {
+        return;
+    }
+    let row = cursor.row;
+    if fresh.contains(Buttons::START) || (fresh.contains(Buttons::A) && row == SETUP_ROWS - 1) {
+        requests.write(OfflineRequest::ChooseCharacters);
+        return;
+    }
+    let mut moved = row;
+    if fresh.contains(Buttons::UP) {
+        moved = row.saturating_sub(1);
+    }
+    if fresh.contains(Buttons::DOWN) {
+        moved = (row + 1).min(SETUP_ROWS - 1);
+    }
+    let step: isize = match (
+        fresh.contains(Buttons::LEFT),
+        fresh.contains(Buttons::RIGHT),
+    ) {
+        (true, false) => -1,
+        (false, true) => 1,
+        _ => 0,
+    };
+    if step != 0 {
+        let target = selects.iter_mut().find(|(e, _, rules, players)| match row {
+            0 => *rules,
+            1 => *players,
+            2 => colors.contains(*e),
+            _ => false,
+        });
+        if let Some((entity, mut select, ..)) = target {
+            let last = select.choices.len().saturating_sub(1) as isize;
+            let index = (select.selected as isize + step).clamp(0, last) as usize;
+            if index != select.selected {
+                select.selected = index;
+                commands.trigger(Picked { entity, index });
+            }
+        }
+    }
+    if moved != cursor.row || !cursor.shown {
+        cursor.row = moved;
+        cursor.shown = true;
+    }
+}
+
+/// Outlines the row the game's Buttons are on, once they have moved.
+#[allow(clippy::type_complexity)]
+fn show_setup_cursor(
+    cursor: Res<SetupCursor>,
+    mut selects: Query<
+        (
+            Entity,
+            &mut BorderColor,
+            Has<RulesSelect>,
+            Has<PlayersSelect>,
+        ),
+        With<Select>,
+    >,
+    colors: Query<(), With<ColorsSelect>>,
+    mut choose: Query<(Entity, Option<&Outline>), With<OfflineChoose>>,
+    mut commands: Commands,
+) {
+    if !cursor.is_changed() {
+        return;
+    }
+    for (entity, mut border, rules, players) in &mut selects {
+        let row = if rules {
+            0
+        } else if players {
+            1
+        } else if colors.contains(entity) {
+            2
+        } else {
+            continue;
+        };
+        let color = if cursor.shown && cursor.row == row {
+            ACCENT
+        } else {
+            CARD_BORDER
+        };
+        if border.top != color {
+            *border = BorderColor::all(color);
+        }
+    }
+    for (entity, outline) in &mut choose {
+        let on = cursor.shown && cursor.row == SETUP_ROWS - 1;
+        match (on, outline.is_some()) {
+            (true, false) => {
+                commands
+                    .entity(entity)
+                    .insert(Outline::new(px(2), px(2), ACCENT_TEXT));
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<Outline>();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Starts each visit to the form with the cursor hidden on the first row,
+/// and nothing held over from the game.
+fn reset_setup_cursor(mut cursor: ResMut<SetupCursor>, mut sampler: ResMut<ButtonSampler>) {
+    sampler.release_all();
+    *cursor = SetupCursor::default();
 }
 
 fn request(request: OfflineRequest) -> impl Fn(On<Activate>, MessageWriter<OfflineRequest>) {
@@ -658,7 +803,11 @@ pub(crate) struct OfflineScreenPlugin;
 impl Plugin for OfflineScreenPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(pick)
-            .add_systems(OnEnter(OfflineView::Setup), spawn_setup)
+            .init_resource::<SetupCursor>()
+            .add_systems(
+                OnEnter(OfflineView::Setup),
+                (spawn_setup, reset_setup_cursor),
+            )
             .add_systems(OnEnter(OfflineView::Select), spawn_select)
             .add_systems(OnEnter(OfflineView::Game), spawn_game)
             .add_systems(
@@ -670,6 +819,9 @@ impl Plugin for OfflineScreenPlugin {
                     (follow_select, forward_clicks)
                         .run_if(in_state(OfflineView::Select))
                         .run_if(resource_exists::<CharacterSelect>),
+                    (navigate_setup, show_setup_cursor)
+                        .chain()
+                        .run_if(in_state(OfflineView::Setup)),
                 ),
             );
     }
