@@ -5,6 +5,8 @@
 //! and prints every event it would turn into a Bevy gamepad event. The same
 //! lines go to `pad-probe.txt` beside the exe.
 
+mod wgi;
+
 use gilrs::ev::filter::axis_dpad_to_button;
 use gilrs::{Axis, Button, Event, EventType, Filter, Gamepad, GamepadId, GilrsBuilder};
 use std::collections::HashMap;
@@ -106,8 +108,8 @@ fn bevy_axis_name(axis: Axis, code: u32) -> Option<String> {
     Some(format!("GamepadAxis::{name}"))
 }
 
-struct Out {
-    file: Option<File>,
+pub(crate) struct Out {
+    pub(crate) file: Option<File>,
 }
 
 impl Out {
@@ -178,13 +180,17 @@ fn announce(
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--wgi") {
+        wgi::run();
+        return;
+    }
     let path = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("pad-probe.txt")))
         .unwrap_or_else(|| "pad-probe.txt".into());
     let file = File::create(&path).ok();
     let mut out = Out { file };
-    out.line("Press every button one at a time (A B X Y, L R ZL ZR, + - Home Capture, the D-pad, both stick clicks), then move each stick. Close the window to stop.");
+    out.line("Press every button one at a time (A B X Y, L R ZL ZR, + - Home Capture, the D-pad, both stick clicks), then move each stick. Close the window to stop. Run `pad-probe.exe --wgi` for the raw Windows view.");
     if out.file.is_none() {
         println!("(could not write {}; printing only)", path.display());
     }
