@@ -1600,6 +1600,10 @@ impl SeatTick<'_> {
                 amount: s.eq,
             });
         } else if def > 0 {
+            self.out.events.push(Event::Defended {
+                seat: i,
+                chain: s.chain,
+            });
             if def - s.eq >= 0 {
                 s.attack_state = AttackState::Defend;
                 for j in 0..seats.len() {
@@ -1851,6 +1855,10 @@ impl SeatTick<'_> {
                     let tray = s.target(j);
                     add_attacker(&mut seats[j].trays[tray as usize], i);
                 }
+                self.out.events.push(Event::CounterAttack {
+                    seat: i,
+                    amount: seats[i].eq,
+                });
             }
         }
 

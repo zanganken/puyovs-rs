@@ -6,10 +6,11 @@
 use bevy::math::vec2;
 use puyovs_client::cpu::Cpu;
 use puyovs_client::play::ArenaMatch;
-use puyovs_client::show::{Light, LightPath, light_path};
+use puyovs_client::show::{Light, LightPath, counter_light_path, light_path};
 use puyovs_core::game::{
     Event, Match, MatchSetup, Phase, RoomOptions, RuleSetKind, SeatSetup, TickInput,
 };
+use puyovs_core::message::{GameMessage, Place};
 
 struct Game {
     arena: ArenaMatch,
@@ -290,4 +291,261 @@ fn the_light_and_its_tail_follow_the_bezier() {
         g.tick();
     }
     assert_eq!(g.lights()[0].tail(&path).len(), 57);
+}
+
+/// A pair dropped into `column` from the top: `colors.0` lands first.
+fn drop_pair(colors: (i32, i32), column: i32) -> GameMessage {
+    GameMessage::Place(Place {
+        color1: colors.0,
+        color2: colors.1,
+        color_big: colors.0,
+        positions: [(column, 12), (column, 13), (-10, -10), (-10, -10)],
+        score_val: 0,
+        drop_bonus: 0,
+        margin_timer: 0,
+        divider: 2,
+        bonus_eq: 0,
+    })
+}
+
+/// Two Remote Seats, target point 10, played from their messages alone.
+struct Scripted {
+    arena: ArenaMatch,
+}
+
+impl Scripted {
+    fn new() -> Self {
+        Self {
+            arena: ArenaMatch::new(Match::new(MatchSetup {
+                rule_set: RuleSetKind::Tsu,
+                options: RoomOptions {
+                    target_point: 10,
+                    ..RoomOptions::default()
+                },
+                seed: 1,
+                seats: vec![SeatSetup::remote(1), SeatSetup::remote(2)],
+            })),
+        }
+    }
+
+    fn phase(&self, seat: usize) -> Phase {
+        self.arena.current().view().seat(seat).phase()
+    }
+
+    fn tick_with(&mut self, messages: &[(usize, GameMessage)]) -> Vec<Event> {
+        let mut input = TickInput::new();
+        for (seat, m) in messages {
+            input = input.receive(*seat, m.clone());
+        }
+        self.arena.tick(input).events
+    }
+
+    fn tick(&mut self) -> Vec<Event> {
+        self.tick_with(&[])
+    }
+
+    /// Ticks until `found` holds for a Tick's events; its Tick count.
+    fn until_scripted(&mut self, limit: u32, found: impl Fn(&[Event]) -> bool) -> Option<u32> {
+        for _ in 0..limit {
+            if found(&self.tick()) {
+                return Some(self.arena.current().view().tick());
+            }
+        }
+        None
+    }
+
+    /// Normal-tray garbage on its way to `seat`, landed or not.
+    fn incoming(&self, seat: usize) -> i32 {
+        let g = self.arena.current().view().seat(seat).garbage();
+        g.incoming + g.ready
+    }
+
+    /// Seat `seat` places `p`, then takes `n` each time it waits for
+    /// garbage, until it steers again.
+    fn turn(&mut self, seat: usize, p: GameMessage) {
+        let mut p = Some(p);
+        for _ in 0..400 {
+            match self.phase(seat) {
+                Phase::Move => match p.take() {
+                    Some(p) => {
+                        self.tick_with(&[(seat, p)]);
+                    }
+                    None => return,
+                },
+                Phase::WaitGarbage => {
+                    self.tick_with(&[(seat, GameMessage::NoGarbage)]);
+                }
+                _ => {
+                    self.tick();
+                }
+            }
+        }
+        panic!("seat {seat} never steered again");
+    }
+}
+
+/// The counter-attack setup of `counter_attack_timing` (core
+/// `tests/legacy_rules.rs`), with Seat 1 holding three reds in column 3:
+/// Seat 1 has 4 garbage due from Seat 0, and Seat 2's next pair pops 5
+/// greens, 10 garbage: it offsets the 4 and counters with 6.
+fn counter_setup() -> Scripted {
+    let mut g = Scripted::new();
+    for seat in [0, 1] {
+        g.turn(seat, drop_pair((2, 2), 5));
+    }
+    g.turn(0, drop_pair((0, 0), 0));
+    g.turn(1, drop_pair((1, 1), 0));
+    g.turn(1, drop_pair((3, 1), 1));
+    g.turn(0, drop_pair((0, 0), 3));
+    g.turn(0, drop_pair((0, 2), 3));
+    g.turn(0, drop_pair((0, 0), 0));
+    assert_eq!(g.arena.current().view().seat(1).garbage().ready, 4);
+    g
+}
+
+/// Seat 2 pops its greens; `delay` Ticks later Seat 1 pops its fourth red
+/// (4 garbage). Returns the Tick count when Seat 2's greens arrive, and
+/// every non-diagnostic event after it with its Tick count.
+fn counter_and_late_red(g: &mut Scripted, delay: u32) -> (u32, Vec<(u32, Event)>) {
+    g.tick_with(&[(1, drop_pair((1, 1), 2))]);
+    let start = g.arena.current().view().tick();
+    let mut events = Vec::new();
+    for t in 0..200 {
+        let e = if t == delay {
+            g.tick_with(&[(0, drop_pair((0, 3), 4))])
+        } else {
+            g.tick()
+        };
+        let now = g.arena.current().view().tick();
+        events.extend(
+            e.into_iter()
+                .filter(|e| !matches!(e, Event::Diagnostic(_)))
+                .map(|e| (now, e)),
+        );
+    }
+    (start, events)
+}
+
+/// The Tick count of the first `wanted` event.
+fn tick_of(events: &[(u32, Event)], wanted: impl Fn(&Event) -> bool) -> u32 {
+    events
+        .iter()
+        .find(|(_, e)| wanted(e))
+        .map(|(t, _)| *t)
+        .expect("the event")
+}
+
+/// Replays the same script and returns the lights after Tick count `at`.
+fn lights_at(delay: u32, at: u32) -> Vec<Light> {
+    let mut g = counter_setup();
+    g.tick_with(&[(1, drop_pair((1, 1), 2))]);
+    for t in 0.. {
+        if g.arena.current().view().tick() == at {
+            return g.arena.lights().to_vec();
+        }
+        if t == delay {
+            g.tick_with(&[(0, drop_pair((0, 3), 4))]);
+        } else {
+            g.tick();
+        }
+    }
+    unreachable!()
+}
+
+/// `startGarbage` defends whenever DEF, the Seat's garbage plus every other
+/// Seat's attack sum, is above 0 (`Player.cpp:1430-1436, 1476`), and an
+/// attack sum is `m_eq` less the attacker's own garbage
+/// (`getAttackSum`, `Player.cpp:1335-1339`). So while Seat 2's offset is
+/// still under way, the 6 its link has beyond its own garbage count, and
+/// Seat 1's red link, with no garbage of its own, defends against them:
+/// its light flies to its own tray (`Player.cpp:1500-1511`).
+#[test]
+fn a_link_defends_against_another_seats_offset_leftover() {
+    let mut g = counter_setup();
+    let (_, events) = counter_and_late_red(&mut g, 0);
+    let defended = tick_of(&events, |e| matches!(e, Event::Defended { seat: 0, .. }));
+    let lights = lights_at(0, defended);
+    let new: Vec<_> = lights.iter().filter(|l| l.timer == 0.0).collect();
+    assert_eq!(new.len(), 1, "{lights:?}");
+    assert_eq!((new[0].from, new[0].to, new[0].counter), (0, 0, false));
+}
+
+/// The same once Seat 2's offset has turned into a counter-attack: the
+/// counter's 6 are in flight, on no tray yet, and Seat 1's link defends.
+#[test]
+fn a_link_defends_against_a_counter_in_flight() {
+    let mut g = counter_setup();
+    let (_, events) = counter_and_late_red(&mut g, 20);
+    let countered = tick_of(&events, |e| {
+        matches!(e, Event::CounterAttack { seat: 1, .. })
+    });
+    let defended = tick_of(&events, |e| matches!(e, Event::Defended { seat: 0, .. }));
+    assert!(defended > countered && defended < countered + 20);
+    let lights = lights_at(20, defended);
+    let new: Vec<_> = lights.iter().filter(|l| l.timer == 0.0).collect();
+    assert_eq!(new.len(), 1, "{lights:?}");
+    assert_eq!((new[0].from, new[0].to, new[0].counter), (0, 0, false));
+}
+
+/// `endGarbage` turns an offset that leaves more than the Seat's garbage
+/// into a counter-attack, with a light from the Seat's own tray to each
+/// other Seat's (`Player.cpp:1687-1711`). It is made on the Tick the
+/// GARBAGE Phase ends, the counter's first animation step
+/// (`Player.cpp:731-739`): the other tray fills 20 Ticks later, at timer
+/// 96, and the light lands on the next Tick, at 100.8.
+#[test]
+fn a_counter_attack_light_flies_from_the_seats_tray_to_the_others() {
+    let mut g = counter_setup();
+    g.tick_with(&[(1, drop_pair((1, 1), 2))]);
+    let countered = g
+        .until_scripted(200, |events| {
+            events
+                .iter()
+                .any(|e| matches!(e, Event::CounterAttack { seat: 1, amount: 6 }))
+        })
+        .expect("Seat 2 counters");
+    // Seat 2's link light to its own tray, 21 Ticks old, and the counter's.
+    let counter: Vec<Light> = g
+        .arena
+        .lights()
+        .iter()
+        .copied()
+        .filter(|l| l.counter)
+        .collect();
+    assert_eq!(counter.len(), 1, "{:?}", g.arena.lights());
+    assert_eq!(
+        (counter[0].from, counter[0].to, counter[0].timer),
+        (1, 0, 0.0)
+    );
+    for _ in 0..19 {
+        g.tick();
+    }
+    assert_eq!(g.incoming(0), 0);
+    g.tick();
+    assert_eq!(g.incoming(0), 6, "lands 20 Ticks after Tick {countered}");
+    let light = *g.arena.lights().iter().find(|l| l.counter).unwrap();
+    assert!(close(light.timer, 96.0), "{}", light.timer);
+    g.tick();
+    let light = *g.arena.lights().iter().find(|l| l.counter).unwrap();
+    assert!(close(light.timer, 100.8) && light.hit().is_some());
+}
+
+/// The counter light's path (`Player.cpp:1700-1707`): from the countering
+/// field's top (`getTopCoordinates(-1)`, `Field.cpp:120-126`) to the other
+/// field's, pulled 96 px up and 96 px away from the sender's holder.
+#[test]
+fn the_counter_light_path_matches_legacys_points() {
+    let p1 = (vec2(48.0, 84.0), 1.0, true);
+    let p2 = (vec2(400.0, 84.0), 1.0, false);
+    // Player 2 counters player 1.
+    let path = counter_light_path(p2, (p1.0, p1.1));
+    assert_eq!(path.start, vec2(496.0, 52.0));
+    assert_eq!(path.middle, vec2(592.0, -44.0));
+    assert_eq!(path.end, vec2(144.0, 52.0));
+    // A half-size player 1 (5 players) counters: its scaled top, unscaled pull.
+    let small = (vec2(48.0, 84.0), 0.5, true);
+    let path = counter_light_path(small, (p2.0, p2.1));
+    assert_eq!(path.start, vec2(96.0, 68.0));
+    assert_eq!(path.middle, vec2(0.0, -28.0));
+    assert_eq!(path.end, vec2(496.0, 52.0));
 }

@@ -458,6 +458,17 @@ pub enum Event {
         chain: u32,
         amount: i32,
     },
+    /// A link offsets the Seat's garbage, and may counter-attack with what
+    /// is left once it lands: its GARBAGE Phase began with garbage on the
+    /// Seat's trays or on its way from other Seats (`startGarbage`'s
+    /// `DEF > 0`, where Legacy makes the light to the Seat's own tray,
+    /// `Player.cpp:1476-1511`).
+    Defended { seat: usize, chain: u32 },
+    /// The Seat's offset left it more than its garbage, which now flies to
+    /// every other Seat (`endGarbage`'s `COUNTER_ATTACK`, where Legacy makes
+    /// a light from the Seat's tray to each other Seat's,
+    /// `Player.cpp:1687-1711`).
+    CounterAttack { seat: usize, amount: i32 },
     /// Garbage fell on the Seat's field.
     GarbageDropped { seat: usize, amount: i32 },
     /// The field was cleared.

@@ -4,11 +4,11 @@
 mod common;
 
 use common::*;
-use puyovs_core::message::GameMessage;
 use puyovs_core::game::{
     Buttons, Event, Match, MatchSetup, Phase, PieceShape, RoomOptions, RuleSetKind, SeatSetup,
     TickInput,
 };
+use puyovs_core::message::GameMessage;
 
 fn solo(rule_set: RuleSetKind, character: u8) -> Match {
     Match::new(MatchSetup {

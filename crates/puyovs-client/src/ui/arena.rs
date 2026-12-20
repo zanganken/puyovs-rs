@@ -1334,11 +1334,7 @@ fn draw_lights(
         .filter(|l| l.from < seats && l.to < seats)
         .map(|l| {
             let (from, to) = (SeatLayout::of(l.from, seats), SeatLayout::of(l.to, seats));
-            let path = show::light_path(
-                (from.field, from.scale, from.local),
-                l.cell,
-                (to.field, to.scale),
-            );
+            let path = l.path((from.field, from.scale, from.local), (to.field, to.scale));
             Drawn {
                 tail: l.tail(&path),
                 head: l.head(&path),
