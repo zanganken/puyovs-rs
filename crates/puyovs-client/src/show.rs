@@ -876,8 +876,7 @@ impl Lights {
         &self.lights
     }
 
-    /// One Tick: `before` and `after` are the Match either side of it, and
-    /// `events` what it made. `Player::playLightEffect` steps the lights
+    /// One Tick: `after` is the Match after it, and `events` what it made. `Player::playLightEffect` steps the lights
     /// before the Phase handlers make new ones, so a new light shows timer 0.
     pub fn step(&mut self, after: &MatchView, events: &[Event]) {
         for light in &mut self.lights {
