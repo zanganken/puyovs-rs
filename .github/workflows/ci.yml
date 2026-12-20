@@ -51,6 +51,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/spec/33-rust-client' }}
       # --no-default-features leaves out the brp feature (38 extra crates); lint still builds it.
       - run: cargo test --workspace --no-default-features
+      # The patched gilrs-core (vendor/README.md): its fix and tests are Windows-only code.
+      - if: runner.os == 'Windows'
+        run: cargo test --manifest-path vendor/gilrs-core/Cargo.toml --lib
 
   enet-interop:
     name: ENet interop (C ENet 1.3.6, Linux)

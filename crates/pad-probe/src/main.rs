@@ -4,6 +4,11 @@
 //! does (default filters off, state updates off, `axis_dpad_to_button` filter)
 //! and prints every event it would turn into a Bevy gamepad event. The same
 //! lines go to `pad-probe.txt` beside the exe.
+//!
+//! `--nofilter`: the same gilrs setup without `axis_dpad_to_button`, so D-pad
+//! hats show as their `DPadX`/`DPadY` axis values (pads whose D-pad gilrs
+//! already reports as buttons look the same as without the flag). Writes
+//! `pad-probe-nofilter.txt`. `--wgi`: the raw Windows view (see `wgi.rs`).
 
 mod wgi;
 
@@ -61,6 +66,12 @@ impl AxisFilter {
         }
         print
     }
+}
+
+/// Whether an axis event is printed: D-pad axes always (they are what
+/// `--nofilter` is for), others only when `filter` accepts the value.
+fn print_axis(axis: Axis, value: f32, filter: &mut AxisFilter) -> bool {
+    matches!(axis, Axis::DPadX | Axis::DPadY) || filter.accept(value)
 }
 
 /// Bevy `GamepadButton` variant name for a gilrs button; `Other(code)` for
@@ -184,13 +195,22 @@ fn main() {
         wgi::run();
         return;
     }
+    let dpad_filter = !std::env::args().any(|a| a == "--nofilter");
+    let file_name = if dpad_filter {
+        "pad-probe.txt"
+    } else {
+        "pad-probe-nofilter.txt"
+    };
     let path = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("pad-probe.txt")))
-        .unwrap_or_else(|| "pad-probe.txt".into());
+        .and_then(|exe| exe.parent().map(|dir| dir.join(file_name)))
+        .unwrap_or_else(|| file_name.into());
     let file = File::create(&path).ok();
     let mut out = Out { file };
     out.line("Press every button one at a time (A B X Y, L R ZL ZR, + - Home Capture, the D-pad, both stick clicks), then move each stick. Close the window to stop. Run `pad-probe.exe --wgi` for the raw Windows view.");
+    if !dpad_filter {
+        out.line("--nofilter: gilrs as bevy_gilrs sets it up, minus the axis_dpad_to_button filter. Hold each D-pad diagonal for a second.");
+    }
     if out.file.is_none() {
         println!("(could not write {}; printing only)", path.display());
     }
@@ -218,10 +238,17 @@ fn main() {
     let mut last_held = Instant::now();
 
     loop {
-        while let Some(Event { id, event, .. }) = gilrs
-            .next_event()
-            .filter_ev(&axis_dpad_to_button, &mut gilrs)
-        {
+        loop {
+            let next = if dpad_filter {
+                gilrs
+                    .next_event()
+                    .filter_ev(&axis_dpad_to_button, &mut gilrs)
+            } else {
+                gilrs.next_event()
+            };
+            let Some(Event { id, event, .. }) = next else {
+                break;
+            };
             gilrs.update(&Event::new(id, event));
             match event {
                 EventType::Connected => {
@@ -250,7 +277,7 @@ fn main() {
                     let filter = filters
                         .entry((id, raw))
                         .or_insert_with(|| AxisFilter::new(0.0));
-                    if filter.accept(value) {
+                    if print_axis(axis, value, filter) {
                         let bevy = bevy_axis_name(axis, raw)
                             .unwrap_or_else(|| "(dropped by bevy_gilrs)".into());
                         out.line(&format!(
@@ -309,6 +336,14 @@ mod tests {
             "GamepadAxis::Other(7)"
         );
         assert_eq!(bevy_axis_name(Axis::DPadX, 0), None);
+    }
+
+    #[test]
+    fn dpad_axes_always_print_and_sticks_go_through_the_filter() {
+        let mut f = AxisFilter::new(0.0);
+        assert!(print_axis(Axis::DPadX, -1.0, &mut f));
+        assert!(print_axis(Axis::DPadY, 0.0, &mut f));
+        assert!(!print_axis(Axis::LeftStickX, 0.1, &mut f));
     }
 
     #[test]

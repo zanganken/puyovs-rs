@@ -12,6 +12,8 @@
 # pad-probe.exe (same folder) prints what a gamepad sends and writes
 # pad-probe.txt beside itself; double-click it, press every button, close it.
 # pad-probe-wgi.bat runs `pad-probe.exe --wgi`, the raw Windows view.
+# pad-probe-nofilter.bat runs `pad-probe.exe --nofilter`: gilrs without the
+# axis_dpad_to_button filter (D-pad hats as DPadX/DPadY axis values).
 # It holds the `portable` marker, so Settings.json and User/ are written
 # beside the exe. First slice of #73's Windows zip (`cargo xtask dist`).
 name: Windows test build
@@ -56,6 +58,8 @@ jobs:
       # pad-probe: console tool for gamepad button/axis diagnosis (its own
       # crate, gilrs only, no Bevy).
       - run: cargo build --release --package pad-probe
+      # The patched gilrs-core's own tests (vendor/README.md); its fix is Windows-only code.
+      - run: cargo test --manifest-path vendor/gilrs-core/Cargo.toml --lib
       - name: Check that no BRP crate was compiled
         run: |
           if cargo tree --package puyovs-client --no-default-features -e normal | grep -E 'bevy_remote|bevy_brp'; then
@@ -75,6 +79,7 @@ jobs:
           cp fonts/NotoSansCJKsc-Regular.otf fonts/NotoSansCJK-OFL.txt "$out/fonts/"
           cp crates/puyovs-client/assets/fonts/Inter-OFL.txt "$out/fonts/"
           printf '@echo off\r\n"%%~dp0pad-probe.exe" --wgi\r\n' > "$out/pad-probe-wgi.bat"
+          printf '@echo off\r\n"%%~dp0pad-probe.exe" --nofilter\r\n' > "$out/pad-probe-nofilter.bat"
           : > "$out/portable"
           cp NOTICE LICENSE.md "$out/"
           echo "name=$name" >> "$GITHUB_OUTPUT"
