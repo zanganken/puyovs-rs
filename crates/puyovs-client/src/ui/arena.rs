@@ -1049,7 +1049,7 @@ fn piece_looks(
     quad_centre: f32,
 ) -> Vec<Look> {
     let view = moment.current.view().seat(seat);
-    let Some(piece) = view.piece() else {
+    let Some(piece) = view.shown_piece() else {
         return Vec::new();
     };
     // Rows above the cell the piece is drawn at: 1 as it enters a row, 0
@@ -1351,11 +1351,7 @@ fn draw_lights(
         .filter(|l| l.from < seats && l.to < seats)
         .map(|l| {
             let (from, to) = (SeatLayout::of(l.from, seats), SeatLayout::of(l.to, seats));
-            let path = show::light_path(
-                (from.field, from.scale, from.local),
-                l.cell,
-                (to.field, to.scale),
-            );
+            let path = l.path((from.field, from.scale, from.local), (to.field, to.scale));
             Drawn {
                 tail: l.tail(&path),
                 head: l.head(&path),

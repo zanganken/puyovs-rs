@@ -1074,34 +1074,75 @@ fn light_sprites(
         .collect()
 }
 
+/// Two CPUs playing Tsu seed 11 (the attack of `tests/light.rs`), stepped
+/// Tick by Tick outside the app, so that nothing hangs on host speed.
+struct CpuGame {
+    arena: ArenaMatch,
+    cpus: Vec<puyovs_client::cpu::Cpu>,
+}
+
+impl CpuGame {
+    fn new() -> Self {
+        use puyovs_core::game::{MatchSetup, RoomOptions, RuleSetKind, SeatSetup};
+        let options = RoomOptions::default();
+        Self {
+            arena: ArenaMatch::new(Match::new(MatchSetup {
+                rule_set: RuleSetKind::Tsu,
+                options,
+                seed: 11,
+                seats: vec![SeatSetup::local(), SeatSetup::local()],
+            })),
+            cpus: vec![
+                puyovs_client::cpu::Cpu::new(1, &options),
+                puyovs_client::cpu::Cpu::new(2, &options),
+            ],
+        }
+    }
+
+    /// Ticks until `done` holds for the lights, at most `limit` Ticks.
+    fn until(&mut self, limit: u32, done: impl Fn(&[puyovs_client::show::Light]) -> bool) {
+        for _ in 0..limit {
+            if done(self.arena.lights()) {
+                return;
+            }
+            let mut input = TickInput::new();
+            for (seat, cpu) in self.cpus.iter_mut().enumerate() {
+                input = input.hold(seat, cpu.buttons(self.arena.current().view().seat(seat)));
+            }
+            self.arena.tick(input);
+        }
+        panic!("never happened in {limit} Ticks");
+    }
+
+    /// Shows the Match as it is now in the app's arena, and draws it (a
+    /// second frame for light sprites spawned on the first).
+    fn show_in(&self, app: &mut App) {
+        app.insert_resource(self.arena.clone());
+        app.update();
+        app.update();
+    }
+}
+
 #[test]
 fn the_arena_draws_the_cpus_attack_light_and_its_hit_star() {
-    use puyovs_client::show::light_path;
     use puyovs_client::ui::arena::{LightPart, SeatLayout};
-    // 4 Ticks a frame (19.2 of a light's timer), to reach a CPU attack soon.
-    let (mut app, _data) = offline(64);
+    let (mut app, _data) = offline(16);
     set_players(&mut app, 2);
     choose_characters(&mut app);
     pick_all_and_play(&mut app);
-    let flying = |app: &App| {
-        app.world()
-            .resource::<ArenaMatch>()
-            .lights()
-            .iter()
-            .position(|l| l.timer > 40.0 && l.timer < 60.0)
-    };
-    update_until(&mut app, "a light in flight", |app| flying(app).is_some());
-    let lights = app.world().resource::<ArenaMatch>().lights().to_vec();
+    // From here the app plays no Tick: the test steps the Match itself.
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    let mut game = CpuGame::new();
+    let flying = |l: &puyovs_client::show::Light| l.timer > 40.0 && l.timer < 60.0;
+    game.until(20_000, |lights| lights.iter().any(flying));
+    game.show_in(&mut app);
+    let lights = game.arena.lights().to_vec();
     let path = |i: usize| {
         let l = lights[i];
         let (from, to) = (SeatLayout::of(l.from, 2), SeatLayout::of(l.to, 2));
-        light_path(
-            (from.field, from.scale, from.local),
-            l.cell,
-            (to.field, to.scale),
-        )
+        l.path((from.field, from.scale, from.local), (to.field, to.scale))
     };
-    let i = flying(&app).unwrap();
+    let i = lights.iter().position(flying).unwrap();
     let head = lights[i].head(&path(i)).unwrap();
     let heads = light_sprites(&mut app, |p| *p == LightPart::Head);
     assert!(
@@ -1117,19 +1158,78 @@ fn the_arena_draws_the_cpus_attack_light_and_its_hit_star() {
     );
     // Once it lands: the star, twice, turned both ways at the tray.
     let end = path(i).end;
-    let cell = lights[i].cell;
-    update_until(&mut app, "the hit star", |app| {
-        app.world()
-            .resource::<ArenaMatch>()
-            .lights()
-            .iter()
-            .any(|l| l.cell == cell && l.timer > 120.0)
+    let same = |l: &puyovs_client::show::Light| {
+        (l.from, l.to, l.cell) == (lights[i].from, lights[i].to, lights[i].cell)
+    };
+    game.until(100, |lights| {
+        lights.iter().any(|l| same(l) && l.timer > 120.0)
     });
+    game.show_in(&mut app);
+    let angle = game
+        .arena
+        .lights()
+        .iter()
+        .find(|l| same(l))
+        .unwrap()
+        .hit()
+        .unwrap()
+        .angle;
     let stars = light_sprites(&mut app, |p| matches!(p, LightPart::Hit(_)));
     let at_end: Vec<_> = stars
         .iter()
-        .filter(|(c, _)| c.distance(end) < 0.01)
+        .filter(|(c, a)| c.distance(end) < 0.01 && (a.abs() - angle).abs() < 1e-3)
         .collect();
-    assert_eq!(at_end.len(), 2, "{stars:?} vs {end}");
-    assert!((at_end[0].1 + at_end[1].1).abs() < 1e-3 && at_end[0].1.abs() > 1.0);
+    assert_eq!(at_end.len(), 2, "{stars:?} vs {end}, {angle}");
+    assert!((at_end[0].1 + at_end[1].1).abs() < 1e-3 && angle > 1.0);
+}
+
+/// The winner's pair stays drawn where it stopped (`MovePuyo::m_visible`
+/// is cleared only by placing the pair, `Field.cpp:676`, or a reset,
+/// `Player.cpp:219`; it only moves in MOVE, `MovePuyo.cpp:395, 431, 489`).
+/// The Match is stepped Tick by Tick outside the app.
+#[test]
+fn the_winners_pair_stays_drawn_frozen_after_the_win() {
+    use puyovs_core::game::{MatchSetup, RoomOptions, RuleSetKind, SeatSetup};
+    let (mut app, _data) = offline(16);
+    set_players(&mut app, 2);
+    choose_characters(&mut app);
+    pick_all_and_play(&mut app);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    let mut arena = ArenaMatch::new(Match::new(MatchSetup {
+        rule_set: RuleSetKind::OfflineTsu,
+        options: RoomOptions::default(),
+        seed: 6,
+        seats: vec![SeatSetup::local(), SeatSetup::local()],
+    }));
+    let show = |app: &mut App, arena: &ArenaMatch| {
+        app.insert_resource(arena.clone());
+        app.update();
+        drawn_piece(app)
+    };
+    while arena.current().view().seat(0).phase() != Phase::Move {
+        arena.tick(TickInput::new());
+    }
+    arena.tick(TickInput::new().hold(0, Buttons::RIGHT));
+    for _ in 0..10 {
+        arena.tick(TickInput::new());
+    }
+    arena.tick(TickInput::new().give_up(1));
+    let mut steered = show(&mut app, &arena);
+    while arena.current().view().seat(0).piece().is_some() {
+        steered = show(&mut app, &arena);
+        arena.tick(TickInput::new());
+    }
+    assert!(arena.current().view().seat(0).won());
+    // The win's Tick still steered it: at most a Tick's fall further down.
+    let frozen = show(&mut app, &arena);
+    assert_eq!(steered.len(), 2, "{steered:?}");
+    assert_eq!(frozen.len(), 2, "{frozen:?}");
+    for (f, s) in frozen.iter().zip(&steered) {
+        assert_eq!(f.min.x, s.min.x);
+        assert!(f.min.y >= s.min.y && f.min.y - s.min.y < 2.0, "{f:?} {s:?}");
+    }
+    for _ in 0..60 {
+        arena.tick(TickInput::new());
+        assert_eq!(show(&mut app, &arena), frozen);
+    }
 }

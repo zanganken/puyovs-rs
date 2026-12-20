@@ -92,7 +92,7 @@ impl ArenaMatch {
             }
         }
         let (before, after) = (previous.view(), self.current.view());
-        self.lights.step(&before, &after, &out.events);
+        self.lights.step(&after, &out.events);
         for (seat, show) in self.shows.iter_mut().enumerate() {
             let events: Vec<&Event> = out
                 .events
@@ -115,6 +115,8 @@ fn event_seat(event: &Event) -> Option<usize> {
     match event {
         Event::Popped { seat, .. }
         | Event::AttackSent { seat, .. }
+        | Event::Defended { seat, .. }
+        | Event::CounterAttack { seat, .. }
         | Event::GarbageDropped { seat, .. }
         | Event::AllClear { seat }
         | Event::FeverStarted { seat }

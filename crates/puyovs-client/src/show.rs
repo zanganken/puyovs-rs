@@ -198,7 +198,9 @@ impl SeatShow {
             self.next_active = true;
         }
         let dealt = after.phase() == Phase::Move && before.phase() != Phase::Move;
-        if let Some(piece) = after.piece() {
+        // `MovePuyo::moveSpriteX` slides the pair on every Tick it is shown,
+        // so a pair frozen by a win still ends its slide.
+        if let Some(piece) = after.shown_piece() {
             if dealt {
                 // `Player::prepare`: the holder takes the queue as it was
                 // with the dealt piece still at its head; `setSpriteX`.
@@ -206,7 +208,7 @@ impl SeatShow {
                 colors.extend(after.next_pairs());
                 self.next = NextHolder::dealt(pairs(after, &colors, after.turns()));
                 self.piece_x = column_centre(2);
-            } else if let Some(old) = before.piece() {
+            } else if let Some(old) = before.shown_piece() {
                 self.piece_x = slide_towards(self.piece_x, column_centre(old.cells[0].0));
             }
         }
@@ -680,8 +682,10 @@ pub const LIGHT_TAIL_SCALE: f32 = 0.75;
 /// A light that flies from a chain to a garbage tray (`LightEffect`,
 /// `OtherObjects.cpp:243-305`): to every other Seat's tray when the link
 /// attacks (`Player::startGarbage`, `Player.cpp:1458-1468`), or to the
-/// Seat's own when it offsets (`Player.cpp:1500-1511`). A rotating star
-/// flashes at the tray once it lands.
+/// Seat's own when it offsets (`Player.cpp:1500-1511`); and from the Seat's
+/// tray to every other Seat's when its offset turns into a counter-attack
+/// (`Player::endGarbage`, `Player.cpp:1700-1707`). A rotating star flashes
+/// at the tray once it lands.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Light {
     /// The Seat whose link sent it.
@@ -691,6 +695,8 @@ pub struct Light {
     /// Where it starts: the highest puyo the link popped
     /// (`m_rememberX`, `m_rememberMaxY`).
     pub cell: (i32, i32),
+    /// A counter-attack's light, which starts at the sender's tray instead.
+    pub counter: bool,
     /// `m_timer`: 0 the Tick it is made.
     pub timer: f32,
     /// The step while it flies: the attacker's `m_garbageSpeed`.
@@ -740,6 +746,22 @@ pub fn light_path(
     }
 }
 
+/// Where a counter-attack's light flies (`Player::endGarbage`): from 32 px
+/// above the middle of the sender's field top to the receiver's, both
+/// `getTopCoordinates(-1)`, pulled as [`light_path`] does.
+pub fn counter_light_path(
+    (from_field, from_scale, local): (Vec2, f32, bool),
+    (to_field, to_scale): (Vec2, f32),
+) -> LightPath {
+    let start = from_field + vec2(COLUMN * 3.0, -PUYO) * from_scale;
+    let dir = if local { 1.0 } else { -1.0 };
+    LightPath {
+        start,
+        middle: start - vec2(dir * PUYO * 3.0, PUYO * 3.0),
+        end: to_field + vec2(COLUMN * 3.0, -PUYO) * to_scale,
+    }
+}
+
 /// The hit star at a light's end: drawn twice, turned `angle` degrees one
 /// way and the other.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -755,6 +777,7 @@ impl Light {
             from,
             to,
             cell,
+            counter: false,
             timer: 0.0,
             speed: if fever {
                 FEVER_LIGHT_SPEED
@@ -762,6 +785,16 @@ impl Light {
                 LIGHT_SPEED
             },
             hit_alpha: 1.0,
+        }
+    }
+
+    /// Its path between the sending and receiving Seats' field corners and
+    /// scales (`from` also says whether the sender is the local player).
+    pub fn path(&self, from: (Vec2, f32, bool), to: (Vec2, f32)) -> LightPath {
+        if self.counter {
+            counter_light_path(from, to)
+        } else {
+            light_path(from, self.cell, to)
         }
     }
 
@@ -813,38 +846,14 @@ impl Light {
     }
 }
 
-/// What the client knows of one Seat's link.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct LinkTrack {
-    /// The last link's highest popped puyo.
-    remember: (i32, i32),
-    /// Its attack in flight (`m_eq` while attacking): from its
-    /// [`Event::AttackSent`] to the end of its GARBAGE Phase.
-    attack: Option<i32>,
-}
-
-/// Every light in the Match, stepped once per Tick.
-///
-/// The core says when a link attacks ([`Event::AttackSent`], made in
-/// `startGarbage`), but not when it defends. A link's `startGarbage` runs
-/// on the Tick its GARBAGE Phase begins; Legacy defends (and makes a light
-/// to the Seat's own tray) when DEF, the Seat's garbage plus the other
-/// Seats' attacks in flight, is above 0. Here DEF is the Seat's two trays
-/// (`garbage`, `fever_garbage`) plus each other Seat's attack known from
-/// its `AttackSent`, less what that Seat already has coming
-/// (`getAttackSum`). Attacks the core makes without telling (an offset's
-/// leftover, a counter-attack) are not counted, so a defence that only
-/// they would cause shows no light.
+/// Every light in the Match, stepped once per Tick, made where the core
+/// says a link attacks ([`Event::AttackSent`]), offsets
+/// ([`Event::Defended`]) or counter-attacks ([`Event::CounterAttack`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Lights {
     lights: Vec<Light>,
-    seats: Vec<LinkTrack>,
-}
-
-/// The garbage on both of a Seat's trays (`getGarbageSum`).
-fn garbage_sum(view: &SeatView) -> i32 {
-    let (n, f) = (view.garbage(), view.fever_garbage());
-    n.incoming + n.ready + f.incoming + f.ready
+    /// Each Seat's last link's highest popped puyo.
+    remember: Vec<(i32, i32)>,
 }
 
 /// `Field::searchChain`: the first popped puyo higher than every one popped
@@ -867,66 +876,38 @@ impl Lights {
         &self.lights
     }
 
-    /// One Tick: `before` and `after` are the Match either side of it, and
-    /// `events` what it made. `Player::playLightEffect` steps the lights
+    /// One Tick: `after` is the Match after it, and `events` what it made. `Player::playLightEffect` steps the lights
     /// before the Phase handlers make new ones, so a new light shows timer 0.
-    pub fn step(&mut self, before: &MatchView, after: &MatchView, events: &[Event]) {
+    pub fn step(&mut self, after: &MatchView, events: &[Event]) {
         for light in &mut self.lights {
             light.step();
         }
         self.lights.retain(|l| l.timer <= LIGHT_GONE);
         let seats = after.seat_count();
-        self.seats.resize(seats, LinkTrack::default());
+        self.remember.resize(seats, (0, 0));
         for event in events {
-            if let Event::Popped { seat, groups, .. } = event
-                && let Some(track) = self.seats.get_mut(*seat)
-            {
-                track.remember = remember(groups);
-            }
-        }
-        // Each Seat's Tick runs in turn, so Seat `i` sees the Seats before
-        // it as they are after this Tick, and those after it as before.
-        let ended = |j: usize| {
-            before.seat(j).phase() == Phase::Garbage && after.seat(j).phase() != Phase::Garbage
-        };
-        let old = self.seats.clone();
-        for i in 0..seats {
-            if ended(i) {
-                self.seats[i].attack = None;
-            }
-            let starts =
-                after.seat(i).phase() == Phase::Garbage && before.seat(i).phase() != Phase::Garbage;
-            if !starts {
-                continue;
-            }
-            let sent = events.iter().find_map(|e| match e {
-                Event::AttackSent { seat, amount, .. } if *seat == i => Some(*amount),
-                _ => None,
-            });
-            let fever = after.seat(i).fever().active;
-            let cell = self.seats[i].remember;
-            if let Some(amount) = sent {
-                self.seats[i].attack = Some(amount);
-                for j in (0..seats).filter(|&j| j != i) {
-                    self.lights.push(Light::new(i, j, cell, fever));
+            let (i, counter) = match event {
+                Event::Popped { seat, groups, .. } => {
+                    if let Some(at) = self.remember.get_mut(*seat) {
+                        *at = remember(groups);
+                    }
+                    continue;
                 }
-                continue;
-            }
-            // Attacks that land on Seat `i` later this Tick are not yet in.
-            let mut def = garbage_sum(&after.seat(i));
-            for j in (i + 1..seats).filter(|&j| ended(j)) {
-                def -= old[j].attack.unwrap_or(0);
-            }
+                Event::AttackSent { seat, .. } => (*seat, false),
+                Event::CounterAttack { seat, .. } => (*seat, true),
+                Event::Defended { seat, .. } => {
+                    let (cell, fever) = (self.remember[*seat], after.seat(*seat).fever().active);
+                    self.lights.push(Light::new(*seat, *seat, cell, fever));
+                    continue;
+                }
+                _ => continue,
+            };
+            let (cell, fever) = (self.remember[i], after.seat(i).fever().active);
             for j in (0..seats).filter(|&j| j != i) {
-                let (eq, view) = if j < i {
-                    (self.seats[j].attack, after.seat(j))
-                } else {
-                    (old[j].attack, before.seat(j))
-                };
-                def += (eq.unwrap_or(0) - garbage_sum(&view).max(0)).max(0);
-            }
-            if def > 0 {
-                self.lights.push(Light::new(i, i, cell, fever));
+                self.lights.push(Light {
+                    counter,
+                    ..Light::new(i, j, cell, fever)
+                });
             }
         }
     }

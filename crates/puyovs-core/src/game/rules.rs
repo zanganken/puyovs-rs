@@ -14,9 +14,8 @@ pub enum RuleSetKind {
     Tsu,
     /// Legacy's offline Tsu (`TsuRuleSet`): online Tsu, but a Seat checks
     /// for a loss on the Tick its garbage has fallen, with no confirmations
-    /// to wait for, so the next piece comes a Tick sooner. (Offline, an
-    /// offset does not take back the turn's forgiveness either; that
-    /// difference is not kept.)
+    /// to wait for, so the next piece comes a Tick sooner; and an offset
+    /// leaves the turn's forgiveness alone.
     OfflineTsu,
     /// Legacy's online Fever (`FeverOnlineRuleSet`).
     Fever,
@@ -172,9 +171,11 @@ pub(crate) struct Rules {
     /// `CHECKENDFEVER` instead.
     pub(crate) all_clear_pays_with_chain: bool,
     /// An offset forgives the Seat its garbage this turn and fills its fever
-    /// gauge (the Fever Rule Sets' `onOffset`); otherwise it takes back the
-    /// turn's forgiveness (Tsu).
+    /// gauge (the Fever Rule Sets' and offline Endless's `onOffset`).
     pub(crate) offset_fills_gauge: bool,
+    /// Otherwise, an offset takes back the turn's forgiveness (online Tsu's
+    /// `onOffset`), or does nothing (offline Tsu keeps the base `RuleSet`'s).
+    pub(crate) offset_revokes_forgiveness: bool,
     /// An offset gives the Seat's last attacker, out of fever, a second of
     /// fever time (Fever's `onOffset`).
     pub(crate) offset_rewards_attacker: bool,
@@ -246,6 +247,7 @@ impl Rules {
             max_fever_seconds: if kind == EndlessFever { 99 } else { 30 },
             all_clear_pays_with_chain: no_fever,
             offset_fills_gauge: !tsu,
+            offset_revokes_forgiveness: kind == Tsu,
             offset_rewards_attacker: kind == Fever,
             attack_adds_fever_time: matches!(kind, Fever15 | EndlessFeverVs) || offline_fever,
             fever_chain_types: if kind == Fever || offline_fever {

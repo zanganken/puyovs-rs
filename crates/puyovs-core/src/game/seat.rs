@@ -297,6 +297,9 @@ pub(crate) struct Seat {
     divider: i32,
     attack_state: AttackState,
     has_moved: bool,
+    /// `MovePuyo::m_visible`: the piece is drawn. Set on every MOVE Tick,
+    /// cleared when it is placed.
+    piece_shown: bool,
     forgive_garbage: bool,
     /// The normal and fever garbage trays.
     pub(crate) trays: [GarbageCounter; 2],
@@ -427,6 +430,7 @@ impl Seat {
             divider: 2,
             attack_state: AttackState::None,
             has_moved: false,
+            piece_shown: false,
             forgive_garbage: false,
             trays: Default::default(),
             active_tray: Tray::Normal,
@@ -1282,6 +1286,7 @@ impl SeatTick<'_> {
         s.move_piece(i, rules, n, self.tick, self.out);
         if s.phase == Phase::Move {
             s.has_moved = true;
+            s.piece_shown = true;
         }
         if s.phase == Phase::CreatePuyo {
             self.create_puyo();
@@ -1402,6 +1407,7 @@ impl SeatTick<'_> {
                 .map(|(x, y, c)| (x, y, Some(c)))
                 .collect()
         };
+        s.piece_shown = false;
         for (x, y, color) in cells {
             if let Some(color) = color {
                 s.field.add(x, y, PuyoKind::Color(color));
@@ -1419,6 +1425,10 @@ impl SeatTick<'_> {
 }
 
 impl Seat {
+    pub(super) fn piece_shown(&self) -> bool {
+        self.piece_shown
+    }
+
     /// In Fever, a Local Seat placing a piece with garbage on its way
     /// earns one more garbage on its next link (`m_bonusEq`). A Remote
     /// Seat's comes in its `p`.
@@ -1600,6 +1610,10 @@ impl SeatTick<'_> {
                 amount: s.eq,
             });
         } else if def > 0 {
+            self.out.events.push(Event::Defended {
+                seat: i,
+                chain: s.chain,
+            });
             if def - s.eq >= 0 {
                 s.attack_state = AttackState::Defend;
                 for j in 0..seats.len() {
@@ -1665,8 +1679,9 @@ fn check_any_attacker(seats: &mut [Seat], j: usize, tray: Tray) {
 }
 
 impl SeatTick<'_> {
-    /// `onOffset`, when a Seat's defence takes garbage off its tray. Tsu
-    /// takes back the turn's forgiveness. Legacy Rule `fever-offset`: in the
+    /// `onOffset`, when a Seat's defence takes garbage off its tray. Online
+    /// Tsu takes back the turn's forgiveness; offline Tsu does nothing
+    /// (`RuleSet.cpp:171`, `:1200-1203`). Legacy Rule `fever-offset`: in the
     /// Fever Rule Sets the Seat is forgiven its garbage this turn and earns a
     /// point of fever gauge; in Fever its last attacker, out of fever, also
     /// gets a second more fever time (up to 30).
@@ -1674,7 +1689,9 @@ impl SeatTick<'_> {
         let (seats, rules) = (&mut *self.seats, self.rules);
         let s = &mut seats[self.i];
         if !rules.offset_fills_gauge {
-            s.forgive_garbage = false;
+            if rules.offset_revokes_forgiveness {
+                s.forgive_garbage = false;
+            }
             return;
         }
         s.forgive_garbage = true;
@@ -1848,6 +1865,10 @@ impl SeatTick<'_> {
                     let tray = s.target(j);
                     add_attacker(&mut seats[j].trays[tray as usize], i);
                 }
+                self.out.events.push(Event::CounterAttack {
+                    seat: i,
+                    amount: seats[i].eq,
+                });
             }
         }
 
