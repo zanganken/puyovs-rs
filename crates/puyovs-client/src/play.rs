@@ -20,7 +20,7 @@ use crate::charselect::{CharacterSelect, SelectOutcome};
 use crate::controls::ButtonSampler;
 use crate::cpu::Cpu;
 use crate::session::Section;
-use crate::show::SeatShow;
+use crate::show::{Light, Lights, SeatShow};
 use bevy::prelude::*;
 use puyovs_core::game::{
     Buttons, Event, Match, MatchSetup, RoomOptions, RuleSetKind, SeatSetup, TICK, TickInput,
@@ -44,6 +44,7 @@ pub struct ArenaMatch {
     cues: Vec<(u32, Cue)>,
     /// Each Seat's presentation after the current Tick.
     shows: Vec<SeatShow>,
+    lights: Lights,
 }
 
 impl ArenaMatch {
@@ -55,6 +56,7 @@ impl ArenaMatch {
             current: m,
             cues: Vec::new(),
             shows,
+            lights: Lights::default(),
         }
     }
 
@@ -62,6 +64,11 @@ impl ArenaMatch {
     /// the current Tick.
     pub fn show(&self, seat: usize) -> &SeatShow {
         &self.shows[seat]
+    }
+
+    /// The attack and defence lights after the current Tick.
+    pub fn lights(&self) -> &[Light] {
+        self.lights.all()
     }
 
     pub fn current(&self) -> &Match {
@@ -84,6 +91,7 @@ impl ArenaMatch {
             }
         }
         let (before, after) = (previous.view(), self.current.view());
+        self.lights.step(&before, &after, &out.events);
         for (seat, show) in self.shows.iter_mut().enumerate() {
             let events: Vec<&Event> = out
                 .events
@@ -120,7 +128,8 @@ fn landings(before: &Match, after: &Match, seat: usize) -> Vec<(i32, i32)> {
     let (b, a) = (before.view().seat(seat), after.view().seat(seat));
     let mut out = Vec::new();
     for x in 0..puyovs_core::game::BOARD_WIDTH as i32 {
-        for y in 0..12 {
+        // The hidden rows too: a puyo landing there bounces those under it.
+        for y in 0..puyovs_core::game::BOARD_HEIGHT as i32 {
             let Some(now) = a.cell(x, y) else { continue };
             let was_falling = match b.cell(x, y) {
                 None => true,
