@@ -3,6 +3,10 @@
 //! Lists every `RawGameController` (and the XInput-style `Gamepad` count), then
 //! polls `GetCurrentReading` at about 120 Hz and prints every change of the
 //! buttons or switches. Axes are silent unless they cross +-0.5. Windows only.
+//!
+//! When `Gamepad::FromGameController` works for a controller, gilrs reads that
+//! `Gamepad` view instead of the raw one, so each line also shows the `Gamepad`
+//! view's D-pad bits.
 
 // The pure helpers are only called from the Windows loop; their tests run everywhere.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -15,6 +19,24 @@ struct Snapshot {
     switches: Vec<String>,
     /// Per axis: -1 below -0.5, 0 inside, 1 above +0.5 (axis rescaled to -1..1).
     axis_regions: Vec<i8>,
+    /// D-pad bits of the controller's `Gamepad` view (`dpad_name`), or `None`
+    /// when Windows gives it no `Gamepad` view.
+    gamepad_dpad: Option<String>,
+}
+
+/// `GamepadButtons` D-pad bits by name: "Up", "Down+Left", ... or "none".
+fn dpad_name(buttons: u32) -> String {
+    const BITS: [(u32, &str); 4] = [(64, "Up"), (128, "Down"), (256, "Left"), (512, "Right")];
+    let held: Vec<&str> = BITS
+        .iter()
+        .filter(|(bit, _)| buttons & bit != 0)
+        .map(|(_, name)| *name)
+        .collect();
+    if held.is_empty() {
+        "none".into()
+    } else {
+        held.join("+")
+    }
 }
 
 /// Region of a raw WGI axis value (0..1, 0.5 is centred).
@@ -59,6 +81,9 @@ fn change_line(old: &Snapshot, new: &Snapshot) -> Option<String> {
     if !moved.is_empty() {
         line.push_str(&format!(", axes crossed +-0.5: {}", moved.join(" ")));
     }
+    if let Some(dpad) = &new.gamepad_dpad {
+        line.push_str(&format!(", Gamepad view D-pad {dpad}"));
+    }
     Some(line)
 }
 
@@ -74,7 +99,7 @@ pub fn run() {
 
 #[cfg(windows)]
 mod imp {
-    use super::{Snapshot, axis_region, change_line};
+    use super::{Snapshot, axis_region, change_line, dpad_name};
     use crate::Out;
     use std::collections::HashMap;
     use std::fs::File;
@@ -110,6 +135,8 @@ mod imp {
 
     struct Pad {
         controller: RawGameController,
+        /// The `Gamepad` view gilrs reads, when Windows gives one.
+        gamepad: Option<Gamepad>,
         name: String,
         last: Snapshot,
         buttons: Vec<bool>,
@@ -146,6 +173,15 @@ mod imp {
             c.HardwareProductId().unwrap_or(0),
             id_of(c),
         ));
+        let gamepad = Gamepad::FromGameController(c).ok();
+        out.line(&format!(
+            "  Gamepad::FromGameController: {}",
+            if gamepad.is_some() {
+                "works (gilrs reads this Gamepad view, not the raw one)"
+            } else {
+                "fails (gilrs reads the raw view)"
+            }
+        ));
         for i in 0..switches {
             let kind = c
                 .GetSwitchKind(i)
@@ -162,6 +198,7 @@ mod imp {
         }
         Pad {
             controller: c.clone(),
+            gamepad,
             name,
             last: Snapshot::default(),
             buttons: vec![false; buttons.max(0) as usize],
@@ -179,6 +216,11 @@ mod imp {
                 buttons: self.buttons.clone(),
                 switches: self.switches.iter().map(|s| switch_name(*s)).collect(),
                 axis_regions: self.axes.iter().map(|a| axis_region(*a)).collect(),
+                gamepad_dpad: self
+                    .gamepad
+                    .as_ref()
+                    .map(|g| g.GetCurrentReading().map_or(0, |r| r.Buttons.0))
+                    .map(dpad_name),
             })
         }
     }
@@ -197,7 +239,7 @@ mod imp {
         }
         let gamepads = Gamepad::Gamepads().and_then(|g| g.Size()).unwrap_or(0);
         out.line(&format!(
-            "Gamepad::Gamepads() (XInput-style API) count: {gamepads}"
+            "Gamepad::Gamepads() (XInput-style API) count at start: {gamepads} (Windows may fill this list late)"
         ));
 
         let mut pads: HashMap<String, Pad> = HashMap::new();
@@ -243,7 +285,23 @@ mod tests {
             buttons: buttons.to_vec(),
             switches: switches.iter().map(|s| s.to_string()).collect(),
             axis_regions: axes.to_vec(),
+            gamepad_dpad: None,
         }
+    }
+
+    #[test]
+    fn the_gamepad_view_dpad_shows_by_name() {
+        assert_eq!(dpad_name(0), "none");
+        assert_eq!(dpad_name(4 | 128), "Down");
+        assert_eq!(dpad_name(128 | 256), "Down+Left");
+        let a = snap(&[], &["Center"], &[]);
+        let mut b = snap(&[], &["DownLeft"], &[]);
+        b.gamepad_dpad = Some(dpad_name(0));
+        let line = change_line(&a, &b).unwrap();
+        assert!(
+            line.contains("0=DownLeft], Gamepad view D-pad none"),
+            "{line}"
+        );
     }
 
     #[test]
