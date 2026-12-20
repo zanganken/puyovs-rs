@@ -15,6 +15,7 @@ use unic_langid::LanguageIdentifier;
 /// The English source files, one per area. Later tickets add theirs here.
 const ENGLISH: &[(&str, &str)] = &[
     ("shell.ftl", include_str!("../assets/i18n/en/shell.ftl")),
+    ("offline.ftl", include_str!("../assets/i18n/en/offline.ftl")),
     ("lobby.ftl", include_str!("../assets/i18n/en/lobby.ftl")),
 ];
 

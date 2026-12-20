@@ -193,9 +193,14 @@ pub(crate) fn spawn_dock(
         .spawn((
             ChildOf(slot),
             DockPanel,
+            // Out of the flow: a long chat must not size the shell (a UI
+            // root grows to its content), only scroll inside the dock.
             Node {
-                flex_grow: 1.0,
-                min_height: px(0),
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(0),
+                top: px(0),
+                bottom: px(0),
                 flex_direction: FlexDirection::Column,
                 ..default()
             },

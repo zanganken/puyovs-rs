@@ -9,13 +9,16 @@ use bevy::prelude::*;
 
 pub mod chat;
 pub mod content;
+pub mod controls;
 pub mod data;
 pub mod fonts;
 pub mod i18n;
 pub mod net;
+pub mod play;
 pub mod servers;
 pub mod session;
 pub mod settings;
+pub mod skin;
 pub mod ui;
 pub mod window;
 
@@ -45,6 +48,9 @@ impl Plugin for ClientPlugin {
                 session::SessionPlugin,
                 window::WindowSetupPlugin,
                 ui::UiScreensPlugin,
+                controls::ControlsPlugin,
+                play::PlayPlugin,
+                skin::SkinPlugin,
             ))
             .add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin)
             .add_systems(

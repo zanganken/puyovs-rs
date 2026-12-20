@@ -364,7 +364,7 @@ impl Peer {
         handle.send(Command::Connect {
             server: addr.into(),
             username: name.into(),
-            password: "secret".into(),
+            password_md5: puyovs_net::password_md5("secret"),
         });
         let mut peer = Self {
             handle,

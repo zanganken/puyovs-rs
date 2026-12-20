@@ -30,7 +30,7 @@ fn log_in(server: &str, name: &str) -> NetHandle {
     handle.send(Command::Connect {
         server: server.into(),
         username: name.into(),
-        password: "secret".into(),
+        password_md5: puyovs_net::password_md5("secret"),
     });
     wait_for(&handle, |e| matches!(e, Event::LoggedIn { .. }))
         .unwrap_or_else(|| panic!("{name} could not log in to {server}"));

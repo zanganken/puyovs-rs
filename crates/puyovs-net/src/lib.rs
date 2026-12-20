@@ -41,3 +41,4 @@ pub use handle::{
     Command, Event, LoginRejection, NetHandle, RankedMatch, RankedReply, RankedRules, UserLevel,
 };
 pub use room::{CloseReason, Room, RoomConfig, RoomEvent, RoomSeat, RoomState};
+pub use session::password_md5;

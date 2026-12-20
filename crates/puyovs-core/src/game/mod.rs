@@ -356,6 +356,7 @@ pub struct TickInput {
     held: Vec<Buttons>,
     received: Vec<(usize, Incoming)>,
     left: Vec<usize>,
+    gave_up: Vec<usize>,
 }
 
 impl TickInput {
@@ -391,6 +392,14 @@ impl TickInput {
     /// The peer playing Seat `seat` left the Room.
     pub fn leave(mut self, seat: usize) -> Self {
         self.left.push(seat);
+        self
+    }
+
+    /// The player of Local Seat `seat` gives up: after this Tick's play the
+    /// Seat loses, as if it had topped out. Offline only: the client gives
+    /// up a solo game when Start is held, as Legacy does.
+    pub fn give_up(mut self, seat: usize) -> Self {
+        self.gave_up.push(seat);
         self
     }
 }
@@ -576,6 +585,7 @@ impl Match {
             held,
             received,
             left,
+            gave_up,
         } = input;
         for (seat, incoming) in received {
             seat::receive(&mut self.seats, seat, incoming, &mut out);
@@ -597,6 +607,9 @@ impl Match {
                 out: &mut out,
             }
             .play();
+        }
+        for seat in gave_up {
+            seat::give_up(&mut self.seats, seat, &mut out);
         }
         seat::age(&mut self.seats);
         self.tick += 1;
@@ -628,6 +641,11 @@ impl<'a> MatchView<'a> {
 
     pub fn seat_count(&self) -> usize {
         self.m.seats.len()
+    }
+
+    /// The Rule Set the Match is played under.
+    pub fn rule_set(&self) -> RuleSetKind {
+        self.m.setup.rule_set
     }
 
     pub fn seat(&self, seat: usize) -> SeatView<'a> {

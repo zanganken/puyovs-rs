@@ -144,6 +144,19 @@ pub struct Masked {
 }
 
 impl Masked {
+    /// A field already holding `secret` (its bullets are `text_field`'s
+    /// `initial` text).
+    pub fn with_secret(secret: &str) -> Self {
+        Self {
+            secret: secret.to_owned(),
+        }
+    }
+
+    /// `secret`'s bullets, for a field's `initial` text.
+    pub fn bullets(secret: &str) -> String {
+        std::iter::repeat_n(BULLET, secret.chars().count()).collect()
+    }
+
     pub fn secret(&self) -> &str {
         &self.secret
     }

@@ -150,10 +150,6 @@ pub(crate) fn spawn_shell(mut commands: Commands, icons: Res<Icons>) {
             Node {
                 width: percent(100),
                 height: percent(100),
-                // Without it the root grows to its content (a UI root's
-                // automatic minimum size), and a long chat pushes the
-                // window's bottom edge off screen.
-                min_height: px(0),
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
