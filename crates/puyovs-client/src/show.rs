@@ -9,7 +9,7 @@
 //! Legacy steps these once per frame at 60 frames a second, one frame per
 //! Tick, so here they step once per Tick with the Match
 //! ([`SeatShow::step`], called by [`ArenaMatch::tick`]); the arena draws
-//! them at display rate between the last two Ticks. Positions are in
+//! the current Tick. Positions are in
 //! Legacy's units: field pixels from the field's top-left corner, or
 //! holder pixels from the next-piece holder's.
 //!
