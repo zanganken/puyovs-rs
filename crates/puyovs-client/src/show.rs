@@ -100,9 +100,10 @@ impl NextHolder {
     }
 }
 
-/// The holder slides only where Legacy's Rule Set leaves `m_nextPuyoActive`
-/// on: Endless Fever, Endless Fever VS and Non-stop Fever keep it still, so
-/// it shows the piece being steered and, small, the next one.
+/// Whether the holder is active (`m_nextPuyoActive`) at the start of a
+/// Match: Endless Fever, Endless Fever VS and Non-stop Fever start with it
+/// off, and the first Move phase turns it on (`Player::play`), so only
+/// the first deal's slide is held back.
 pub fn next_slides(rules: RuleSetKind) -> bool {
     !matches!(
         rules,
@@ -142,6 +143,8 @@ pub struct SeatShow {
     pub fever_tint: [f32; 3],
     pub fever_color: usize,
     chains_dropped: u32,
+    /// `m_nextPuyoActive`: the holder slides.
+    next_active: bool,
     /// Ticks the Seat has shown as the winner.
     pub won_for: u32,
     rng: u32,
@@ -168,7 +171,7 @@ fn pairs(view: &SeatView, colors: &[(Color, Color)], turn: u32) -> [Option<Pair>
 impl SeatShow {
     /// The Seat at the start of a Match: the holder shows the first three
     /// pairs, still (`Player::initValues`).
-    pub fn new(view: &SeatView, seat: usize) -> Self {
+    pub fn new(view: &SeatView, seat: usize, rules: RuleSetKind) -> Self {
         Self {
             next: NextHolder::dealt(pairs(view, &view.next_pairs(), 0)),
             piece_x: column_centre(2),
@@ -176,6 +179,7 @@ impl SeatShow {
             fever_tint: FEVER_COLORS[0],
             fever_color: 0,
             chains_dropped: view.fever().chains_dropped,
+            next_active: next_slides(rules),
             won_for: 0,
             rng: 0x9e37_79b9 ^ (seat as u32).wrapping_mul(0x85eb_ca6b),
         }
@@ -183,17 +187,14 @@ impl SeatShow {
 
     /// One Tick: `before` and `after` are the Seat either side of it, and
     /// `events` what the Tick made for it. `tick` is the Tick count after.
-    pub fn step(
-        &mut self,
-        before: &SeatView,
-        after: &SeatView,
-        events: &[&Event],
-        rules: RuleSetKind,
-        tick: u32,
-    ) {
+    pub fn step(&mut self, before: &SeatView, after: &SeatView, events: &[&Event], tick: u32) {
         // `Player::play` moves the holder before the Phase handlers run.
-        if before.phase().legacy_number() > 0 && next_slides(rules) {
+        if before.phase().legacy_number() > 0 && self.next_active {
             self.next.play();
+        }
+        // `Player::play`: steering a piece starts the holder if it is off.
+        if before.phase() == Phase::Move {
+            self.next_active = true;
         }
         let dealt = after.phase() == Phase::Move && before.phase() != Phase::Move;
         if let Some(piece) = after.piece() {
