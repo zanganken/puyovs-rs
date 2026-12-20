@@ -2,9 +2,7 @@
 //! Buttons on that Local Seat, as Legacy's `AI` and `Player::cpuMove` do.
 
 use puyovs_client::cpu::Cpu;
-use puyovs_core::game::{
-    Event, Match, MatchSetup, RoomOptions, RuleSetKind, SeatSetup, TickInput,
-};
+use puyovs_core::game::{Event, Match, MatchSetup, RoomOptions, RuleSetKind, SeatSetup, TickInput};
 
 fn cpu_match(seats: usize, seed: u32) -> Match {
     Match::new(MatchSetup {
@@ -39,7 +37,11 @@ fn a_cpu_alone_spreads_its_pieces_and_chains_before_topping_out() {
         events.extend(play(&mut m, &mut cpus, 100));
     }
     let seat = m.view().seat(0);
-    assert!(seat.turns() >= 25, "topped out after {} turns", seat.turns());
+    assert!(
+        seat.turns() >= 25,
+        "topped out after {} turns",
+        seat.turns()
+    );
     let longest = events
         .iter()
         .filter_map(|e| match e {

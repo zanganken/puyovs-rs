@@ -9,10 +9,17 @@
 //!
 //! The driver decides what goes into each Tick: here [`OfflineGame`] holds
 //! the sampled Buttons on the player's Local Seat, gives up a solo game on
-//! Start, and pauses. CPU Seats (#55) add their own Buttons to the same
-//! [`TickInput`]; a Room (#57) feeds Remote Seats' messages instead.
+//! Start, and pauses; each CPU ([`Cpu`]) holds its own Buttons on its Local
+//! Seat in the same [`TickInput`]. A Room (#57) feeds Remote Seats'
+//! messages instead.
+//!
+//! Before an offline game, character select runs in the arena
+//! ([`CharacterSelect`], [`OfflineView::Select`]), one Tick at a time on
+//! the same timestep.
 
+use crate::charselect::{CharacterSelect, SelectOutcome};
 use crate::controls::ButtonSampler;
+use crate::cpu::Cpu;
 use crate::session::Section;
 use bevy::prelude::*;
 use puyovs_core::game::{
@@ -131,62 +138,94 @@ impl OfflineRules {
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OfflineSetup {
     pub rules: OfflineRules,
+    /// Seats, 1-8: the player's, then a CPU in each of the others.
+    pub players: u8,
     /// Colours in play, 3-5.
     pub colors: u8,
 }
+
+/// The most Seats an offline game has.
+pub const MAX_PLAYERS: u8 = 8;
 
 impl Default for OfflineSetup {
     fn default() -> Self {
         Self {
             rules: OfflineRules::Tsu,
+            players: 2,
             colors: 4,
         }
     }
 }
 
 impl OfflineSetup {
-    /// The Match this setup plays, with `seed`.
-    pub fn match_setup(&self, seed: u32) -> MatchSetup {
+    /// The Match this setup plays, with `seed`: a Local Seat for each of
+    /// `characters` (Character Slots), the player's first.
+    pub fn match_setup(&self, seed: u32, characters: &[u8]) -> MatchSetup {
         MatchSetup {
             rule_set: self.rules.kind(),
             options: RoomOptions::default(),
             seed,
-            seats: vec![SeatSetup {
-                colors: self.colors,
-                ..SeatSetup::local()
-            }],
+            seats: characters
+                .iter()
+                .map(|&character| SeatSetup {
+                    character,
+                    colors: self.colors,
+                    ..SeatSetup::local()
+                })
+                .collect(),
         }
     }
 }
 
+/// The characters picked last time, where the cursors start next time.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct LastPicks(pub Vec<u8>);
+
 /// Ticks after a game ends before Start plays again.
 pub const RESTART_DELAY: u32 = 60;
 
-/// An offline game: the player on Seat 0.
+/// An offline game: the player on Seat 0, a CPU on each other Seat.
 #[derive(Resource, Debug, Clone)]
 pub struct OfflineGame {
     pub setup: OfflineSetup,
     pub paused: bool,
-    /// The Tick the player's Seat lost on.
+    /// The Tick the player's Seat lost or won on.
     pub over_at: Option<u32>,
+    /// Each Seat's Character Slot.
+    characters: Vec<u8>,
+    /// The CPUs of Seats 1 and up.
+    cpus: Vec<Cpu>,
     /// The Buttons of the last Tick, to see fresh presses.
     last: Buttons,
 }
 
 impl OfflineGame {
-    pub fn new(setup: OfflineSetup) -> Self {
+    /// A game of `setup` with these characters; `seed` also seeds the CPUs'
+    /// random moves.
+    pub fn new(setup: OfflineSetup, characters: Vec<u8>, seed: u32) -> Self {
+        let options = setup.match_setup(seed, &characters).options;
+        let cpus = (1..characters.len())
+            .map(|seat| Cpu::new(u64::from(seed) << 8 | seat as u64, &options))
+            .collect();
         Self {
             setup,
             paused: false,
             over_at: None,
+            characters,
+            cpus,
             last: Buttons::NONE,
         }
+    }
+
+    /// Each Seat's Character Slot, the player's first.
+    pub fn characters(&self) -> &[u8] {
+        &self.characters
     }
 
     /// A game alone: Start gives it up, as Legacy's solo "endless mode"
     /// does for any Rule Set (`Game::playGame`).
     pub fn solo(&self) -> bool {
-        true
+        self.characters.len() == 1
     }
 
     pub fn is_over(&self) -> bool {
@@ -194,19 +233,29 @@ impl OfflineGame {
     }
 }
 
-/// Where the Offline section is: the setup form, or a game in the arena.
+/// Where the Offline section is: the setup form, character select in the
+/// arena, or a game in the arena.
 #[derive(SubStates, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[source(Section = Section::Offline)]
 pub enum OfflineView {
     #[default]
     Setup,
+    Select,
     Game,
 }
 
 /// What the player asks of an offline game.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OfflineRequest {
-    /// Start a game with the current [`OfflineSetup`].
+    /// From the setup form to character select.
+    ChooseCharacters,
+    /// Take back the last pick, or with none, go back to the setup form.
+    Undo,
+    /// Pick this Character Slot for whoever is choosing (a click on the
+    /// grid).
+    Pick(u8),
+    /// Start a game with the characters picked, or once a game is over,
+    /// play it again with the same ones.
     Play,
     /// Pause, or resume.
     TogglePause,
@@ -223,29 +272,74 @@ fn fresh_seed() -> u32 {
 
 fn start_game(
     setup: OfflineSetup,
+    characters: Vec<u8>,
     commands: &mut Commands,
     sampler: &mut ButtonSampler,
     next: &mut NextState<OfflineView>,
 ) {
-    commands.insert_resource(ArenaMatch::new(Match::new(setup.match_setup(fresh_seed()))));
-    commands.insert_resource(OfflineGame::new(setup));
+    let seed = fresh_seed();
+    commands.insert_resource(ArenaMatch::new(Match::new(
+        setup.match_setup(seed, &characters),
+    )));
+    commands.insert_resource(LastPicks(characters.clone()));
+    commands.insert_resource(OfflineGame::new(setup, characters, seed));
+    commands.remove_resource::<CharacterSelect>();
     // Whatever started the game (Enter on Play, Start) must not also play.
     sampler.release_all();
     next.set(OfflineView::Game);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_requests(
     mut requests: MessageReader<OfflineRequest>,
     setup: Res<OfflineSetup>,
+    last_picks: Res<LastPicks>,
     game: Option<ResMut<OfflineGame>>,
+    select: Option<ResMut<CharacterSelect>>,
     mut sampler: ResMut<ButtonSampler>,
     mut next: ResMut<NextState<OfflineView>>,
     mut commands: Commands,
 ) {
-    let mut game = game;
+    let (mut game, mut select) = (game, select);
     for request in requests.read() {
         match request {
-            OfflineRequest::Play => start_game(*setup, &mut commands, &mut sampler, &mut next),
+            OfflineRequest::ChooseCharacters => {
+                commands.insert_resource(CharacterSelect::new(
+                    usize::from(setup.players.clamp(1, MAX_PLAYERS)),
+                    &last_picks.0,
+                ));
+                sampler.release_all();
+                next.set(OfflineView::Select);
+            }
+            OfflineRequest::Undo => {
+                if let Some(select) = select.as_deref_mut()
+                    && !select.undo()
+                {
+                    commands.remove_resource::<CharacterSelect>();
+                    next.set(OfflineView::Setup);
+                }
+            }
+            OfflineRequest::Pick(slot) => {
+                if let Some(select) = select.as_deref_mut() {
+                    select.pick(*slot);
+                }
+            }
+            OfflineRequest::Play => {
+                let characters = match (select.as_deref(), game.as_deref()) {
+                    (Some(select), _) => select.picks(),
+                    (None, Some(game)) if game.is_over() => Some(game.characters.clone()),
+                    _ => None,
+                };
+                if let Some(characters) = characters {
+                    // A new game takes the form's choices; playing again,
+                    // the last game's.
+                    let setup = match (&select, game.as_deref()) {
+                        (None, Some(game)) => game.setup,
+                        _ => *setup,
+                    };
+                    start_game(setup, characters, &mut commands, &mut sampler, &mut next);
+                }
+            }
             OfflineRequest::TogglePause => {
                 if let Some(game) = game.as_deref_mut()
                     && !game.is_over()
@@ -257,6 +351,7 @@ fn handle_requests(
             OfflineRequest::Quit => {
                 commands.remove_resource::<OfflineGame>();
                 commands.remove_resource::<ArenaMatch>();
+                commands.remove_resource::<CharacterSelect>();
                 next.set(OfflineView::Setup);
             }
         }
@@ -290,13 +385,18 @@ fn tick_offline(
     let fresh = buttons.without(game.last);
     game.last = buttons;
     let mut input = TickInput::new().hold(0, buttons);
+    for (i, cpu) in game.cpus.iter_mut().enumerate() {
+        let seat = i + 1;
+        input = input.hold(seat, cpu.buttons(arena.current().view().seat(seat)));
+    }
     let seat_lost = arena.current().view().seat(0).lost();
     if game.solo() && buttons.contains(Buttons::START) && !seat_lost {
         input = input.give_up(0);
     }
     arena.tick(input);
     let tick = arena.current().view().tick();
-    if game.over_at.is_none() && arena.current().view().seat(0).lost() {
+    let player = arena.current().view().seat(0);
+    if game.over_at.is_none() && (player.lost() || player.won()) {
         game.over_at = Some(tick);
     }
     if let Some(over) = game.over_at
@@ -310,6 +410,24 @@ fn tick_offline(
     }
 }
 
+/// One Tick of character select, from the player's Buttons.
+fn tick_select(
+    select: Option<ResMut<CharacterSelect>>,
+    mut sampler: ResMut<ButtonSampler>,
+    mut requests: MessageWriter<OfflineRequest>,
+) {
+    let Some(mut select) = select else { return };
+    match select.tick(sampler.sample()) {
+        SelectOutcome::Choosing => {}
+        SelectOutcome::Back => {
+            requests.write(OfflineRequest::Undo);
+        }
+        SelectOutcome::Play => {
+            requests.write(OfflineRequest::Play);
+        }
+    }
+}
+
 /// Leaving the Offline section pauses a running game; coming back shows it.
 fn pause_on_leave(game: Option<ResMut<OfflineGame>>) {
     if let Some(mut game) = game
@@ -319,9 +437,15 @@ fn pause_on_leave(game: Option<ResMut<OfflineGame>>) {
     }
 }
 
-fn resume_view(game: Option<Res<OfflineGame>>, mut next: ResMut<NextState<OfflineView>>) {
+fn resume_view(
+    game: Option<Res<OfflineGame>>,
+    select: Option<Res<CharacterSelect>>,
+    mut next: ResMut<NextState<OfflineView>>,
+) {
     if game.is_some() {
         next.set(OfflineView::Game);
+    } else if select.is_some() {
+        next.set(OfflineView::Select);
     }
 }
 
@@ -332,6 +456,7 @@ impl Plugin for PlayPlugin {
         app.insert_resource(Time::<Fixed>::from_duration(TICK))
             .add_sub_state::<OfflineView>()
             .init_resource::<OfflineSetup>()
+            .init_resource::<LastPicks>()
             .add_message::<OfflineRequest>()
             .add_systems(OnEnter(Section::Offline), resume_view)
             .add_systems(OnExit(Section::Offline), pause_on_leave)
@@ -345,10 +470,15 @@ impl Plugin for PlayPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                tick_offline
-                    .run_if(in_state(OfflineView::Game))
-                    .run_if(resource_exists::<OfflineGame>)
-                    .run_if(resource_exists::<ArenaMatch>),
+                (
+                    tick_offline
+                        .run_if(in_state(OfflineView::Game))
+                        .run_if(resource_exists::<OfflineGame>)
+                        .run_if(resource_exists::<ArenaMatch>),
+                    tick_select
+                        .run_if(in_state(OfflineView::Select))
+                        .run_if(resource_exists::<CharacterSelect>),
+                ),
             );
     }
 }

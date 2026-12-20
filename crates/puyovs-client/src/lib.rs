@@ -7,6 +7,7 @@
 
 use bevy::prelude::*;
 
+pub mod charselect;
 pub mod content;
 pub mod controls;
 pub mod cpu;

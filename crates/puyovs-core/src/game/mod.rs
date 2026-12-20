@@ -87,6 +87,13 @@ pub enum PieceShape {
     Big,
 }
 
+/// A Character Slot's drop pattern (`DropPattern.cpp`): the shapes of its
+/// pieces, turn by turn, repeating every 16 turns, in the Rule Sets that
+/// use one. Character select shows it. Slots past 23 read as 23.
+pub fn drop_pattern(character: u8) -> [PieceShape; 16] {
+    tables::DROP_PATTERNS[usize::from(character).min(tables::DROP_PATTERNS.len() - 1)]
+}
+
 /// A Seat's Phase, named after Legacy's `Phase` enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {

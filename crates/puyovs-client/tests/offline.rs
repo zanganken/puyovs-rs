@@ -1,6 +1,6 @@
-//! Offline solo games: Buttons sampled once per Tick from the keyboard and
-//! gamepads, pause and give up, a game played to its end, and the arena's
-//! scaling.
+//! Offline games: the setup, character select in the arena, CPU opponents,
+//! Buttons sampled once per Tick from the keyboard and gamepads, pause and
+//! give up, a game played to its end, and the arena's scaling.
 
 mod common;
 
@@ -11,11 +11,15 @@ use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::{PrimaryWindow, WindowFocused};
 use common::*;
+use puyovs_client::charselect::CharacterSelect;
 use puyovs_client::play::{ArenaMatch, OfflineGame, OfflineRules, OfflineSetup, OfflineView};
 use puyovs_client::session::{LoginRequest, Section};
 use puyovs_client::ui::arena::{ArenaFit, ArenaRoot, DeathCross, LoseArt};
+use puyovs_client::ui::charselect::{CellLabel, NameBanner, Portrait};
 use puyovs_client::ui::login::LoginButton;
-use puyovs_client::ui::offline::{OfflinePlay, OfflineQuit, RulesSelect};
+use puyovs_client::ui::offline::{
+    OfflineChoose, OfflineQuit, PlayersSelect, RulesSelect, SelectPlay, SelectUndo,
+};
 use puyovs_client::ui::widgets::Picked;
 use puyovs_core::game::{Buttons, Match, Phase, TickInput};
 use puyovs_net::transport::LoopbackNetwork;
@@ -36,11 +40,64 @@ fn offline(frame_ms: u64) -> (App, tempfile::TempDir) {
     (app, data)
 }
 
-fn play(app: &mut App) {
-    let play = find::<OfflinePlay>(app);
-    activate(app, play);
+/// Picks `index` in the select marked `M`.
+fn pick<M: Component>(app: &mut App, index: usize) {
+    let select = find::<M>(app);
+    app.world_mut().trigger(Picked {
+        entity: select,
+        index,
+    });
     app.update();
-    assert_eq!(view(app), Some(OfflineView::Game));
+}
+
+fn set_players(app: &mut App, players: u8) {
+    pick::<PlayersSelect>(app, usize::from(players) - 1);
+    assert_eq!(app.world().resource::<OfflineSetup>().players, players);
+}
+
+/// "Choose characters": on to character select in the arena.
+fn choose_characters(app: &mut App) {
+    let choose = find::<OfflineChoose>(app);
+    activate(app, choose);
+    app.update();
+    assert_eq!(view(app), Some(OfflineView::Select));
+}
+
+fn select(app: &App) -> &CharacterSelect {
+    app.world().resource::<CharacterSelect>()
+}
+
+/// Runs frames until character select has played `n` more Ticks.
+fn select_ticks(app: &mut App, n: u32) {
+    let target = select(app).timer() + n;
+    update_until(app, "select Ticks", |app| select(app).timer() >= target);
+}
+
+/// Presses and lets go of `code` over two select Ticks.
+fn tap(app: &mut App, code: KeyCode) {
+    key(app, code, ButtonState::Pressed);
+    select_ticks(app, 1);
+    key(app, code, ButtonState::Released);
+    select_ticks(app, 1);
+}
+
+/// Waits for choosing to open, then picks for everyone with A (X), then
+/// plays with A again.
+fn pick_all_and_play(app: &mut App) {
+    select_ticks(app, 81);
+    while select(app).choosing().is_some() {
+        tap(app, KeyCode::KeyX);
+    }
+    key(app, KeyCode::KeyX, ButtonState::Pressed);
+    update_until(app, "the game", |app| view(app) == Some(OfflineView::Game));
+    key(app, KeyCode::KeyX, ButtonState::Released);
+}
+
+/// A solo game: 1 player, the character picked, then the Match.
+fn play(app: &mut App) {
+    set_players(app, 1);
+    choose_characters(app);
+    pick_all_and_play(app);
 }
 
 fn view(app: &App) -> Option<OfflineView> {
@@ -250,16 +307,11 @@ fn pause_stops_the_match_and_resumes_it() {
 }
 
 fn choose_endless(app: &mut App) {
-    let select = find::<RulesSelect>(app);
     let index = OfflineRules::ALL
         .iter()
         .position(|r| *r == OfflineRules::Endless)
         .unwrap();
-    app.world_mut().trigger(Picked {
-        entity: select,
-        index,
-    });
-    app.update();
+    pick::<RulesSelect>(app, index);
     assert_eq!(
         app.world().resource::<OfflineSetup>().rules,
         OfflineRules::Endless
@@ -382,6 +434,7 @@ fn the_arena_draws_from_the_skin_when_there_is_one() {
             win: image(),
             lose: image(),
         },
+        ..default()
     };
     let sheet = skin.puyo.clone().unwrap();
     app.insert_resource(skin);
@@ -419,4 +472,157 @@ fn start_after_a_top_out_plays_a_fresh_game() {
     run_ticks(&mut app, 200);
     assert!(!app.world().resource::<OfflineGame>().is_over());
     assert!(!the_match(&app).view().seat(0).lost());
+}
+
+#[test]
+fn offline_setup_then_character_select_then_a_match_against_a_cpu_to_its_result() {
+    let (mut app, _data) = offline(16);
+    set_players(&mut app, 2);
+    choose_characters(&mut app);
+    // The grid slides in: nobody moves before Tick 40 or picks before 80.
+    tap(&mut app, KeyCode::ArrowRight);
+    assert_eq!(select(&app).pickers()[0].cell, 0);
+    select_ticks(&mut app, 81);
+    // You pick Schezo (one right of Arle), then pick Rulue for CPU 1.
+    tap(&mut app, KeyCode::ArrowRight);
+    tap(&mut app, KeyCode::KeyX);
+    assert_eq!(select(&app).choosing(), Some(1));
+    // CPU 1's cursor starts on cell 1 (Schezo); one more to the right.
+    tap(&mut app, KeyCode::ArrowRight);
+    tap(&mut app, KeyCode::KeyX);
+    assert_eq!(select(&app).picks(), Some(vec![19, 17]));
+    let play = find::<SelectPlay>(&mut app);
+    activate(&mut app, play);
+    update_until(&mut app, "the game", |app| {
+        view(app) == Some(OfflineView::Game)
+    });
+    assert_eq!(the_match(&app).view().seat_count(), 2);
+    assert_eq!(app.world().resource::<OfflineGame>().characters(), [19, 17]);
+    // The CPU steers Seat 1 on its own; the player holds Down, so the
+    // pieces stack in the spawn column until the player tops out and the
+    // CPU wins.
+    key(&mut app, KeyCode::ArrowDown, ButtonState::Pressed);
+    update_until(&mut app, "the result", |app| {
+        the_match(app).view().seat(1).won()
+    });
+    assert!(the_match(&app).view().seat(1).turns() >= 3);
+    assert!(the_match(&app).view().seat(0).lost());
+    assert!(app.world().resource::<OfflineGame>().is_over());
+    let strings = ui_strings(&mut app);
+    assert!(
+        strings.iter().any(|s| s.ends_with("game over")),
+        "{strings:?}"
+    );
+}
+
+#[test]
+fn b_undoes_the_last_pick_and_backs_out_when_nothing_is_picked() {
+    let (mut app, _data) = offline(16);
+    set_players(&mut app, 3);
+    choose_characters(&mut app);
+    select_ticks(&mut app, 81);
+    tap(&mut app, KeyCode::KeyX);
+    tap(&mut app, KeyCode::KeyX);
+    assert_eq!(select(&app).choosing(), Some(2));
+    tap(&mut app, KeyCode::KeyZ);
+    assert_eq!(select(&app).choosing(), Some(1), "CPU 1's pick undone");
+    let undo = find::<SelectUndo>(&mut app);
+    activate(&mut app, undo);
+    assert_eq!(select(&app).choosing(), Some(0), "your pick undone");
+    key(&mut app, KeyCode::KeyZ, ButtonState::Pressed);
+    update_until(&mut app, "the setup", |app| {
+        view(app) == Some(OfflineView::Setup)
+    });
+}
+
+/// Where each name banner sits, in arena units (left, bottom).
+fn banners(app: &mut App) -> Vec<(f32, f32)> {
+    use puyovs_client::ui::arena::ArenaRect;
+    let mut q = app.world_mut().query::<(&NameBanner, &ArenaRect, &Node)>();
+    let mut out: Vec<_> = q
+        .iter(app.world())
+        .filter(|(_, _, n)| n.display != Display::None)
+        .map(|(b, r, _)| (b.0, r.0.center().x, r.0.max.y))
+        .collect();
+    out.sort_by_key(|(i, _, _)| *i);
+    out.into_iter().map(|(_, x, y)| (x, y)).collect()
+}
+
+fn portraits_shown(app: &mut App) -> usize {
+    let mut q = app.world_mut().query_filtered::<&Node, With<Portrait>>();
+    q.iter(app.world())
+        .filter(|n| n.display != Display::None)
+        .count()
+}
+
+#[test]
+fn up_to_four_players_get_portraits_and_more_get_a_grid_of_name_banners() {
+    let (mut app, _data) = offline(16);
+    set_players(&mut app, 4);
+    choose_characters(&mut app);
+    select_ticks(&mut app, 170);
+    assert_eq!(portraits_shown(&mut app), 4);
+    // One row along the bottom edge, at half size: centres 80, 240, ...
+    let b = banners(&mut app);
+    assert_eq!(b.len(), 4);
+    for (i, (x, bottom)) in b.iter().enumerate() {
+        assert!((x - (80.0 + 160.0 * i as f32)).abs() < 0.5, "{b:?}");
+        assert!((bottom - 480.0).abs() < 1.0, "{b:?}");
+    }
+    let back = find::<SelectUndo>(&mut app);
+    activate(&mut app, back);
+    update_until(&mut app, "the setup", |app| {
+        view(app) == Some(OfflineView::Setup)
+    });
+
+    set_players(&mut app, 6);
+    choose_characters(&mut app);
+    select_ticks(&mut app, 170);
+    assert_eq!(portraits_shown(&mut app), 0);
+    // 3 columns at scale 2/3, rows 128 × 2/3 apart from the bottom edge.
+    let b = banners(&mut app);
+    assert_eq!(b.len(), 6);
+    for (i, (x, bottom)) in b.iter().enumerate() {
+        let (col, row) = ((i % 3) as f32, (i / 3) as f32);
+        let expected = (
+            640.0 / 6.0 * (2.0 * col + 1.0),
+            480.0 - row * 128.0 * 2.0 / 3.0,
+        );
+        assert!((x - expected.0).abs() < 0.5, "{i}: {b:?}");
+        assert!((bottom - expected.1).abs() < 1.0, "{i}: {b:?}");
+    }
+}
+
+#[test]
+fn slots_without_a_skin_show_a_silhouette_and_the_slot_name() {
+    let (mut app, _data) = offline(16);
+    set_players(&mut app, 2);
+    choose_characters(&mut app);
+    select_ticks(&mut app, 170);
+    // No character skins ship: each portrait is the placeholder silhouette,
+    // and the banners name the slots under the cursors (Arle, Schezo).
+    assert_eq!(portraits_shown(&mut app), 2);
+    let banner_texts: Vec<String> = {
+        let mut q = app.world_mut().query_filtered::<Entity, With<NameBanner>>();
+        let banners: Vec<Entity> = q.iter(app.world()).collect();
+        banners
+            .into_iter()
+            .flat_map(|e| texts_under(&mut app, e))
+            .collect()
+    };
+    assert!(
+        banner_texts.contains(&"Arle".to_string()),
+        "{banner_texts:?}"
+    );
+    assert!(
+        banner_texts.contains(&"Schezo".to_string()),
+        "{banner_texts:?}"
+    );
+    let mut q = app.world_mut().query::<(&CellLabel, &Text)>();
+    let labels: Vec<String> = q.iter(app.world()).map(|(_, t)| t.0.clone()).collect();
+    assert_eq!(labels.len(), 24);
+    assert!(
+        labels.contains(&"Sch".to_string()),
+        "grid cells name their slots: {labels:?}"
+    );
 }

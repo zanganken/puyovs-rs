@@ -16,6 +16,10 @@ use unic_langid::LanguageIdentifier;
 const ENGLISH: &[(&str, &str)] = &[
     ("shell.ftl", include_str!("../assets/i18n/en/shell.ftl")),
     ("offline.ftl", include_str!("../assets/i18n/en/offline.ftl")),
+    (
+        "characters.ftl",
+        include_str!("../assets/i18n/en/characters.ftl"),
+    ),
 ];
 
 /// The loaded UI language.

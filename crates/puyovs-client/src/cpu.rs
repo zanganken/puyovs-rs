@@ -78,7 +78,13 @@ impl Board {
     }
 
     /// `Field::virtualChain`: the chain the puyos at `at` would set off.
-    fn virtual_chain(&self, at: &mut [(i32, i32); 4], n: usize, colors: [u8; 4], clear: i32) -> u32 {
+    fn virtual_chain(
+        &self,
+        at: &mut [(i32, i32); 4],
+        n: usize,
+        colors: [u8; 4],
+        clear: i32,
+    ) -> u32 {
         if at[..n].iter().any(|&(x, y)| !self.is_empty(x, y)) {
             return 0;
         }
@@ -167,7 +173,11 @@ impl Board {
 
     fn drop_all(&mut self) {
         for column in &mut self.cells {
-            let kept: Vec<Cell> = column.iter().copied().filter(|c| *c != Cell::Empty).collect();
+            let kept: Vec<Cell> = column
+                .iter()
+                .copied()
+                .filter(|c| *c != Cell::Empty)
+                .collect();
             for (y, cell) in column.iter_mut().enumerate() {
                 *cell = kept.get(y).copied().unwrap_or(Cell::Empty);
             }
@@ -282,7 +292,12 @@ impl Cpu {
             self.timer = 0;
             self.held = Counters::default();
         }
-        self.steer(piece.cells[0].0, piece.shape, piece.rotation, piece.cells[0].2 as u32);
+        self.steer(
+            piece.cells[0].0,
+            piece.shape,
+            piece.rotation,
+            piece.cells[0].2 as u32,
+        );
         let mut out = Buttons::NONE;
         for (count, button) in [
             (self.held.a, Buttons::A),
@@ -331,7 +346,13 @@ impl Cpu {
     }
 
     /// `AI::findLargest`.
-    fn find_largest(&mut self, board: &Board, shape: PieceShape, colors: (u8, u8), pinch: bool) -> Plan {
+    fn find_largest(
+        &mut self,
+        board: &Board,
+        shape: PieceShape,
+        colors: (u8, u8),
+        pinch: bool,
+    ) -> Plan {
         let (mut color1, color2) = colors;
         let mut best = Plan {
             column: 0,
