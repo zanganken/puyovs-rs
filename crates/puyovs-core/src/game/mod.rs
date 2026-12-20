@@ -588,14 +588,15 @@ impl Match {
                 .sample(held.get(i).copied().unwrap_or_default());
         }
         for i in 0..self.seats.len() {
-            seat::play(
-                &mut self.seats,
+            seat::SeatTick {
+                seats: &mut self.seats,
                 i,
-                &self.rules,
-                &mut self.stop_chaining,
-                self.tick,
-                &mut out,
-            );
+                rules: &self.rules,
+                stop_chaining: &mut self.stop_chaining,
+                tick: self.tick,
+                out: &mut out,
+            }
+            .play();
         }
         seat::age(&mut self.seats);
         self.tick += 1;

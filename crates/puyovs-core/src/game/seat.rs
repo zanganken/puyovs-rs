@@ -5,8 +5,9 @@
 //! The Seat's fields and handlers follow Legacy's `Player` on purpose, so
 //! that Conformance stays traceable to Puyolib line by line (the exception
 //! recorded in ADR 0003, `docs/adr/0003-clean-simulation-with-explicit-quirks.md`).
-//! Handlers that touch other Seats take the whole `&mut [Seat]` and an
-//! index, as Legacy's `Player` reaches into `m_currentGame->m_players`.
+//! Handlers that touch other Seats are methods of [`SeatTick`], which holds
+//! the whole `&mut [Seat]` and the playing Seat's index, as Legacy's
+//! `Player` reaches into `m_currentGame->m_players`.
 
 use std::collections::VecDeque;
 
@@ -1195,182 +1196,196 @@ pub(crate) fn leave(seats: &mut [Seat], seat: usize, out: &mut TickOutput) {
     }
 }
 
-/// Legacy Rule `phase-tick-order`: `Player::play`. Every handler whose
-/// Phase is current runs, in Legacy's code order, so a Phase ended by an
-/// earlier handler can run its own handler in the same Tick, while one
-/// whose handler comes earlier in the order waits for the next Tick.
-pub(crate) fn play(
-    seats: &mut [Seat],
-    i: usize,
-    rules: &Rules,
-    stop_chaining: &mut bool,
-    tick: u32,
-    out: &mut TickOutput,
-) {
-    let n = seats.len();
-    let s = &mut seats[i];
-    // `processMessage`: a head `fo` is taken whatever the Phase.
-    if s.remote() && matches!(s.head(), Some(Head::FeverOffset)) {
-        s.latency.offset();
-        s.pop();
-        on_offset(seats, i, rules);
-    }
-    let s = &mut seats[i];
-    // `playLightEffect`, then `playFever`: the gauge catches up, and fever
-    // time runs out while the Seat plays on and no stall holds the Match.
-    s.gauge.update();
-    if s.fever_mode {
-        if s.gauge.seconds > 0
-            && !s.gauge.endless
-            && s.lose_win == LoseWin::Playing
-            && !*stop_chaining
-        {
-            s.gauge.seconds -= 1;
+/// One Seat's go within a Tick, `Player::play` and the handlers it calls:
+/// every Seat, as `Player` reaches into `m_currentGame->m_players`, the
+/// index of the Seat playing, and what the Match shares for the Tick.
+pub(super) struct SeatTick<'a> {
+    pub(super) seats: &'a mut [Seat],
+    /// The Seat playing.
+    pub(super) i: usize,
+    pub(super) rules: &'a Rules,
+    /// `Game::m_stopChaining`: the confirm stall holds every Seat's garbage
+    /// animation.
+    pub(super) stop_chaining: &'a mut bool,
+    pub(super) tick: u32,
+    pub(super) out: &'a mut TickOutput,
+}
+
+impl SeatTick<'_> {
+    /// Legacy Rule `phase-tick-order`: `Player::play`. Every handler whose
+    /// Phase is current runs, in Legacy's code order, so a Phase ended by an
+    /// earlier handler can run its own handler in the same Tick, while one
+    /// whose handler comes earlier in the order waits for the next Tick.
+    pub(super) fn play(mut self) {
+        let (i, rules) = (self.i, self.rules);
+        let n = self.seats.len();
+        let s = &mut self.seats[i];
+        // `processMessage`: a head `fo` is taken whatever the Phase.
+        if s.remote() && matches!(s.head(), Some(Head::FeverOffset)) {
+            s.latency.offset();
+            s.pop();
+            self.on_offset();
         }
+        let s = &mut self.seats[i];
+        // `playLightEffect`, then `playFever`: the gauge catches up, and fever
+        // time runs out while the Seat plays on and no stall holds the Match.
         s.gauge.update();
-    }
-    if !matches!(s.phase, Phase::PickColors | Phase::Idle) {
-        s.margin_timer += 1;
-    }
-    if s.phase == Phase::GetReady {
-        s.get_ready(rules);
-    }
-    if s.phase == Phase::Prepare {
-        s.prepare(rules);
-    }
-    s.move_piece(i, rules, n, tick, out);
-    if s.phase == Phase::Move {
-        s.has_moved = true;
-    }
-    if s.phase == Phase::CreatePuyo {
-        create_puyo(seats, i, rules, out);
-        let s = &mut seats[i];
-        s.chain = 0;
-        s.predicted_chain = 0;
-        if rules.margin_time >= 0 {
-            s.target_point = rules.target_at(s.margin_timer);
+        if s.fever_mode {
+            if s.gauge.seconds > 0
+                && !s.gauge.endless
+                && s.lose_win == LoseWin::Playing
+                && !*self.stop_chaining
+            {
+                s.gauge.seconds -= 1;
+            }
+            s.gauge.update();
         }
-    }
-    let s = &mut seats[i];
-    if s.phase == Phase::DropPuyo {
-        s.field.drop_puyos();
-        s.end_phase(rules);
-    }
-    s.field.fall(rules.delayed_fall);
-    s.field.bounce(s.bounce_end, rules.bounce_speed);
-    if matches!(s.phase, Phase::FallPuyo | Phase::FallGarbage) && s.field.is_settled() {
-        s.end_phase(rules);
-    }
-    if s.phase == Phase::SearchChain {
-        s.search_chain(i, rules, out);
-    }
-    if s.phase == Phase::DestroyPuyo {
-        s.destroy_puyos(n, rules);
-    }
-    if seats[i].phase == Phase::Garbage && !*stop_chaining {
-        garbage_phase(seats, i, rules, out);
-    }
-    if seats[i].attack_state == AttackState::CounterAttack {
-        counter_garbage(seats, i, rules, out);
-    }
-    if seats[i].phase == Phase::CheckAllClear {
-        check_winner(seats, i);
-        let s = &mut seats[i];
-        if s.field.count() == 0 {
-            s.all_clear = true;
-            out.events.push(Event::AllClear { seat: i });
+        if !matches!(s.phase, Phase::PickColors | Phase::Idle) {
+            s.margin_timer += 1;
         }
-        s.end_phase(rules);
-    }
-    if seats[i].phase == Phase::DropGarbage {
-        drop_garbage_local(seats, i, rules, out);
-    }
-    if seats[i].phase == Phase::CheckLoser {
-        seats[i].check_loser(i, rules, true, out);
-    }
-    if seats[i].phase == Phase::WaitGarbage {
-        wait_garbage(seats, i, rules, out);
-    }
-    if seats[i].phase == Phase::WaitConfirmGarbage {
-        confirm_garbage(seats, i, rules, stop_chaining);
-    }
-    if seats[i].phase == Phase::CheckFever {
-        seats[i].check_fever(i, rules, out);
-    }
-    if seats[i].phase == Phase::PrepareFever {
-        seats[i].start_fever(rules);
-    }
-    if seats[i].phase == Phase::DropFever {
-        seats[i].drop_fever_chain(rules);
-    }
-    if seats[i].phase == Phase::CheckEndFever {
-        seats[i].check_end_fever(i, rules, out);
-    }
-    if seats[i].phase == Phase::EndFever {
-        end_fever(seats, i, rules, out);
-    }
-    if seats[i].phase == Phase::CheckEndFeverOnline {
-        seats[i].check_end_fever_online(i, rules, out);
-    }
-    if seats[i].phase == Phase::LoseDrop {
-        lose_game(seats, i);
-    }
-    if seats[i].phase == Phase::WaitLose {
-        wait_lose(seats, i, out);
-    }
-    let s = &mut seats[i];
-    if s.lose_win == LoseWin::Win {
-        s.phase = Phase::Idle;
+        if s.phase == Phase::GetReady {
+            s.get_ready(rules);
+        }
+        if s.phase == Phase::Prepare {
+            s.prepare(rules);
+        }
+        s.move_piece(i, rules, n, self.tick, self.out);
+        if s.phase == Phase::Move {
+            s.has_moved = true;
+        }
+        if s.phase == Phase::CreatePuyo {
+            self.create_puyo();
+            let s = &mut self.seats[i];
+            s.chain = 0;
+            s.predicted_chain = 0;
+            if rules.margin_time >= 0 {
+                s.target_point = rules.target_at(s.margin_timer);
+            }
+        }
+        let s = &mut self.seats[i];
+        if s.phase == Phase::DropPuyo {
+            s.field.drop_puyos();
+            s.end_phase(rules);
+        }
+        s.field.fall(rules.delayed_fall);
+        s.field.bounce(s.bounce_end, rules.bounce_speed);
+        if matches!(s.phase, Phase::FallPuyo | Phase::FallGarbage) && s.field.is_settled() {
+            s.end_phase(rules);
+        }
+        if s.phase == Phase::SearchChain {
+            s.search_chain(i, rules, self.out);
+        }
+        if s.phase == Phase::DestroyPuyo {
+            s.destroy_puyos(n, rules);
+        }
+        if self.seats[i].phase == Phase::Garbage && !*self.stop_chaining {
+            self.garbage_phase();
+        }
+        if self.seats[i].attack_state == AttackState::CounterAttack {
+            self.counter_garbage();
+        }
+        if self.seats[i].phase == Phase::CheckAllClear {
+            check_winner(self.seats, i);
+            let s = &mut self.seats[i];
+            if s.field.count() == 0 {
+                s.all_clear = true;
+                self.out.events.push(Event::AllClear { seat: i });
+            }
+            s.end_phase(rules);
+        }
+        if self.seats[i].phase == Phase::DropGarbage {
+            self.drop_garbage_local();
+        }
+        if self.seats[i].phase == Phase::CheckLoser {
+            self.seats[i].check_loser(i, rules, true, self.out);
+        }
+        if self.seats[i].phase == Phase::WaitGarbage {
+            self.wait_garbage();
+        }
+        if self.seats[i].phase == Phase::WaitConfirmGarbage {
+            self.confirm_garbage();
+        }
+        if self.seats[i].phase == Phase::CheckFever {
+            self.seats[i].check_fever(i, rules, self.out);
+        }
+        if self.seats[i].phase == Phase::PrepareFever {
+            self.seats[i].start_fever(rules);
+        }
+        if self.seats[i].phase == Phase::DropFever {
+            self.seats[i].drop_fever_chain(rules);
+        }
+        if self.seats[i].phase == Phase::CheckEndFever {
+            self.seats[i].check_end_fever(i, rules, self.out);
+        }
+        if self.seats[i].phase == Phase::EndFever {
+            self.end_fever();
+        }
+        if self.seats[i].phase == Phase::CheckEndFeverOnline {
+            self.seats[i].check_end_fever_online(i, rules, self.out);
+        }
+        if self.seats[i].phase == Phase::LoseDrop {
+            self.lose_game();
+        }
+        if self.seats[i].phase == Phase::WaitLose {
+            self.wait_lose();
+        }
+        let s = &mut self.seats[i];
+        if s.lose_win == LoseWin::Win {
+            s.phase = Phase::Idle;
+        }
     }
 }
 
-/// `Field::createPuyo`. A Local Seat sends its `p` once the rotation
-/// animation has finished; a Remote Seat takes the `p` at the head of its
-/// queue. Either way the piece goes on the field.
-///
-/// Legacy Rule `forgive-garbage`: a Seat that places a piece outside fever
-/// with no garbage due is forgiven the turn's drop, so garbage that comes
-/// due during its chain waits for its next turn.
-fn create_puyo(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
-    let active = seats.iter().filter(|s| s.playing()).count() as i32;
-    let s = &mut seats[i];
-    if !s.create_puyo {
-        return;
-    }
-    let cells = if s.placed_by_message() {
-        let Some(Head::Place(scanned)) = s.head() else {
+impl SeatTick<'_> {
+    /// `Field::createPuyo`. A Local Seat sends its `p` once the rotation
+    /// animation has finished; a Remote Seat takes the `p` at the head of its
+    /// queue. Either way the piece goes on the field.
+    ///
+    /// Legacy Rule `forgive-garbage`: a Seat that places a piece outside fever
+    /// with no garbage due is forgiven the turn's drop, so garbage that comes
+    /// due during its chain waits for its next turn.
+    fn create_puyo(&mut self) {
+        let (i, rules) = (self.i, self.rules);
+        let active = self.seats.iter().filter(|s| s.playing()).count() as i32;
+        let s = &mut self.seats[i];
+        if !s.create_puyo {
             return;
+        }
+        let cells = if s.placed_by_message() {
+            let Some(Head::Place(scanned)) = s.head() else {
+                return;
+            };
+            s.divider = active.max(2);
+            s.award_bonus_eq(rules);
+            let index = s.pop().expect("head");
+            receive_placement(s, i, index, &scanned, self.out)
+        } else {
+            if s.piece.rotate_counter != 0 || s.piece.flip_counter != 0 {
+                return;
+            }
+            s.divider = active.max(2);
+            s.award_bonus_eq(rules);
+            self.out.send(i, GameMessage::Place(s.placement()));
+            s.piece
+                .cells()
+                .into_iter()
+                .map(|(x, y, c)| (x, y, Some(c)))
+                .collect()
         };
-        s.divider = active.max(2);
-        s.award_bonus_eq(rules);
-        let index = s.pop().expect("head");
-        receive_placement(s, i, index, &scanned, out)
-    } else {
-        if s.piece.rotate_counter != 0 || s.piece.flip_counter != 0 {
-            return;
+        for (x, y, color) in cells {
+            if let Some(color) = color {
+                s.field.add(x, y, PuyoKind::Color(color));
+            }
         }
-        s.divider = active.max(2);
-        s.award_bonus_eq(rules);
-        out.send(i, GameMessage::Place(s.placement()));
-        s.piece
-            .cells()
-            .into_iter()
-            .map(|(x, y, c)| (x, y, Some(c)))
-            .collect()
-    };
-    for (x, y, color) in cells {
-        if let Some(color) = color {
-            s.field.add(x, y, PuyoKind::Color(color));
+        // Garbage due falls on this turn, except outside fever with none due.
+        if !s.fever_mode && s.due() <= 0 {
+            s.forgive_garbage = true;
         }
+        if s.remote() {
+            s.latency.placed();
+        }
+        s.end_phase(rules);
     }
-    // Garbage due falls on this turn, except outside fever with none due.
-    if !s.fever_mode && s.due() <= 0 {
-        s.forgive_garbage = true;
-    }
-    if s.remote() {
-        s.latency.placed();
-    }
-    s.end_phase(rules);
 }
 
 impl Seat {
@@ -1510,62 +1525,66 @@ fn receive_placement(
     cells
 }
 
-/// `Player::startGarbage`: on a link's first garbage Tick, decide whether
-/// it attacks, offsets, or offsets and counters, from the Seat's own garbage
-/// plus every other Seat's attack still in flight (DEF). A chain's first
-/// link picks, for every other Seat, the tray its attacks land in: the one
-/// that Seat has in play.
-fn start_garbage(seats: &mut [Seat], i: usize, out: &mut TickOutput) {
-    seats[i].garbage_timer = 0;
-    let total_eq: i32 = seats
-        .iter()
-        .enumerate()
-        .filter(|(j, _)| *j != i)
-        .map(|(_, s)| s.attack_sum())
-        .sum();
-    if seats[i].chain == 1 {
-        let trays: Vec<Tray> = seats.iter().map(|s| s.active_tray).collect();
-        seats[i].targets = trays;
-    }
-    let s = &mut seats[i];
-    let def = s.garbage_sum() + total_eq;
-    if def <= 0 && s.eq > 0 {
-        s.attack_state = AttackState::Attack;
-        for j in 0..seats.len() {
-            if j == i {
-                continue;
-            }
-            let s = &mut seats[i];
-            let due = s.trays[0].gq + s.trays[1].gq;
-            if due < 0 {
-                s.eq -= due;
-                s.trays[0].gq = 0;
-                s.trays[1].gq = 0;
-            }
-            let tray = s.target(j);
-            add_attacker(&mut seats[j].trays[tray as usize], i);
+impl SeatTick<'_> {
+    /// `Player::startGarbage`: on a link's first garbage Tick, decide whether
+    /// it attacks, offsets, or offsets and counters, from the Seat's own garbage
+    /// plus every other Seat's attack still in flight (DEF). A chain's first
+    /// link picks, for every other Seat, the tray its attacks land in: the one
+    /// that Seat has in play.
+    fn start_garbage(&mut self) {
+        let i = self.i;
+        let seats = &mut *self.seats;
+        seats[i].garbage_timer = 0;
+        let total_eq: i32 = seats
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, s)| s.attack_sum())
+            .sum();
+        if seats[i].chain == 1 {
+            let trays: Vec<Tray> = seats.iter().map(|s| s.active_tray).collect();
+            seats[i].targets = trays;
         }
-        let s = &seats[i];
-        out.events.push(Event::AttackSent {
-            seat: i,
-            chain: s.chain,
-            amount: s.eq,
-        });
-    } else if def > 0 {
-        if def - s.eq >= 0 {
-            s.attack_state = AttackState::Defend;
+        let s = &mut seats[i];
+        let def = s.garbage_sum() + total_eq;
+        if def <= 0 && s.eq > 0 {
+            s.attack_state = AttackState::Attack;
             for j in 0..seats.len() {
-                if j != i {
-                    let tray = seats[i].target(j);
-                    remove_attacker(&mut seats[j], tray, i);
-                    check_any_attacker(seats, j, tray);
+                if j == i {
+                    continue;
                 }
+                let s = &mut seats[i];
+                let due = s.trays[0].gq + s.trays[1].gq;
+                if due < 0 {
+                    s.eq -= due;
+                    s.trays[0].gq = 0;
+                    s.trays[1].gq = 0;
+                }
+                let tray = s.target(j);
+                add_attacker(&mut seats[j].trays[tray as usize], i);
+            }
+            let s = &seats[i];
+            self.out.events.push(Event::AttackSent {
+                seat: i,
+                chain: s.chain,
+                amount: s.eq,
+            });
+        } else if def > 0 {
+            if def - s.eq >= 0 {
+                s.attack_state = AttackState::Defend;
+                for j in 0..seats.len() {
+                    if j != i {
+                        let tray = seats[i].target(j);
+                        remove_attacker(&mut seats[j], tray, i);
+                        check_any_attacker(seats, j, tray);
+                    }
+                }
+            } else {
+                s.attack_state = AttackState::CounterDefend;
             }
         } else {
-            s.attack_state = AttackState::CounterDefend;
+            s.attack_state = AttackState::None;
         }
-    } else {
-        s.attack_state = AttackState::None;
     }
 }
 
@@ -1615,57 +1634,67 @@ fn check_any_attacker(seats: &mut [Seat], j: usize, tray: Tray) {
     }
 }
 
-/// `onOffset`, when a Seat's defence takes garbage off its tray. Tsu
-/// takes back the turn's forgiveness. Legacy Rule `fever-offset`: in the
-/// Fever Rule Sets the Seat is forgiven its garbage this turn and earns a
-/// point of fever gauge; in Fever its last attacker, out of fever, also
-/// gets a second more fever time (up to 30).
-fn on_offset(seats: &mut [Seat], i: usize, rules: &Rules) {
-    let s = &mut seats[i];
-    if !rules.offset_fills_gauge {
-        s.forgive_garbage = false;
-        return;
-    }
-    s.forgive_garbage = true;
-    s.gauge.add_count();
-    if rules.offset_rewards_attacker
-        && let Some(a) = s.last_attacker
-        && !seats[a].fever_mode
-        && seats[a].gauge.below_max()
-    {
-        seats[a].gauge.add_time(60);
-    }
-}
-
-/// `Player::garbagePhase`: the garbage animation of a link, 21 Ticks (11
-/// in fever). Skipped entirely while the confirm stall holds.
-fn garbage_phase(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
-    if seats[i].garbage_timer == 0 {
-        seats[i].has_moved = false;
-        start_garbage(seats, i, out);
-    }
-    seats[i].garbage_timer += seats[i].garbage_speed;
-    if seats[i].garbage_timer > seats[i].garbage_end {
-        end_garbage(seats, i, rules, out);
-        let s = &mut seats[i];
-        s.garbage_timer = 0;
-        s.end_phase(rules);
+impl SeatTick<'_> {
+    /// `onOffset`, when a Seat's defence takes garbage off its tray. Tsu
+    /// takes back the turn's forgiveness. Legacy Rule `fever-offset`: in the
+    /// Fever Rule Sets the Seat is forgiven its garbage this turn and earns a
+    /// point of fever gauge; in Fever its last attacker, out of fever, also
+    /// gets a second more fever time (up to 30).
+    fn on_offset(&mut self) {
+        let (seats, rules) = (&mut *self.seats, self.rules);
+        let s = &mut seats[self.i];
+        if !rules.offset_fills_gauge {
+            s.forgive_garbage = false;
+            return;
+        }
+        s.forgive_garbage = true;
+        s.gauge.add_count();
+        if rules.offset_rewards_attacker
+            && let Some(a) = s.last_attacker
+            && !seats[a].fever_mode
+            && seats[a].gauge.below_max()
+        {
+            seats[a].gauge.add_time(60);
+        }
     }
 }
 
-/// `Player::counterGarbage`: a counter-attack's own animation, which runs
-/// whatever the Phase, after the GARBAGE Phase's handler.
-///
-/// Legacy Rule `counter-attack-timing`: the counter takes its first step
-/// in the Tick its link's GARBAGE Phase ends, so it lands on the other
-/// Seats 20 Ticks later (10 in fever), not 21. That Tick is the only one it
-/// shares with a GARBAGE Phase: the next link pops 24 Ticks (10 in fever)
-/// after a fall, so the counter has always landed by then.
-fn counter_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
-    seats[i].garbage_timer += seats[i].garbage_speed;
-    if seats[i].garbage_timer > seats[i].garbage_end {
-        end_garbage(seats, i, rules, out);
-        seats[i].garbage_timer = 0;
+impl SeatTick<'_> {
+    /// `Player::garbagePhase`: the garbage animation of a link, 21 Ticks (11
+    /// in fever). Skipped entirely while the confirm stall holds.
+    fn garbage_phase(&mut self) {
+        let i = self.i;
+        if self.seats[i].garbage_timer == 0 {
+            self.seats[i].has_moved = false;
+            self.start_garbage();
+        }
+        let s = &mut self.seats[i];
+        s.garbage_timer += s.garbage_speed;
+        if s.garbage_timer > s.garbage_end {
+            self.end_garbage();
+            let s = &mut self.seats[i];
+            s.garbage_timer = 0;
+            s.end_phase(self.rules);
+        }
+    }
+}
+
+impl SeatTick<'_> {
+    /// `Player::counterGarbage`: a counter-attack's own animation, which runs
+    /// whatever the Phase, after the GARBAGE Phase's handler.
+    ///
+    /// Legacy Rule `counter-attack-timing`: the counter takes its first step
+    /// in the Tick its link's GARBAGE Phase ends, so it lands on the other
+    /// Seats 20 Ticks later (10 in fever), not 21. That Tick is the only one it
+    /// shares with a GARBAGE Phase: the next link pops 24 Ticks (10 in fever)
+    /// after a fall, so the counter has always landed by then.
+    fn counter_garbage(&mut self) {
+        let s = &mut self.seats[self.i];
+        s.garbage_timer += s.garbage_speed;
+        if s.garbage_timer > s.garbage_end {
+            self.end_garbage();
+            self.seats[self.i].garbage_timer = 0;
+        }
     }
 }
 
@@ -1695,186 +1724,201 @@ impl Seat {
     }
 }
 
-/// `Player::endGarbage`: the attack lands in every other Seat's garbage in
-/// flight, or the defence takes the attack off the Seat's own garbage and
-/// may turn into a counter-attack.
-fn end_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
-    let s = &mut seats[i];
-    if matches!(
-        s.attack_state,
-        AttackState::Attack | AttackState::CounterAttack
-    ) && s.garbage_sum() > 0
-        && (s.trays[0].gq > 0 || s.trays[1].gq > 0)
-    {
-        // Garbage arrived during the attack after all: defend first.
-        s.defend();
-        if s.garbage_sum() >= 0 {
-            s.eq = 0;
-            s.attack_state = AttackState::None;
-        } else {
-            s.eq = -s.garbage_sum();
-            s.clear_trays();
-        }
-    }
-
-    if matches!(
-        seats[i].attack_state,
-        AttackState::Attack | AttackState::CounterAttack
-    ) {
-        let s = &seats[i];
-        let (eq, finished) = (
-            s.eq,
-            s.chain == s.predicted_chain
-                || (s.attack_state == AttackState::CounterAttack && s.has_moved),
-        );
-        for j in 0..seats.len() {
-            if j == i {
-                continue;
-            }
-            let tray = seats[i].target(j);
-            seats[j].trays[tray as usize].cq += eq;
-            if finished {
-                remove_attacker(&mut seats[j], tray, i);
-                check_any_attacker(seats, j, tray);
+impl SeatTick<'_> {
+    /// `Player::endGarbage`: the attack lands in every other Seat's garbage in
+    /// flight, or the defence takes the attack off the Seat's own garbage and
+    /// may turn into a counter-attack.
+    fn end_garbage(&mut self) {
+        let (i, rules) = (self.i, self.rules);
+        let s = &mut self.seats[i];
+        if matches!(
+            s.attack_state,
+            AttackState::Attack | AttackState::CounterAttack
+        ) && s.garbage_sum() > 0
+            && (s.trays[0].gq > 0 || s.trays[1].gq > 0)
+        {
+            // Garbage arrived during the attack after all: defend first.
+            s.defend();
+            if s.garbage_sum() >= 0 {
+                s.eq = 0;
+                s.attack_state = AttackState::None;
+            } else {
+                s.eq = -s.garbage_sum();
+                s.clear_trays();
             }
         }
-        // `onAttack`: in Fever 15th a Seat out of fever earns a second of
-        // fever time (up to 30) with every attack.
-        let s = &mut seats[i];
-        if rules.attack_adds_fever_time && !s.fever_mode && s.gauge.below_max() {
-            s.gauge.add_time(60);
-        }
-        s.attack_state = AttackState::None;
-    }
 
-    let s = &mut seats[i];
-    if matches!(
-        s.attack_state,
-        AttackState::Defend | AttackState::CounterDefend
-    ) {
-        s.defend();
-        s.attack_state = AttackState::CounterDefend;
-        if !s.remote() {
-            on_offset(seats, i, rules);
-            // `fo` for the peers.
-            out.send(i, GameMessage::FeverOffset);
-        }
-    }
-
-    if seats[i].attack_state == AttackState::CounterDefend {
-        let total_eq: i32 = seats
-            .iter()
-            .enumerate()
-            .filter(|(j, _)| *j != i)
-            .map(|(_, s)| s.attack_sum())
-            .sum();
-        let s = &mut seats[i];
-        if s.garbage_sum() + total_eq >= 0 {
-            s.attack_state = AttackState::None;
-        } else {
-            s.attack_state = AttackState::CounterAttack;
+        if matches!(
+            self.seats[i].attack_state,
+            AttackState::Attack | AttackState::CounterAttack
+        ) {
+            let seats = &mut *self.seats;
+            let s = &seats[i];
+            let (eq, finished) = (
+                s.eq,
+                s.chain == s.predicted_chain
+                    || (s.attack_state == AttackState::CounterAttack && s.has_moved),
+            );
             for j in 0..seats.len() {
                 if j == i {
                     continue;
                 }
-                let s = &mut seats[i];
-                if s.garbage_sum() < 0 {
-                    s.eq = -s.garbage_sum();
-                    s.clear_trays();
+                let tray = seats[i].target(j);
+                seats[j].trays[tray as usize].cq += eq;
+                if finished {
+                    remove_attacker(&mut seats[j], tray, i);
+                    check_any_attacker(seats, j, tray);
                 }
-                let tray = s.target(j);
-                add_attacker(&mut seats[j].trays[tray as usize], i);
+            }
+            // `onAttack`: in Fever 15th a Seat out of fever earns a second of
+            // fever time (up to 30) with every attack.
+            let s = &mut seats[i];
+            if rules.attack_adds_fever_time && !s.fever_mode && s.gauge.below_max() {
+                s.gauge.add_time(60);
+            }
+            s.attack_state = AttackState::None;
+        }
+
+        let s = &mut self.seats[i];
+        if matches!(
+            s.attack_state,
+            AttackState::Defend | AttackState::CounterDefend
+        ) {
+            s.defend();
+            s.attack_state = AttackState::CounterDefend;
+            if !s.remote() {
+                self.on_offset();
+                // `fo` for the peers.
+                self.out.send(i, GameMessage::FeverOffset);
             }
         }
-    }
 
-    let s = &mut seats[i];
-    if s.attack_state != AttackState::CounterAttack {
-        s.eq = 0;
-    }
-}
+        let seats = &mut *self.seats;
+        if seats[i].attack_state == AttackState::CounterDefend {
+            let total_eq: i32 = seats
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(_, s)| s.attack_sum())
+                .sum();
+            let s = &mut seats[i];
+            if s.garbage_sum() + total_eq >= 0 {
+                s.attack_state = AttackState::None;
+            } else {
+                s.attack_state = AttackState::CounterAttack;
+                for j in 0..seats.len() {
+                    if j == i {
+                        continue;
+                    }
+                    let s = &mut seats[i];
+                    if s.garbage_sum() < 0 {
+                        s.eq = -s.garbage_sum();
+                        s.clear_trays();
+                    }
+                    let tray = s.target(j);
+                    add_attacker(&mut seats[j].trays[tray as usize], i);
+                }
+            }
+        }
 
-/// `Field::dropGarbage` for a Local Seat: the garbage due falls unless the
-/// Seat is forgiven this turn, and the peers hear `g` or `n`. Each Remote
-/// Seat still playing must then confirm the drop with `d`.
-fn drop_garbage_local(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
-    let s = &mut seats[i];
-    let due = s.due();
-    if due > 0 && !s.forgive_garbage {
-        let dropped = s.drop_garbage(i, rules, due, out);
-        out.send(i, GameMessage::Garbage { amount: dropped });
-    } else {
-        out.send(i, GameMessage::NoGarbage);
-    }
-    s.forgive_garbage = false;
-    s.end_phase(rules);
-    for (j, other) in seats.iter_mut().enumerate() {
-        if j != i && other.active && other.remote() {
-            other.wait_for_confirm += 1;
-            other.latency.sent();
+        let s = &mut seats[i];
+        if s.attack_state != AttackState::CounterAttack {
+            s.eq = 0;
         }
     }
 }
 
-/// `Player::waitGarbage`: a Remote Seat drops what its `g` says (`n` drops
-/// nothing), answers `d`, and moves on.
-fn wait_garbage(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
-    let s = &mut seats[i];
-    let computed = s.latency.expected_drop(s.due(), s.forgive_garbage, 0);
-    let mut receive = false;
-    let check = |s: &mut Seat, received: GameMessage, out: &mut TickOutput| {
-        let index = s.pop().expect("head");
-        if received != computed && !s.catching_up() {
-            let round_trip_margin = s.latency.margin(s.due(), s.forgive_garbage, &received);
-            out.diagnose(
-                i,
-                Some(index),
-                Problem::Desync {
-                    received,
-                    computed: computed.clone(),
-                    round_trip_margin,
-                },
-            );
+impl SeatTick<'_> {
+    /// `Field::dropGarbage` for a Local Seat: the garbage due falls unless the
+    /// Seat is forgiven this turn, and the peers hear `g` or `n`. Each Remote
+    /// Seat still playing must then confirm the drop with `d`.
+    fn drop_garbage_local(&mut self) {
+        let (i, rules, out) = (self.i, self.rules, &mut *self.out);
+        let s = &mut self.seats[i];
+        let due = s.due();
+        if due > 0 && !s.forgive_garbage {
+            let dropped = s.drop_garbage(i, rules, due, out);
+            out.send(i, GameMessage::Garbage { amount: dropped });
+        } else {
+            out.send(i, GameMessage::NoGarbage);
         }
-    };
-    if let Some(Head::NoGarbage) = s.head() {
-        check(s, GameMessage::NoGarbage, out);
-        receive = true;
-    }
-    if let Some(Head::Garbage(amount)) = s.head() {
-        check(s, GameMessage::Garbage { amount }, out);
-        if amount > 0 {
-            s.drop_garbage(i, rules, amount, out);
-        }
-        receive = true;
-    }
-    if receive {
-        s.unknown.garbage = false;
         s.forgive_garbage = false;
-        s.latency.offset();
-        out.send(i, GameMessage::Ack);
         s.end_phase(rules);
-        if spectating_two(seats) {
-            for (j, other) in seats.iter_mut().enumerate() {
-                if j != i && other.active {
-                    other.latency.sent();
+        for (j, other) in self.seats.iter_mut().enumerate() {
+            if j != i && other.active && other.remote() {
+                other.wait_for_confirm += 1;
+                other.latency.sent();
+            }
+        }
+    }
+}
+
+impl SeatTick<'_> {
+    /// `Player::waitGarbage`: a Remote Seat drops what its `g` says (`n` drops
+    /// nothing), answers `d`, and moves on.
+    fn wait_garbage(&mut self) {
+        let (i, rules, out) = (self.i, self.rules, &mut *self.out);
+        let s = &mut self.seats[i];
+        let computed = s.latency.expected_drop(s.due(), s.forgive_garbage, 0);
+        let mut receive = false;
+        let check = |s: &mut Seat, received: GameMessage, out: &mut TickOutput| {
+            let index = s.pop().expect("head");
+            if received != computed && !s.catching_up() {
+                let round_trip_margin = s.latency.margin(s.due(), s.forgive_garbage, &received);
+                out.diagnose(
+                    i,
+                    Some(index),
+                    Problem::Desync {
+                        received,
+                        computed: computed.clone(),
+                        round_trip_margin,
+                    },
+                );
+            }
+        };
+        if let Some(Head::NoGarbage) = s.head() {
+            check(s, GameMessage::NoGarbage, out);
+            receive = true;
+        }
+        if let Some(Head::Garbage(amount)) = s.head() {
+            check(s, GameMessage::Garbage { amount }, out);
+            if amount > 0 {
+                s.drop_garbage(i, rules, amount, out);
+            }
+            receive = true;
+        }
+        if receive {
+            s.unknown.garbage = false;
+            s.forgive_garbage = false;
+            s.latency.offset();
+            out.send(i, GameMessage::Ack);
+            s.end_phase(rules);
+            if spectating_two(self.seats) {
+                for (j, other) in self.seats.iter_mut().enumerate() {
+                    if j != i && other.active {
+                        other.latency.sent();
+                    }
                 }
             }
         }
     }
 }
 
-/// Legacy Rule `three-turn-confirm-stall`: a Local Seat ends its turn only
-/// while no Remote Seat is more than three drops behind. Until then every
-/// Seat's garbage animation stands still (`Game::m_stopChaining`).
-fn confirm_garbage(seats: &mut [Seat], i: usize, rules: &Rules, stop_chaining: &mut bool) {
-    let behind = seats
-        .iter()
-        .enumerate()
-        .any(|(j, s)| j != i && s.wait_for_confirm > MAX_UNCONFIRMED);
-    *stop_chaining = behind;
-    if !behind {
-        seats[i].end_phase(rules);
+impl SeatTick<'_> {
+    /// Legacy Rule `three-turn-confirm-stall`: a Local Seat ends its turn only
+    /// while no Remote Seat is more than three drops behind. Until then every
+    /// Seat's garbage animation stands still (`Game::m_stopChaining`).
+    fn confirm_garbage(&mut self) {
+        let i = self.i;
+        let behind = self
+            .seats
+            .iter()
+            .enumerate()
+            .any(|(j, s)| j != i && s.wait_for_confirm > MAX_UNCONFIRMED);
+        *self.stop_chaining = behind;
+        if !behind {
+            self.seats[i].end_phase(self.rules);
+        }
     }
 }
 
@@ -1899,23 +1943,26 @@ impl Seat {
     }
 }
 
-/// `Player::waitLose`: one message a Tick is thrown away until `l` comes,
-/// which is answered with `o` to that peer alone.
-fn wait_lose(seats: &mut [Seat], i: usize, out: &mut TickOutput) {
-    let s = &mut seats[i];
-    let Some(head) = s.head() else {
-        return;
-    };
-    let index = s.pop().expect("head");
-    if let Head::Lose = head {
-        s.set_lose(i, out);
-        out.messages.push(Outbound {
-            seat: i,
-            to: Recipient::Peer(i),
-            message: GameMessage::LoseAck,
-        });
-    } else {
-        out.diagnose(i, Some(index), Problem::Discarded);
+impl SeatTick<'_> {
+    /// `Player::waitLose`: one message a Tick is thrown away until `l` comes,
+    /// which is answered with `o` to that peer alone.
+    fn wait_lose(&mut self) {
+        let (i, out) = (self.i, &mut *self.out);
+        let s = &mut self.seats[i];
+        let Some(head) = s.head() else {
+            return;
+        };
+        let index = s.pop().expect("head");
+        if let Head::Lose = head {
+            s.set_lose(i, out);
+            out.messages.push(Outbound {
+                seat: i,
+                to: Recipient::Peer(i),
+                message: GameMessage::LoseAck,
+            });
+        } else {
+            out.diagnose(i, Some(index), Problem::Discarded);
+        }
     }
 }
 
@@ -1932,30 +1979,33 @@ fn chaining(phase: Phase) -> bool {
     )
 }
 
-/// `Player::loseGame`: the others check whether they won, and a Local
-/// Seat's loss becomes final once every other active Seat confirmed it.
-fn lose_game(seats: &mut [Seat], i: usize) {
-    let others_check = |seats: &mut [Seat]| {
-        for j in 0..seats.len() {
-            if j != i && !chaining(seats[j].phase) {
-                check_winner(seats, j);
+impl SeatTick<'_> {
+    /// `Player::loseGame`: the others check whether they won, and a Local
+    /// Seat's loss becomes final once every other active Seat confirmed it.
+    fn lose_game(&mut self) {
+        let (seats, i) = (&mut *self.seats, self.i);
+        let others_check = |seats: &mut [Seat]| {
+            for j in 0..seats.len() {
+                if j != i && !chaining(seats[j].phase) {
+                    check_winner(seats, j);
+                }
             }
-        }
-    };
-    if seats[i].lose_win_timer == 0 {
-        others_check(seats);
-    }
-    seats[i].lose_win_timer += 1;
-    if seats[i].lose_win == LoseWin::LoseWait {
-        let active = seats.iter().filter(|s| s.active).count();
-        let confirmed = seats
-            .iter()
-            .enumerate()
-            .filter(|(j, s)| *j != i && s.active && s.lose_confirm)
-            .count();
-        if confirmed + 1 == active {
-            seats[i].lose_win = LoseWin::Lost;
+        };
+        if seats[i].lose_win_timer == 0 {
             others_check(seats);
+        }
+        seats[i].lose_win_timer += 1;
+        if seats[i].lose_win == LoseWin::LoseWait {
+            let active = seats.iter().filter(|s| s.active).count();
+            let confirmed = seats
+                .iter()
+                .enumerate()
+                .filter(|(j, s)| *j != i && s.active && s.lose_confirm)
+                .count();
+            if confirmed + 1 == active {
+                seats[i].lose_win = LoseWin::Lost;
+                others_check(seats);
+            }
         }
     }
 }
@@ -2180,40 +2230,43 @@ impl Seat {
     }
 }
 
-/// `Player::endFever`: the field turns back to the normal one halfway
-/// through. The fever tray's garbage joins the normal tray, and every
-/// other Seat's attacks land there again. The gauge and fever time start
-/// over.
-fn end_fever(seats: &mut [Seat], i: usize, rules: &Rules, out: &mut TickOutput) {
-    let s = &mut seats[i];
-    if s.transition_timer < 100 {
-        s.transition_timer += 3;
-    } else {
-        s.transition_timer = 100;
-        s.pop_speed = rules.chain_pop_speed;
-        s.garbage_speed = rules.garbage_speed;
-        s.garbage_end = rules.garbage_end;
-        s.bounce_end = rules.bounce_end;
-        s.end_phase(rules);
-    }
-    if s.transition_timer != 51 {
-        return;
-    }
-    s.fever_mode = false;
-    std::mem::swap(&mut s.field, &mut s.idle_field);
-    s.active_tray = Tray::Normal;
-    let fever = std::mem::take(&mut s.trays[Tray::Fever as usize]);
-    let normal = &mut s.trays[Tray::Normal as usize];
-    normal.cq += fever.cq;
-    normal.gq += fever.gq;
-    normal.accumulator.extend(fever.accumulator);
-    s.gauge.seconds = FEVER_SECONDS;
-    s.unknown.fever_time = false;
-    s.gauge.set_count(rules.initial_fever_count);
-    out.events.push(Event::FeverEnded { seat: i });
-    for (j, other) in seats.iter_mut().enumerate() {
-        if j != i && other.targets.len() > i {
-            other.targets[i] = Tray::Normal;
+impl SeatTick<'_> {
+    /// `Player::endFever`: the field turns back to the normal one halfway
+    /// through. The fever tray's garbage joins the normal tray, and every
+    /// other Seat's attacks land there again. The gauge and fever time start
+    /// over.
+    fn end_fever(&mut self) {
+        let (i, rules) = (self.i, self.rules);
+        let s = &mut self.seats[i];
+        if s.transition_timer < 100 {
+            s.transition_timer += 3;
+        } else {
+            s.transition_timer = 100;
+            s.pop_speed = rules.chain_pop_speed;
+            s.garbage_speed = rules.garbage_speed;
+            s.garbage_end = rules.garbage_end;
+            s.bounce_end = rules.bounce_end;
+            s.end_phase(rules);
+        }
+        if s.transition_timer != 51 {
+            return;
+        }
+        s.fever_mode = false;
+        std::mem::swap(&mut s.field, &mut s.idle_field);
+        s.active_tray = Tray::Normal;
+        let fever = std::mem::take(&mut s.trays[Tray::Fever as usize]);
+        let normal = &mut s.trays[Tray::Normal as usize];
+        normal.cq += fever.cq;
+        normal.gq += fever.gq;
+        normal.accumulator.extend(fever.accumulator);
+        s.gauge.seconds = FEVER_SECONDS;
+        s.unknown.fever_time = false;
+        s.gauge.set_count(rules.initial_fever_count);
+        self.out.events.push(Event::FeverEnded { seat: i });
+        for (j, other) in self.seats.iter_mut().enumerate() {
+            if j != i && other.targets.len() > i {
+                other.targets[i] = Tray::Normal;
+            }
         }
     }
 }
