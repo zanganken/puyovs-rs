@@ -17,6 +17,7 @@ pub mod fonts;
 pub mod i18n;
 pub mod net;
 pub mod play;
+pub mod ready_go;
 pub mod servers;
 pub mod session;
 pub mod settings;
