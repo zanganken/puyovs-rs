@@ -2,9 +2,8 @@
 //! ([`ArenaMatch`]), and the offline game that drives it ([`OfflineGame`]).
 //!
 //! Every Match ticks in `FixedUpdate` on a 16 ms timestep (ADR 0004). The
-//! arena draws at display rate from the last two Ticks
-//! ([`ArenaMatch::previous`], [`ArenaMatch::current`]) and Bevy's overstep
-//! fraction. Offline play keeps Bevy's default cap on catch-up (the virtual
+//! arena draws the Tick just played ([`ArenaMatch::current`]) on every
+//! frame until the next one, as Legacy draws right after each Tick. Offline play keeps Bevy's default cap on catch-up (the virtual
 //! clock's 250 ms maximum delta); an online Match (#57) lifts it.
 //!
 //! The driver decides what goes into each Tick: here [`OfflineGame`] holds
@@ -37,17 +36,14 @@ pub enum Cue {
     Landed { seat: usize, x: i32, y: i32 },
 }
 
-/// The Match on screen, its Tick before, and what happened since the arena
-/// last looked.
+/// The Match on screen, and what happened since the arena last looked.
 #[derive(Resource, Debug, Clone)]
 pub struct ArenaMatch {
     current: Match,
-    previous: Match,
     /// Each cue with the Tick it happened on (the Tick count after it).
     cues: Vec<(u32, Cue)>,
-    /// Each Seat's presentation, after the current Tick and before it.
+    /// Each Seat's presentation after the current Tick.
     shows: Vec<SeatShow>,
-    previous_shows: Vec<SeatShow>,
 }
 
 impl ArenaMatch {
@@ -56,10 +52,8 @@ impl ArenaMatch {
             .map(|seat| SeatShow::new(&m.view().seat(seat), seat))
             .collect();
         Self {
-            previous: m.clone(),
             current: m,
             cues: Vec::new(),
-            previous_shows: shows.clone(),
             shows,
         }
     }
@@ -70,27 +64,17 @@ impl ArenaMatch {
         &self.shows[seat]
     }
 
-    /// The same, one Tick before.
-    pub fn previous_show(&self, seat: usize) -> &SeatShow {
-        &self.previous_shows[seat]
-    }
-
     pub fn current(&self) -> &Match {
         &self.current
     }
 
-    /// The state one Tick before [`current`](Self::current).
-    pub fn previous(&self) -> &Match {
-        &self.previous
-    }
-
-    /// Plays one Tick, keeping the state before it and the cues it makes.
+    /// Plays one Tick, keeping the cues it makes.
     pub fn tick(&mut self, input: TickInput) -> TickOutput {
-        self.previous = self.current.clone();
+        let previous = self.current.clone();
         let out = self.current.tick(input);
         let tick = self.current.view().tick();
         for seat in 0..self.current.view().seat_count() {
-            for (x, y) in landings(&self.previous, &self.current, seat) {
+            for (x, y) in landings(&previous, &self.current, seat) {
                 self.cues.push((tick, Cue::Landed { seat, x, y }));
             }
         }
@@ -99,8 +83,7 @@ impl ArenaMatch {
                 self.cues.push((tick, Cue::Event(event.clone())));
             }
         }
-        self.previous_shows = self.shows.clone();
-        let (before, after) = (self.previous.view(), self.current.view());
+        let (before, after) = (previous.view(), self.current.view());
         for (seat, show) in self.shows.iter_mut().enumerate() {
             let events: Vec<&Event> = out
                 .events

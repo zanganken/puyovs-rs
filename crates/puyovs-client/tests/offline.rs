@@ -224,6 +224,68 @@ fn a_tap_between_ticks_still_counts() {
 }
 
 #[test]
+fn a_tap_within_one_frame_still_counts() {
+    use bevy::input::gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent};
+    let (mut app, _data) = offline(4);
+    play(&mut app);
+    let pad = spawn_pad(&mut app);
+    to_move(&mut app);
+    let start = column(&app);
+    // The key goes down and up before the frame that reads it.
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Pressed);
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Released);
+    run_ticks(&mut app, 1);
+    assert_eq!(column(&app), start - 1, "the key's tap");
+    run_ticks(&mut app, 1);
+    // So does a pad button.
+    for value in [1.0, 0.0] {
+        app.world_mut()
+            .write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                pad,
+                GamepadButton::DPadRight,
+                value,
+            )));
+    }
+    run_ticks(&mut app, 1);
+    assert_eq!(column(&app), start, "the pad's tap");
+    // Each tap counted once: nothing more moves.
+    run_ticks(&mut app, 30);
+    assert_eq!(column(&app), start);
+}
+
+#[test]
+fn held_keys_keep_their_tick_counts_at_30_hz() {
+    // About two Ticks a frame: every Tick run in a frame sees what is held
+    // at that frame, as in Legacy's catch-up; a tap inside one frame counts
+    // on that frame's first Tick only.
+    let (mut app, _data) = offline(33);
+    play(&mut app);
+    to_move(&mut app);
+    let mut expected = the_match(&app).clone();
+    let mut frame = |app: &mut App, first: Buttons, rest: Buttons| {
+        let before = tick(app);
+        app.update();
+        for t in before..tick(app) {
+            let held = if t == before { first } else { rest };
+            expected.tick(TickInput::new().hold(0, held));
+        }
+    };
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Pressed);
+    for _ in 0..6 {
+        frame(&mut app, Buttons::LEFT, Buttons::LEFT);
+    }
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Released);
+    frame(&mut app, Buttons::NONE, Buttons::NONE);
+    key(&mut app, KeyCode::ArrowRight, ButtonState::Pressed);
+    key(&mut app, KeyCode::ArrowRight, ButtonState::Released);
+    frame(&mut app, Buttons::RIGHT, Buttons::NONE);
+    for _ in 0..3 {
+        frame(&mut app, Buttons::NONE, Buttons::NONE);
+    }
+    assert_eq!(the_match(&app), &expected);
+}
+
+#[test]
 fn losing_focus_releases_every_button() {
     let (mut app, _data) = offline(16);
     play(&mut app);
@@ -731,5 +793,60 @@ fn each_fever_mode_starts_from_the_setup_and_shows_its_fever() {
             the_match(&app).view().seat(0).fever().active,
             starts_in_fever
         );
+    }
+}
+
+/// The falling piece's sprites as drawn on Seat 0's field (the visible
+/// children of the field other than the death crosses and fever back).
+fn drawn_piece(app: &mut App) -> Vec<Rect> {
+    use puyovs_client::ui::arena::{ArenaRect, FeverBack, FieldNode};
+    let mut fields = app.world_mut().query::<(&FieldNode, &Children)>();
+    let children: Vec<Entity> = fields
+        .iter(app.world())
+        .filter(|(f, _)| f.0 == 0)
+        .flat_map(|(_, c)| c.iter())
+        .collect();
+    let mut q = app
+        .world_mut()
+        .query_filtered::<(&ArenaRect, &Node), (Without<DeathCross>, Without<FeverBack>)>();
+    children
+        .into_iter()
+        .filter_map(|e| q.get(app.world(), e).ok())
+        .filter(|(_, n)| n.display != Display::None)
+        .map(|(r, _)| r.0)
+        .collect()
+}
+
+#[test]
+fn the_falling_piece_is_drawn_where_the_current_tick_puts_it() {
+    // Legacy draws right after each Tick (`renderGame` after `playGame`):
+    // the picture is the Tick just played, the same on every frame until
+    // the next one.
+    let (mut app, _data) = offline(4);
+    play(&mut app);
+    to_move(&mut app);
+    let start = column(&app);
+    assert_eq!(start, 2);
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Pressed);
+    update_until(&mut app, "the move", |app| column(app) == start - 1);
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Released);
+    // The sprite follows the column half a column a Tick, starting the Tick
+    // after the move (`moveSpriteX` runs before the controls): column 2's
+    // centre is 80 px into the field, column 1's 48.
+    for centre in [64.0, 48.0] {
+        let t = tick(&app);
+        update_until(&mut app, "a Tick", |app| tick(app) > t);
+        let first = drawn_piece(&mut app);
+        assert_eq!(first.len(), 2, "{first:?}");
+        for r in &first {
+            assert_eq!(r.center().x, centre, "{first:?}");
+        }
+        let t = tick(&app);
+        while {
+            app.update();
+            tick(&app) == t
+        } {
+            assert_eq!(drawn_piece(&mut app), first, "the same until the next Tick");
+        }
     }
 }

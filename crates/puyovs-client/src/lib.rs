@@ -76,12 +76,22 @@ pub fn debug_tools(app: &mut App) {
 pub fn debug_tools(_app: &mut App) {}
 
 /// Build the full app (windowed).
+///
+/// Pipelined rendering is off: it draws each frame while the next one
+/// already runs, which shows every move a frame later. Input feel matters
+/// more here than the frame time it saves, as the arena is light to draw.
 pub fn build_app() -> App {
+    use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(window::primary_window(version_label())),
-        ..default()
-    }))
+    app.add_plugins(
+        DefaultPlugins
+            .build()
+            .disable::<PipelinedRenderingPlugin>()
+            .set(WindowPlugin {
+                primary_window: Some(window::primary_window(version_label())),
+                ..default()
+            }),
+    )
     .add_plugins((fonts::FontsPlugin, ClientPlugin));
     debug_tools(&mut app);
     app
