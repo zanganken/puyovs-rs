@@ -659,8 +659,7 @@ pub struct ArenaAnimations {
 /// Legacy's bounce timer: from 2, +2 per Tick (`m_puyoBounceSpeed`), over
 /// at 50 (`m_puyoBounceEnd`).
 const BOUNCE_END: f32 = 50.0;
-/// `m_chainPopSpeed`: a popped group shrinks away over it, one Tick less
-/// than it on screen; fever's is shorter (`Player::startFever`).
+/// `m_chainPopSpeed`: a popped group is on screen for that many Ticks; fever's is shorter (`Player::startFever`).
 const POP_SPEED: f32 = 25.0;
 const FEVER_POP_SPEED: f32 = 11.0;
 
@@ -739,14 +738,14 @@ impl ArenaAnimations {
             .iter()
             .find(|p| p.seat == seat && p.x == x && p.y == y)
             .map(|p| ((time - p.start as f32).max(0.0), p))
-            .filter(|(e, p)| *e < p.speed - 1.0)
+            .filter(|(e, p)| pop_scale(*e, p.speed).is_some())
     }
 
     fn expire(&mut self, time: f32) {
         self.bounces
             .retain(|b| 2.0 + 2.0 * (time - b.start as f32) < BOUNCE_END);
         self.pops
-            .retain(|p| time - (p.start as f32) < p.speed - 1.0);
+            .retain(|p| pop_scale(time - p.start as f32, p.speed).is_some());
     }
 }
 
@@ -819,6 +818,23 @@ fn puyo_rect(l: &SeatLayout, cx: f32, bottom: f32, sx: f32, sy: f32) -> ArenaRec
     ArenaRect::new((cx - w / 2.0) * s, (bottom - h) * s, w * s, h * s)
 }
 
+/// A popped puyo's scale `e` Ticks after the pop began, `None` once gone.
+/// Legacy's timer is pre-incremented (`Puyo::pop`, `Puyo.cpp:142`), so
+/// timer = `e + 1`: 1.3 through timer 10, then
+/// `1.3 - 1.3 * (timer - 10) / speed`, deleted at timer > `speed`
+/// (`Puyo.cpp:159-165`), so `speed` Ticks are drawn.
+fn pop_scale(e: f32, speed: f32) -> Option<f32> {
+    let timer = e + 1.0;
+    if timer > speed {
+        return None;
+    }
+    Some(if timer < 10.0 {
+        1.3
+    } else {
+        1.3 - 1.3 * (timer - 10.0) / speed
+    })
+}
+
 /// The bottom edge of row `y` on the field, in Seat units.
 fn row_bottom(y: f32) -> f32 {
     ROW * (VISIBLE_ROWS as f32 - y)
@@ -835,11 +851,7 @@ fn cell_look(
     let view = moment.current.view().seat(seat);
     let cx = COLUMN * x as f32 + COLUMN / 2.0;
     if let Some((e, pop)) = anims.pop_at(seat, x, y, moment.time) {
-        let scale = if e < 10.0 {
-            1.3
-        } else {
-            1.3 - 1.3 * (e - 10.0) / pop.speed
-        };
+        let scale = pop_scale(e, pop.speed)?;
         let bottom = row_bottom(y as f32) - ROW / 2.0 + PUYO * scale / 2.0;
         return Some(Look::new(
             puyo_rect(l, cx, bottom, scale, scale),
@@ -1357,5 +1369,45 @@ impl Plugin for ArenaPlugin {
                 .chain()
                 .before(bevy::ui::UiSystems::Prepare),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Legacy's popped puyo, Tick by Tick (`Puyo::pop`, `Puyo.cpp:139-157`):
+    /// `m_destroyTimer` is pre-incremented, so the first drawn Tick is 1;
+    /// scale 1.3 through timer 10, then `1.3 - 1.3 * (timer - 10) / 25`;
+    /// `destroyPuyo` (`Puyo.cpp:159-165`) deletes at timer > 25, so 25 Ticks
+    /// are drawn and the last scale is 0.52.
+    #[test]
+    fn pop_scale_matches_legacy_tick_by_tick() {
+        // Our elapsed Ticks `e` are Legacy's timer minus one.
+        for e in 0..10 {
+            assert_eq!(pop_scale(e as f32, 25.0), Some(1.3), "timer {}", e + 1);
+        }
+        let expect = [
+            (10, 1.3 - 1.3 * 1.0 / 25.0),
+            (11, 1.3 - 1.3 * 2.0 / 25.0),
+            (17, 1.3 - 1.3 * 8.0 / 25.0),
+            (24, 1.3 - 1.3 * 15.0 / 25.0),
+        ];
+        for (e, s) in expect {
+            let got = pop_scale(e as f32, 25.0).expect("visible");
+            assert!((got - s).abs() < 1e-5, "e {e}: {got} vs {s}");
+        }
+        // Timer 25 (e = 24) is the last visible Tick, at 0.52; timer 26 is gone.
+        let last = pop_scale(24.0, 25.0).expect("visible");
+        assert!((last - 0.52).abs() < 1e-5, "{last}");
+        assert_eq!(pop_scale(25.0, 25.0), None);
+    }
+
+    /// Fever pops with `m_chainPopSpeed` 11 (`Player::startFever`): the same
+    /// rule, so 11 Ticks drawn.
+    #[test]
+    fn pop_scale_visible_for_chain_pop_speed_ticks() {
+        assert!(pop_scale(10.0, 11.0).is_some());
+        assert_eq!(pop_scale(11.0, 11.0), None);
     }
 }
