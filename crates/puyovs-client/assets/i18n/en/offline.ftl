@@ -48,6 +48,8 @@ offline-banner-over = Offline · { $rules } · game over
 offline-banner-won = Offline · { $rules } · you win
 offline-hint = Esc pause · Start give up · F11 fullscreen
 offline-hint-versus = Esc pause · F11 fullscreen
+# Once the game is over, before the end menu opens.
+offline-hint-done = F11 fullscreen
 offline-hint-over = Up/Down choose · A confirm
 offline-pause = Pause
 offline-resume = Resume

@@ -149,7 +149,9 @@ fn draw_end_menu(
         {
             image.image = h.clone();
         }
-        if let Some(mut back) = back {
+        // Nodes always carry a background colour: only the placeholder
+        // look paints it.
+        if let Some(mut back) = back.filter(|_| skin.menu[i][0].is_none()) {
             let color = if selected { SELECTED } else { IDLE };
             if back.0 != color {
                 back.0 = color;

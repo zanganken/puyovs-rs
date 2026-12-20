@@ -739,8 +739,10 @@ fn follow_game_texts(
         .next()
         .is_none_or(|n| n.size().x * n.inverse_scale_factor() > HINT_MIN_WIDTH);
     for (mut tr, mut node) in &mut hints {
+        let menu = game.end_menu.is_some();
         tr.set_if_neq(Tr::new(match (over, game.solo()) {
-            (true, _) => "offline-hint-over",
+            (true, _) if menu => "offline-hint-over",
+            (true, _) => "offline-hint-done",
             (false, true) => "offline-hint",
             // Start gives up only a game alone.
             (false, false) => "offline-hint-versus",
