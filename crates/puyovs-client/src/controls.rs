@@ -4,7 +4,8 @@
 //! The keyboard and every connected gamepad are read every frame into
 //! [`ButtonSampler`]; the game takes one sample per Tick
 //! ([`ButtonSampler::sample`]), which holds what is held now plus anything
-//! pressed since the last sample, so a tap between two Ticks still counts.
+//! pressed since the last sample, so a tap between two Ticks still counts,
+//! even one that goes down and up within a single frame.
 //! Losing the window's focus, or a pad disconnecting, releases every
 //! Button: whatever was held then counts again only once it is let go and
 //! pressed anew.
@@ -191,12 +192,36 @@ impl<'de> Deserialize<'de> for PadName {
     }
 }
 
-/// What one gamepad holds under `bindings`, the left stick included.
-fn pad_buttons(pad: &Gamepad, bindings: &Bindings) -> Buttons {
+/// One frame of a device under the Bindings: what it holds now, and what
+/// went down this frame (held now or already let go).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Frame {
+    held: Buttons,
+    pressed: Buttons,
+}
+
+impl std::ops::BitOr for Frame {
+    type Output = Frame;
+    fn bitor(self, other: Frame) -> Frame {
+        Frame {
+            held: self.held | other.held,
+            pressed: self.pressed | other.pressed,
+        }
+    }
+}
+
+/// One gamepad's frame under `bindings`, the left stick included.
+fn pad_buttons(pad: &Gamepad, bindings: &Bindings) -> Frame {
     let mut held = Buttons::NONE;
+    let mut pressed = Buttons::NONE;
     for button in GameButton::ALL {
         let on = match bindings.gamepad.get(button).map(|p| p.0) {
-            Some(PadBinding::Button(b)) => pad.pressed(b),
+            Some(PadBinding::Button(b)) => {
+                if pad.just_pressed(b) {
+                    pressed = pressed | button.bit();
+                }
+                pad.pressed(b)
+            }
             Some(PadBinding::Axis { axis, positive }) => {
                 let v = pad.get(axis).unwrap_or(0.0);
                 if positive {
@@ -222,22 +247,24 @@ fn pad_buttons(pad: &Gamepad, bindings: &Bindings) -> Buttons {
             held = held | button.bit();
         }
     }
-    held
+    Frame { held, pressed }
 }
 
-/// What the keyboard holds under `bindings`.
-fn key_buttons(keys: &ButtonInput<KeyCode>, bindings: &Bindings) -> Buttons {
-    let mut held = Buttons::NONE;
+/// The keyboard's frame under `bindings`.
+fn key_buttons(keys: &ButtonInput<KeyCode>, bindings: &Bindings) -> Frame {
+    let mut frame = Frame::default();
     for button in GameButton::ALL {
-        if bindings
-            .keyboard
-            .get(button)
-            .is_some_and(|k| keys.pressed(k.0))
-        {
-            held = held | button.bit();
+        let Some(key) = bindings.keyboard.get(button) else {
+            continue;
+        };
+        if keys.pressed(key.0) {
+            frame.held = frame.held | button.bit();
+        }
+        if keys.just_pressed(key.0) {
+            frame.pressed = frame.pressed | button.bit();
         }
     }
-    held
+    frame
 }
 
 /// The Buttons as the game samples them, once per Tick.
@@ -268,13 +295,15 @@ impl ButtonSampler {
         self.pressed = Buttons::NONE;
     }
 
-    /// Takes in what the devices hold this frame.
-    fn read(&mut self, raw: Buttons) {
+    /// Takes in the devices' frame. A press that is already let go counts
+    /// for the next sample only, never as held.
+    fn read(&mut self, raw: Frame) {
         // A Button released by force stays released until the device lets go.
-        self.released = self.released.without(self.released.without(raw));
-        let held = raw.without(self.released);
+        self.released = self.released.without(self.released.without(raw.held));
+        let held = raw.held.without(self.released);
         let newly = held.without(self.held);
-        self.pressed = self.pressed | newly;
+        let tapped = raw.pressed.without(raw.held);
+        self.pressed = self.pressed | newly | tapped;
         self.held = held;
     }
 }

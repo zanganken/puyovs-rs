@@ -9,9 +9,11 @@
 //! fever field's background. Falling, squash and bounce, and the
 //! animations [`crate::show`] steps per Tick (the next pair's slide, the
 //! piece's turn and slide, eyes, the score flash, the field falling away
-//! on a loss, the field's turn into fever), are interpolated between Ticks
-//! with the fixed timestep's overstep. Without the built-in skin the
-//! reference prototype's placeholder look is drawn instead.
+//! on a loss, the field's turn into fever), move a step a Tick. Like
+//! Legacy, which draws right after each Tick, every frame shows the Tick
+//! just played: nothing is eased between Ticks, as that would draw the
+//! game a Tick late. Without the built-in skin the reference prototype's
+//! placeholder look is drawn instead.
 //!
 //! Every position is in arena units (the 640×480 block); [`ArenaRect`]
 //! turns them into pixels at the current scale. A screen adds its own
@@ -769,14 +771,10 @@ fn bounce_shape(t: f32, b: &Bounce) -> (f32, f32, f32) {
     (sx, sy, dy)
 }
 
-/// Where the Match's display stands: `alpha` of the way from the Tick before
-/// to the current one.
+/// What the arena draws: the Tick just played.
 struct Moment<'a> {
-    previous: &'a Match,
     current: &'a Match,
-    alpha: f32,
-    /// In Ticks, on the same clock as cues: the previous Tick's count plus
-    /// `alpha`.
+    /// In Ticks, on the same clock as cues: the current Tick's count.
     time: f32,
 }
 
@@ -835,7 +833,6 @@ fn cell_look(
     y: i32,
 ) -> Option<Look> {
     let view = moment.current.view().seat(seat);
-    let before = moment.previous.view().seat(seat);
     let cx = COLUMN * x as f32 + COLUMN / 2.0;
     if let Some((e, pop)) = anims.pop_at(seat, x, y, moment.time) {
         let scale = if e < 10.0 {
@@ -851,12 +848,7 @@ fn cell_look(
         ));
     }
     let p = view.cell(x, y)?;
-    let rise = match before.cell(x, y) {
-        Some(q) if q.kind == p.kind && q.rise >= p.rise => {
-            q.rise as f32 + (p.rise - q.rise) as f32 * moment.alpha
-        }
-        _ => p.rise as f32,
-    };
+    let rise = p.rise as f32;
     let bounce = if p.rise == 0 {
         anims.bounce_at(seat, x, y, moment.time)
     } else {
@@ -866,12 +858,7 @@ fn cell_look(
     // A lost field falls away, every puyo on its own (`Field::loseDrop`).
     let losing = view.lose_timer() > 0;
     let fallen = if losing {
-        let t = show::lerp(
-            before.lose_timer() as f32,
-            view.lose_timer() as f32,
-            moment.alpha,
-        );
-        show::lose_drop(x, t)
+        show::lose_drop(x, view.lose_timer() as f32)
     } else {
         0.0
     };
@@ -904,11 +891,11 @@ fn cell_look(
     ))
 }
 
-/// The falling piece's sprites (`MovePuyo::draw`): eased down, sideways
-/// and round between Ticks, with a triplet's or quadruplet's eyes.
+/// The falling piece's sprites (`MovePuyo::draw`), with a triplet's or
+/// quadruplet's eyes.
 fn piece_looks(
     moment: &Moment,
-    shows: (&SeatShow, &SeatShow),
+    show: &SeatShow,
     l: &SeatLayout,
     seat: usize,
     quad_centre: f32,
@@ -919,47 +906,20 @@ fn piece_looks(
     };
     // Rows above the cell the piece is drawn at: 1 as it enters a row, 0
     // once its fall counter is full (`MovePuyo::setSpriteY`).
-    let lift = |fall: i32| (100 - fall.clamp(0, 100)) as f32 / 100.0;
-    let height = |p: &puyovs_core::game::PieceView| p.cells[0].1 as f32 + lift(p.fall_counter);
-    let mut offset = lift(piece.fall_counter);
-    let mut angle = show::piece_angle(&piece);
-    let mut x = shows.1.piece_x;
-    let before = moment.previous.view().seat(seat);
-    if let Some(old) = before.piece()
-        && before.turns() == view.turns()
-    {
-        let (from, to) = (height(&old), height(&piece));
-        offset += (from - to) * (1.0 - moment.alpha);
-        angle = show::lerp_angle(show::piece_angle(&old), angle, moment.alpha);
-        x = show::lerp(shows.0.piece_x, x, moment.alpha);
-    }
+    let lift = (100 - piece.fall_counter.clamp(0, 100)) as f32 / 100.0;
     let (_, y, _) = piece.cells[0];
-    let axis = vec2(x, row_bottom(y as f32) - offset * ROW - PUYO / 2.0);
-    show::piece_sprites(&piece, axis, angle, quad_centre)
+    let axis = vec2(show.piece_x, row_bottom(y as f32) - lift * ROW - PUYO / 2.0);
+    show::piece_sprites(&piece, axis, show::piece_angle(&piece), quad_centre)
         .iter()
         .map(|part| Look::part(part, l.scale, Vec2::ZERO))
         .collect()
 }
 
-/// The holder's sprites (`NextPuyo::draw`), eased between Ticks; sprites
-/// wholly outside the holder are not drawn.
-fn next_looks(
-    shows: (&SeatShow, &SeatShow),
-    alpha: f32,
-    l: &SeatLayout,
-    quad_centre: f32,
-) -> Vec<Option<Look>> {
-    let (before, now) = (&shows.0.next, &shows.1.next);
-    let mut next = now.clone();
-    if before.pairs == now.pairs {
-        next.pair1_y = show::lerp(before.pair1_y, now.pair1_y, alpha);
-        next.pair2_x = show::lerp(before.pair2_x, now.pair2_x, alpha);
-        next.pair2_y = show::lerp(before.pair2_y, now.pair2_y, alpha);
-        next.pair3_y = show::lerp(before.pair3_y, now.pair3_y, alpha);
-        next.pair2_scale = show::lerp(before.pair2_scale, now.pair2_scale, alpha);
-    }
+/// The holder's sprites (`NextPuyo::draw`); sprites wholly outside the
+/// holder are not drawn.
+fn next_looks(show: &SeatShow, l: &SeatLayout, quad_centre: f32) -> Vec<Option<Look>> {
     let holder = Rect::new(0.0, 0.0, NEXT_HOLDER.x * l.scale, NEXT_HOLDER.y * l.scale);
-    show::holder_sprites(&next, l.local, quad_centre)
+    show::holder_sprites(&show.next, l.local, quad_centre)
         .iter()
         .map(|part| {
             let look = Look::part(part, l.scale, Vec2::ZERO);
@@ -1028,11 +988,7 @@ type SpriteQuery<'w, 's, M> = Query<
 >;
 
 /// Takes in the Ticks played since the last frame.
-fn advance_animations(
-    arena: Option<ResMut<ArenaMatch>>,
-    mut anims: ResMut<ArenaAnimations>,
-    fixed: Res<Time<Fixed>>,
-) {
+fn advance_animations(arena: Option<ResMut<ArenaMatch>>, mut anims: ResMut<ArenaAnimations>) {
     let Some(mut arena) = arena else {
         return;
     };
@@ -1042,29 +998,25 @@ fn advance_animations(
     }
     let cues = arena.take_cues();
     anims.take(cues, arena.current());
-    anims.expire(moment(&arena, &fixed).time);
+    anims.expire(moment(&arena).time);
 }
 
-fn moment<'a>(arena: &'a ArenaMatch, fixed: &Time<Fixed>) -> Moment<'a> {
-    let alpha = fixed.overstep_fraction().clamp(0.0, 1.0);
+fn moment(arena: &ArenaMatch) -> Moment<'_> {
     let current = arena.current();
     Moment {
-        previous: arena.previous(),
         current,
-        alpha,
-        time: current.view().tick().saturating_sub(1) as f32 + alpha,
+        time: current.view().tick() as f32,
     }
 }
 
 fn draw_cells(
     arena: Option<Res<ArenaMatch>>,
     anims: Res<ArenaAnimations>,
-    fixed: Res<Time<Fixed>>,
     skin: Res<ArenaSkin>,
     mut cells: SpriteQuery<CellSprite>,
 ) {
     let Some(arena) = arena else { return };
-    let moment = moment(&arena, &fixed);
+    let moment = moment(&arena);
     let seats = moment.current.view().seat_count();
     for (c, rect, node, image, fill, transform) in &mut cells {
         if c.seat >= seats {
@@ -1084,18 +1036,16 @@ fn draw_cells(
 
 fn draw_pieces(
     arena: Option<Res<ArenaMatch>>,
-    fixed: Res<Time<Fixed>>,
     skin: Res<ArenaSkin>,
     mut pieces: SpriteQuery<PieceSprite>,
 ) {
     let Some(arena) = arena else { return };
-    let moment = moment(&arena, &fixed);
+    let moment = moment(&arena);
     let seats = moment.current.view().seat_count();
     let looks: Vec<Vec<Look>> = (0..seats)
         .map(|seat| {
-            let shows = (arena.previous_show(seat), arena.show(seat));
             let l = SeatLayout::of(seat, seats);
-            piece_looks(&moment, shows, &l, seat, skin.quad_centre)
+            piece_looks(&moment, arena.show(seat), &l, seat, skin.quad_centre)
         })
         .collect();
     for (p, rect, node, image, fill, transform) in &mut pieces {
@@ -1106,17 +1056,18 @@ fn draw_pieces(
 
 fn draw_next(
     arena: Option<Res<ArenaMatch>>,
-    fixed: Res<Time<Fixed>>,
     skin: Res<ArenaSkin>,
     mut nexts: SpriteQuery<NextSprite>,
 ) {
     let Some(arena) = arena else { return };
     let seats = arena.current().view().seat_count();
-    let alpha = fixed.overstep_fraction().clamp(0.0, 1.0);
     let looks: Vec<Vec<Option<Look>>> = (0..seats)
         .map(|seat| {
-            let shows = (arena.previous_show(seat), arena.show(seat));
-            next_looks(shows, alpha, &SeatLayout::of(seat, seats), skin.quad_centre)
+            next_looks(
+                arena.show(seat),
+                &SeatLayout::of(seat, seats),
+                skin.quad_centre,
+            )
         })
         .collect();
     for (n, rect, node, image, fill, transform) in &mut nexts {
@@ -1227,14 +1178,12 @@ type CrossOnly = (Without<LoseArt>, Without<WinArt>);
 /// swells and shrinks (`Player::drawWin`, `drawLose`).
 fn draw_marks(
     arena: Option<Res<ArenaMatch>>,
-    fixed: Res<Time<Fixed>>,
     mut crosses: Query<(&DeathCross, &mut Node), CrossOnly>,
     mut loses: Query<(&LoseArt, &mut Node, &mut UiTransform), Without<WinArt>>,
     mut wins: Query<(&WinArt, &mut Node, &mut ArenaRect), Without<LoseArt>>,
 ) {
     let Some(arena) = arena else { return };
-    let alpha = fixed.overstep_fraction().clamp(0.0, 1.0);
-    let (view, before) = (arena.current().view(), arena.previous().view());
+    let view = arena.current().view();
     let seats = view.seat_count();
     // Every Rule Set but Tsu also loses on the cell right of the spawn cell
     // (`m_doubleSpawn`), and Legacy marks it too.
@@ -1244,14 +1193,7 @@ fn draw_marks(
     }
     for (art, mut node, mut transform) in &mut loses {
         let scale = (art.0 < seats && view.seat(art.0).lost())
-            .then(|| {
-                let t = show::lerp(
-                    before.seat(art.0).lose_timer() as f32,
-                    view.seat(art.0).lose_timer() as f32,
-                    alpha,
-                );
-                show::lose_art_scale(t)
-            })
+            .then(|| show::lose_art_scale(view.seat(art.0).lose_timer() as f32))
             .flatten();
         set_display(&mut node, scale.is_some());
         let scale = Vec2::splat(scale.unwrap_or(1.0));
@@ -1264,11 +1206,7 @@ fn draw_marks(
         set_display(&mut node, won);
         if won {
             let l = SeatLayout::of(art.0, seats);
-            let t = show::lerp(
-                arena.previous_show(art.0).won_for as f32,
-                arena.show(art.0).won_for as f32,
-                alpha,
-            );
+            let t = arena.show(art.0).won_for as f32;
             let (w, h) = (128.0, 61.0);
             rect.set_if_neq(l.at(96.0 - w / 2.0, 84.0 - h / 2.0 + show::win_art_sway(t), w, h));
         }
@@ -1281,7 +1219,6 @@ fn draw_marks(
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn draw_fever(
     arena: Option<Res<ArenaMatch>>,
-    fixed: Res<Time<Fixed>>,
     skin: Res<ArenaSkin>,
     mut fields: Query<(&FieldNode, &mut UiTransform, &mut ImageNode), Without<FeverBack>>,
     mut backs: Query<
@@ -1299,8 +1236,7 @@ fn draw_fever(
     mut texts: Query<&mut Text>,
 ) {
     let Some(arena) = arena else { return };
-    let alpha = fixed.overstep_fraction().clamp(0.0, 1.0);
-    let (view, before) = (arena.current().view(), arena.previous().view());
+    let view = arena.current().view();
     let seats = view.seat_count();
     let tick = view.tick();
     let gauge_shown = !matches!(view.rule_set(), RuleSetKind::Tsu | RuleSetKind::Endless);
@@ -1308,11 +1244,8 @@ fn draw_fever(
         if field.0 >= seats {
             continue;
         }
-        let (s, b) = (view.seat(field.0), before.seat(field.0));
-        let mut t = s.fever().transition as f32;
-        if b.phase() == s.phase() {
-            t = show::lerp(b.fever().transition as f32, t, alpha);
-        }
+        let s = view.seat(field.0);
+        let t = s.fever().transition as f32;
         let scale = vec2(show::fever_turn_scale(s.phase(), t), 1.0);
         if transform.scale != scale {
             transform.scale = scale;

@@ -315,12 +315,6 @@ pub fn piece_angle(piece: &PieceView) -> f32 {
         + piece.flip_counter as f32 / 8.0 * 180.0 * flip
 }
 
-/// `from` to `to` by `alpha`, the short way round.
-pub fn lerp_angle(from: f32, to: f32, alpha: f32) -> f32 {
-    let delta = (to - from + 180.0).rem_euclid(360.0) - 180.0;
-    from + delta * alpha
-}
-
 /// How far a puyo in `column` has fallen after `ticks` Ticks of losing
 /// (`Field::loseDrop`): it starts at a speed set by its column and gains
 /// 0.2 px a Tick each Tick. Fractional Ticks ease between whole ones.
@@ -666,9 +660,4 @@ pub fn holder_sprites(next: &NextHolder, local: bool, quad_centre: f32) -> Vec<S
     }
     puyos.extend(eyes);
     puyos
-}
-
-/// Moves `from` towards `to` by `alpha`.
-pub fn lerp(from: f32, to: f32, alpha: f32) -> f32 {
-    from + (to - from) * alpha
 }
