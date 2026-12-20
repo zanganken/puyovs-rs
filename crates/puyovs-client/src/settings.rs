@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// The player's settings, as saved in `Settings.json`.
-#[derive(Resource, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     /// The server picked on the login card: a host from the server list, or
@@ -25,6 +25,8 @@ pub struct Settings {
     pub password: String,
     /// "Sign in automatically": connect at startup with the saved account.
     pub auto_sign_in: bool,
+    /// The keyboard and gamepad Bindings of the 7 Buttons.
+    pub controls: crate::controls::Bindings,
 }
 
 impl Default for Settings {
@@ -36,6 +38,7 @@ impl Default for Settings {
             username: String::new(),
             password: String::new(),
             auto_sign_in: true,
+            controls: crate::controls::Bindings::default(),
         }
     }
 }

@@ -1,7 +1,9 @@
 //! The client's screens, after the reference prototype (#14).
 
+pub mod arena;
 pub mod icons;
 pub mod login;
+pub mod offline;
 pub mod shell;
 pub mod theme;
 pub mod widgets;
@@ -22,6 +24,8 @@ impl Plugin for UiScreensPlugin {
                 widgets::WidgetsPlugin,
                 login::LoginCardPlugin,
                 shell::ShellPlugin,
+                arena::ArenaPlugin,
+                offline::OfflineScreenPlugin,
             ))
             .add_systems(PreStartup, (spawn_camera, icons::draw_icons));
     }
