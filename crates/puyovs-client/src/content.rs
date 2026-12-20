@@ -29,7 +29,7 @@ pub fn find_builtin_content() -> Option<PathBuf> {
     locate_builtin_content(exe_dir.as_deref(), Some(&dev_root))
 }
 
-pub(crate) fn insert_builtin_content(mut commands: Commands) {
+pub fn insert_builtin_content(mut commands: Commands) {
     let folder = find_builtin_content();
     match &folder {
         Some(p) => info!("built-in Content Folder: {}", p.display()),
