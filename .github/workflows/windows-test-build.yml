@@ -11,6 +11,7 @@
 # The artifact is the unzipped layout below; run puyovs-client.exe from it.
 # pad-probe.exe (same folder) prints what a gamepad sends and writes
 # pad-probe.txt beside itself; double-click it, press every button, close it.
+# pad-probe-wgi.bat runs `pad-probe.exe --wgi`, the raw Windows view.
 # It holds the `portable` marker, so Settings.json and User/ are written
 # beside the exe. First slice of #73's Windows zip (`cargo xtask dist`).
 name: Windows test build
@@ -73,6 +74,7 @@ jobs:
           cp -r builtin-content "$out/builtin-content"
           cp fonts/NotoSansCJKsc-Regular.otf fonts/NotoSansCJK-OFL.txt "$out/fonts/"
           cp crates/puyovs-client/assets/fonts/Inter-OFL.txt "$out/fonts/"
+          printf '@echo off\r\n"%%~dp0pad-probe.exe" --wgi\r\n' > "$out/pad-probe-wgi.bat"
           : > "$out/portable"
           cp NOTICE LICENSE.md "$out/"
           echo "name=$name" >> "$GITHUB_OUTPUT"
