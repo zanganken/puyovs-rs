@@ -1278,7 +1278,7 @@ fn draw_marks(
 /// The fever in the arena: the field turning over into and out of fever,
 /// the fever background (a new frame every 2 Ticks, tinted by the colour of
 /// the fever chain), and in the Fever Rule Sets the gauge and fever time.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn draw_fever(
     arena: Option<Res<ArenaMatch>>,
     fixed: Res<Time<Fixed>>,

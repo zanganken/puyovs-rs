@@ -163,6 +163,18 @@ fn spawn_pad(app: &mut App) -> Entity {
     pad
 }
 
+/// Presses or lets go of a pad's `button`, then runs two frames.
+fn set_pad_button(app: &mut App, pad: Entity, button: GamepadButton, on: bool) {
+    let mut gamepad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+    if on {
+        gamepad.digital_mut().press(button);
+    } else {
+        gamepad.digital_mut().release(button);
+    }
+    app.update();
+    app.update();
+}
+
 fn set_stick_x(app: &mut App, pad: Entity, x: f32) {
     app.world_mut()
         .get_mut::<Gamepad>(pad)
@@ -635,4 +647,89 @@ fn slots_without_a_skin_show_a_silhouette_and_the_slot_name() {
         labels.contains(&"Sch".to_string()),
         "grid cells name their slots: {labels:?}"
     );
+}
+
+/// Presses and lets go of `code` over two frames.
+fn press_key(app: &mut App, code: KeyCode) {
+    key(app, code, ButtonState::Pressed);
+    app.update();
+    key(app, code, ButtonState::Released);
+    app.update();
+}
+
+#[test]
+fn the_setup_form_is_played_with_the_game_buttons() {
+    // Up and Down move between Rules, Players, Colours and "Choose
+    // characters"; Left and Right change a choice; A on "Choose
+    // characters", or Start anywhere, goes on to character select. The
+    // keyboard's bindings and any gamepad drive it alike.
+    let (mut app, _data) = offline(16);
+    press_key(&mut app, KeyCode::ArrowRight);
+    press_key(&mut app, KeyCode::ArrowRight);
+    assert_eq!(
+        app.world().resource::<OfflineSetup>().rules,
+        OfflineRules::ALL[2]
+    );
+    press_key(&mut app, KeyCode::ArrowDown);
+    press_key(&mut app, KeyCode::ArrowLeft);
+    assert_eq!(app.world().resource::<OfflineSetup>().players, 1);
+    let pad = spawn_pad(&mut app);
+    for button in [GamepadButton::DPadDown, GamepadButton::DPadDown] {
+        set_pad_button(&mut app, pad, button, true);
+        set_pad_button(&mut app, pad, button, false);
+    }
+    set_pad_button(&mut app, pad, GamepadButton::East, true);
+    app.update();
+    assert_eq!(view(&app), Some(OfflineView::Select));
+}
+
+#[test]
+fn b_quits_a_paused_game() {
+    let (mut app, _data) = offline(16);
+    play(&mut app);
+    press_key(&mut app, KeyCode::Escape);
+    assert!(app.world().resource::<OfflineGame>().paused);
+    press_key(&mut app, KeyCode::KeyZ);
+    app.update();
+    assert_eq!(view(&app), Some(OfflineView::Setup));
+}
+
+/// Picks `rules` on the form and plays it alone.
+fn play_rules(app: &mut App, rules: OfflineRules) {
+    let index = OfflineRules::ALL.iter().position(|r| *r == rules).unwrap();
+    pick::<RulesSelect>(app, index);
+    play(app);
+}
+
+#[test]
+fn each_fever_mode_starts_from_the_setup_and_shows_its_fever() {
+    use puyovs_client::ui::arena::{FeverBack, GaugeLight};
+    use puyovs_core::game::RuleSetKind;
+    for (rules, kind, starts_in_fever) in [
+        (OfflineRules::Fever, RuleSetKind::OfflineFever, false),
+        (OfflineRules::EndlessFever, RuleSetKind::EndlessFever, true),
+        (OfflineRules::NonStopFever, RuleSetKind::NonStopFever, true),
+    ] {
+        let (mut app, _data) = offline(16);
+        play_rules(&mut app, rules);
+        assert_eq!(the_match(&app).view().rule_set(), kind);
+        to_move(&mut app);
+        app.update();
+        // The gauge shows in every Fever mode.
+        let mut q = app.world_mut().query::<(&GaugeLight, &Node)>();
+        let lit = q
+            .iter(app.world())
+            .filter(|(l, n)| l.seat == 0 && n.display != Display::None)
+            .count();
+        assert_eq!(lit, 14, "{rules:?}: 7 lights and their glows");
+        // The Endless modes start in fever: the field has turned over to
+        // the fever background.
+        let mut q = app.world_mut().query::<(&FeverBack, &Node)>();
+        let back = q.iter(app.world()).any(|(_, n)| n.display != Display::None);
+        assert_eq!(back, starts_in_fever, "{rules:?}");
+        assert_eq!(
+            the_match(&app).view().seat(0).fever().active,
+            starts_in_fever
+        );
+    }
 }

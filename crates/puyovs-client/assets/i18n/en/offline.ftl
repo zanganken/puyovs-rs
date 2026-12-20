@@ -54,4 +54,4 @@ offline-resume = Resume
 offline-play-again = Play again
 offline-quit = Quit
 offline-paused = Paused
-offline-paused-hint = Press Esc or Select to resume.
+offline-paused-hint = Press Esc or Select to resume, or B to quit.

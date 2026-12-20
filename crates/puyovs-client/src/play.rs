@@ -449,6 +449,25 @@ fn pause_keys(
     }
 }
 
+/// While paused, B quits to the setup form, so a gamepad alone can leave
+/// a game.
+fn quit_paused(
+    game: Res<OfflineGame>,
+    mut sampler: ResMut<ButtonSampler>,
+    mut last: Local<Buttons>,
+    mut requests: MessageWriter<OfflineRequest>,
+) {
+    if !game.paused {
+        *last = Buttons::NONE;
+        return;
+    }
+    let held = sampler.sample();
+    if held.without(*last).contains(Buttons::B) {
+        requests.write(OfflineRequest::Quit);
+    }
+    *last = held;
+}
+
 /// One Tick of the offline game.
 fn tick_offline(
     mut game: ResMut<OfflineGame>,
@@ -541,7 +560,11 @@ impl Plugin for PlayPlugin {
             .add_systems(
                 Update,
                 (
-                    pause_keys.run_if(in_state(OfflineView::Game)),
+                    (
+                        pause_keys,
+                        quit_paused.run_if(resource_exists::<OfflineGame>),
+                    )
+                        .run_if(in_state(OfflineView::Game)),
                     handle_requests,
                 )
                     .chain(),
