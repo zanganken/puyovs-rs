@@ -361,3 +361,62 @@ fn the_arena_scales_as_one_block_to_fit() {
         );
     }
 }
+
+#[test]
+fn the_arena_draws_from_the_skin_when_there_is_one() {
+    use puyovs_client::skin::{ArenaSkin, Background};
+    let (mut app, _data) = offline(16);
+    let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+    let mut image = || Some(images.add(Image::default()));
+    let skin = ArenaSkin {
+        puyo: image(),
+        background: Background {
+            back: image(),
+            field1: image(),
+            field2: image(),
+            border1: image(),
+            border2: image(),
+            next_r: image(),
+            next_l: image(),
+            score: image(),
+            win: image(),
+            lose: image(),
+        },
+    };
+    let sheet = skin.puyo.clone().unwrap();
+    app.insert_resource(skin);
+    play(&mut app);
+    to_move(&mut app);
+    app.update();
+    // Every puyo on screen is a tile of the sheet.
+    let mut q = app.world_mut().query::<(&ImageNode, &Node)>();
+    let tiles: Vec<Rect> = q
+        .iter(app.world())
+        .filter(|(i, n)| i.image == sheet && n.display != Display::None)
+        .filter_map(|(i, _)| i.rect)
+        .collect();
+    // The falling pair, the next two pairs and the death cross.
+    assert_eq!(tiles.len(), 2 + 4 + 1, "{tiles:?}");
+}
+
+#[test]
+fn start_after_a_top_out_plays_a_fresh_game() {
+    let (mut app, _data) = offline(16);
+    play(&mut app);
+    key(&mut app, KeyCode::ArrowDown, ButtonState::Pressed);
+    update_until(&mut app, "the top-out", |app| {
+        app.world().resource::<OfflineGame>().is_over()
+    });
+    key(&mut app, KeyCode::ArrowDown, ButtonState::Released);
+    run_ticks(&mut app, 80);
+    let finished = tick(&app);
+    key(&mut app, KeyCode::Enter, ButtonState::Pressed);
+    for _ in 0..3 {
+        app.update();
+    }
+    key(&mut app, KeyCode::Enter, ButtonState::Released);
+    update_until(&mut app, "a new game", |app| tick(app) < finished);
+    run_ticks(&mut app, 200);
+    assert!(!app.world().resource::<OfflineGame>().is_over());
+    assert!(!the_match(&app).view().seat(0).lost());
+}

@@ -158,13 +158,13 @@ fn spawn_setup(
             ..default()
         },
     ));
-    // The sticky action bar at the panel's bottom edge.
+    // The action bar (`.sticky-actions`): it only sticks to the panel's
+    // bottom edge when the form scrolls, which this short form never does.
     let bar = commands
         .spawn((
             ChildOf(root),
             Node {
-                margin: UiRect::top(Val::Auto),
-                padding: UiRect::top(px(12)),
+                padding: UiRect::top(px(24)),
                 ..default()
             },
         ))
@@ -254,7 +254,9 @@ fn spawn_game(
             align_items: AlignItems::Center,
             ..default()
         },
-        BackgroundColor(Color::BLACK.with_alpha(0.73)),
+        // `#000b` blended in sRGB, as the prototype is; Bevy blends in linear
+        // light, where the same darkness takes a higher alpha.
+        BackgroundColor(Color::BLACK.with_alpha(0.9)),
         children![
             (
                 Tr::new("offline-paused"),
@@ -377,19 +379,19 @@ fn follow_game_texts(
     }
 }
 
+type AgainOnly = (
+    With<OfflinePlayAgain>,
+    Without<OfflinePause>,
+    Without<PauseOverlay>,
+);
+type PauseOnly = (With<OfflinePause>, Without<PauseOverlay>);
+
 /// Play again shows once the game is over, Pause until then; the pause
 /// overlay while paused.
 fn follow_game_buttons(
     game: Res<OfflineGame>,
-    mut again: Query<
-        &mut Node,
-        (
-            With<OfflinePlayAgain>,
-            Without<OfflinePause>,
-            Without<PauseOverlay>,
-        ),
-    >,
-    mut pause: Query<(&mut Node, &Children), (With<OfflinePause>, Without<PauseOverlay>)>,
+    mut again: Query<&mut Node, AgainOnly>,
+    mut pause: Query<(&mut Node, &Children), PauseOnly>,
     mut overlay: Query<&mut Node, With<PauseOverlay>>,
     mut labels: Query<&mut Tr>,
 ) {

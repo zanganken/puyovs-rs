@@ -323,11 +323,9 @@ pub fn spawn_arena(
         }
         // The border, centred on the field (218×374 around 192×336).
         if let Some(border) = if l.local { &bg.border1 } else { &bg.border2 } {
-            commands.spawn((
-                ChildOf(root),
-                sprite(l.at(-13.0, -19.0, 218.0, 374.0)),
-                ImageNode::new(border.clone()),
-            ));
+            commands
+                .spawn((ChildOf(root), sprite(l.at(-13.0, -19.0, 218.0, 374.0))))
+                .insert(ImageNode::new(border.clone()));
         }
         // The next-piece holder; puyos are clipped to it.
         let holder_image = if l.local { &bg.next_r } else { &bg.next_l };
@@ -928,7 +926,7 @@ fn draw_pieces(
         .map(|seat| piece_looks(&moment, &SeatLayout::of(seat, seats), seat))
         .collect();
     for (p, rect, node, image, fill) in &mut pieces {
-        let look = looks.get(p.0).and_then(|l| l.get(p.1)).map(Look::clone);
+        let look = looks.get(p.0).and_then(|l| l.get(p.1)).cloned();
         show((rect, node, image, fill), look, &skin.puyo);
     }
 }
@@ -1043,10 +1041,12 @@ fn set_display(node: &mut Mut<Node>, on: bool) {
     }
 }
 
+type CrossOnly = (Without<LoseArt>, Without<WinArt>);
+
 /// Death crosses, and win and lose art.
 fn draw_marks(
     arena: Option<Res<ArenaMatch>>,
-    mut crosses: Query<(&DeathCross, &mut Node), (Without<LoseArt>, Without<WinArt>)>,
+    mut crosses: Query<(&DeathCross, &mut Node), CrossOnly>,
     mut loses: Query<(&LoseArt, &mut Node), Without<WinArt>>,
     mut wins: Query<(&WinArt, &mut Node), Without<LoseArt>>,
 ) {
