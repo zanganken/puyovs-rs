@@ -1062,7 +1062,13 @@ fn draw_next(
     let Some(arena) = arena else { return };
     let seats = arena.current().view().seat_count();
     let looks: Vec<Vec<Option<Look>>> = (0..seats)
-        .map(|seat| next_looks(arena.show(seat), &SeatLayout::of(seat, seats), skin.quad_centre))
+        .map(|seat| {
+            next_looks(
+                arena.show(seat),
+                &SeatLayout::of(seat, seats),
+                skin.quad_centre,
+            )
+        })
         .collect();
     for (n, rect, node, image, fill, transform) in &mut nexts {
         let look = looks.get(n.0).and_then(|l| l.get(n.1)).cloned().flatten();
