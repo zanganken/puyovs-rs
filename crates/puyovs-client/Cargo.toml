@@ -9,17 +9,18 @@ publish.workspace = true
 [features]
 default = ["brp"]
 # Bevy Remote Protocol + bevy_brp_extras. Only ever active in debug builds
-# (see `debug_tools`); release/dist builds also pass --no-default-features.
+# (see `debug_tools`); release/dist builds and CI's test job pass
+# --no-default-features so the BRP crates aren't even compiled.
 brp = ["dep:bevy_brp_extras", "bevy/bevy_remote"]
 
 [dependencies]
 puyovs-core = { path = "../puyovs-core" }
+puyovs-net = { path = "../puyovs-net" }
 # Bevy's `ui` profile is deliberately not used: it also pulls in scene/world
 # serialization, gizmos, meshes, mesh and sprite picking, animation, webgl2,
-# sysinfo, bevy_audio (the client uses bevy_kira_audio), bevy_clipboard,
-# custom_cursor, default_font and bevy_ui_widgets, none of which the client uses.
-# Features are listed explicitly instead, so a ticket that needs one of those
-# (e.g. #52 for clipboard/ui_widgets) must add it here by name.
+# sysinfo, bevy_audio (the client uses bevy_kira_audio), custom_cursor and
+# default_font, none of which the client uses. Features are listed by name
+# instead, so a ticket that needs another one adds it here.
 bevy = { workspace = true, features = [
     # app and platform
     "std", "multi_threaded", "async_executor", "bevy_asset", "bevy_log", "bevy_state",
@@ -28,8 +29,17 @@ bevy = { workspace = true, features = [
     "bevy_camera", "bevy_color", "bevy_image", "bevy_shader", "bevy_render", "bevy_core_pipeline",
     "bevy_text", "bevy_input_focus", "bevy_ui", "bevy_ui_render", "ui_picking",
     "png", "system_font_discovery", "complex_script_segmentation",
+    # text fields (EditableText + TextInput, with IME) and their OS clipboard
+    "bevy_ui_widgets", "system_clipboard",
 ] }
 bevy_brp_extras = { workspace = true, optional = true }
+dirs = "6"
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The fallback list per script (ADR 0009). Same version Bevy's Parley uses.
+fontique = { version = "0.11.1", default-features = false, features = ["std"] }
 
 # Feature-unification only: makes Parley's system font discovery dlopen
 # libfontconfig at runtime, so building needs no libfontconfig-dev package.
@@ -37,4 +47,8 @@ bevy_brp_extras = { workspace = true, optional = true }
 fontique = { version = "0.11.1", default-features = false, features = ["fontconfig-dlopen"] }
 
 [dev-dependencies]
+puyovs-relay = { path = "../puyovs-relay" }
 tempfile = "3"
+# The headless test app propagates visibility (bevy_camera's VisibilityPlugin
+# reads mesh assets), so tab navigation and picking see visible nodes.
+bevy = { workspace = true, features = ["bevy_mesh"] }

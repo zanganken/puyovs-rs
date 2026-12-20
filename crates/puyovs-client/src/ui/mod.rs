@@ -1,0 +1,28 @@
+//! The client's screens, after the reference prototype (#14).
+
+pub mod icons;
+pub mod login;
+pub mod shell;
+pub mod theme;
+pub mod widgets;
+
+use bevy::prelude::*;
+
+/// The UI camera, and the clear colour behind everything.
+fn spawn_camera(mut commands: Commands) {
+    commands.spawn(Camera2d);
+}
+
+pub(crate) struct UiScreensPlugin;
+
+impl Plugin for UiScreensPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(ClearColor(theme::APP_BG))
+            .add_plugins((
+                widgets::WidgetsPlugin,
+                login::LoginCardPlugin,
+                shell::ShellPlugin,
+            ))
+            .add_systems(PreStartup, (spawn_camera, icons::draw_icons));
+    }
+}

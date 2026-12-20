@@ -20,3 +20,14 @@ PuyoVS project, https://github.com/puyonexus/puyovs, at the pinned commit
 
 Not fetched, and not part of any build: arial.ttf (Microsoft's proprietary
 font), the .ico files, Lobby/Settings.json and the Language/ translations.
+
+Fonts. Neither font is covered by GPL-3.0; both are under the SIL Open Font
+License 1.1, whose text ships beside each font:
+
+  - Inter (crates/puyovs-client/assets/fonts/, licence Inter-OFL.txt), the
+    bundled Latin UI font, committed to this repository.
+  - Noto Sans CJK SC (NotoSansCJKsc-Regular.otf, licence
+    NotoSansCJK-OFL.txt), the last fallback font for CJK text (docs/adr/0009).
+    It is copied unmodified from https://github.com/notofonts/noto-cjk at the
+    pinned commit f8d1575 into fonts/ by `cargo xtask fetch-assets`, and is
+    never committed here.
