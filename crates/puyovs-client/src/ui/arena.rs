@@ -1199,7 +1199,7 @@ fn draw_marks(
     let seats = view.seat_count();
     // Every Rule Set but Tsu also loses on the cell right of the spawn cell
     // (`m_doubleSpawn`), and Legacy marks it too.
-    let double_spawn = view.rule_set() != RuleSetKind::Tsu;
+    let double_spawn = !matches!(view.rule_set(), RuleSetKind::Tsu | RuleSetKind::OfflineTsu);
     for (cross, mut node) in &mut crosses {
         set_display(&mut node, cross.0 < seats && (cross.1 == 0 || double_spawn));
     }
@@ -1251,7 +1251,10 @@ fn draw_fever(
     let view = arena.current().view();
     let seats = view.seat_count();
     let tick = view.tick();
-    let gauge_shown = !matches!(view.rule_set(), RuleSetKind::Tsu | RuleSetKind::Endless);
+    let gauge_shown = !matches!(
+        view.rule_set(),
+        RuleSetKind::Tsu | RuleSetKind::OfflineTsu | RuleSetKind::Endless
+    );
     for (field, mut transform, mut image) in &mut fields {
         if field.0 >= seats {
             continue;
