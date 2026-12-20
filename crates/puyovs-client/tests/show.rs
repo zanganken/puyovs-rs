@@ -137,9 +137,6 @@ fn a_turn_eases_over_8_ticks() {
     // B turns back: rotation 0, eased by 7/8 of a turn.
     hold(&mut a, Buttons::B);
     assert_eq!(piece_angle(&piece(&a)), 7.0 / 8.0 * 90.0);
-    // Between Ticks the angle eases the short way round: from 270 (left)
-    // to a clockwise turn into rotation 0 drawn at -78.75.
-    assert_eq!(show::lerp_angle(270.0, -78.75, 0.5), 275.625);
 }
 
 #[test]

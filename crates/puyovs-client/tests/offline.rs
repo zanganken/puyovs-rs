@@ -733,3 +733,58 @@ fn each_fever_mode_starts_from_the_setup_and_shows_its_fever() {
         );
     }
 }
+
+/// The falling piece's sprites as drawn on Seat 0's field (the visible
+/// children of the field other than the death crosses and fever back).
+fn drawn_piece(app: &mut App) -> Vec<Rect> {
+    use puyovs_client::ui::arena::{ArenaRect, FeverBack, FieldNode};
+    let mut fields = app.world_mut().query::<(&FieldNode, &Children)>();
+    let children: Vec<Entity> = fields
+        .iter(app.world())
+        .filter(|(f, _)| f.0 == 0)
+        .flat_map(|(_, c)| c.iter())
+        .collect();
+    let mut q = app
+        .world_mut()
+        .query_filtered::<(&ArenaRect, &Node), (Without<DeathCross>, Without<FeverBack>)>();
+    children
+        .into_iter()
+        .filter_map(|e| q.get(app.world(), e).ok())
+        .filter(|(_, n)| n.display != Display::None)
+        .map(|(r, _)| r.0)
+        .collect()
+}
+
+#[test]
+fn the_falling_piece_is_drawn_where_the_current_tick_puts_it() {
+    // Legacy draws right after each Tick (`renderGame` after `playGame`):
+    // the picture is the Tick just played, the same on every frame until
+    // the next one.
+    let (mut app, _data) = offline(4);
+    play(&mut app);
+    to_move(&mut app);
+    let start = column(&app);
+    assert_eq!(start, 2);
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Pressed);
+    update_until(&mut app, "the move", |app| column(app) == start - 1);
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Released);
+    // The sprite follows the column half a column a Tick, starting the Tick
+    // after the move (`moveSpriteX` runs before the controls): column 2's
+    // centre is 80 px into the field, column 1's 48.
+    for centre in [64.0, 48.0] {
+        let t = tick(&app);
+        update_until(&mut app, "a Tick", |app| tick(app) > t);
+        let first = drawn_piece(&mut app);
+        assert_eq!(first.len(), 2, "{first:?}");
+        for r in &first {
+            assert_eq!(r.center().x, centre, "{first:?}");
+        }
+        let t = tick(&app);
+        while {
+            app.update();
+            tick(&app) == t
+        } {
+            assert_eq!(drawn_piece(&mut app), first, "the same until the next Tick");
+        }
+    }
+}
