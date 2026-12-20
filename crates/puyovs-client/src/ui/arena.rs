@@ -5,11 +5,12 @@
 //! [`ArenaFit`] area; every frame it draws the [`ArenaMatch`]: fields
 //! (background, death cross, linked puyo sprites, the falling piece),
 //! borders, next-piece holders, garbage trays, score digits and win/lose
-//! art, and in the Fever Rule Sets the fever gauge, fever time and the
-//! fever field's background. Falling, squash and bounce, and the
-//! animations [`crate::show`] steps per Tick (the next pair's slide, the
-//! piece's turn and slide, eyes, the score flash, the field falling away
-//! on a loss, the field's turn into fever), move a step a Tick. Like
+//! art, the attack and defence lights, and in the Fever Rule Sets the fever
+//! gauge, fever time and the fever field's background. Falling, squash and
+//! bounce, and the animations [`crate::show`] steps per Tick (the next
+//! pair's slide, the piece's turn and slide, eyes, the score flash, the
+//! field falling away on a loss, the field's turn into fever, the lights),
+//! move a step a Tick. Like
 //! Legacy, which draws right after each Tick, every frame shows the Tick
 //! just played: nothing is eased between Ticks, as that would draw the
 //! game a Tick late. Without the built-in skin the reference prototype's
@@ -26,7 +27,7 @@ use crate::play::{ArenaMatch, Cue};
 use crate::show::{self, SeatShow, SpritePart};
 use crate::skin::ArenaSkin;
 use bevy::prelude::*;
-use puyovs_core::game::{Color as PuyoColor, Event, Match, PuyoKind, RuleSetKind, SeatView};
+use puyovs_core::game::{Color as PuyoColor, Event, Match, PuyoKind, PuyoView, RuleSetKind};
 
 /// Legacy's arena size.
 pub const ARENA: Vec2 = Vec2::new(640.0, 480.0);
@@ -549,7 +550,94 @@ pub fn spawn_arena(
             }
         }
     }
+    // The attack and defence lights, over every Seat's pieces
+    // (`Game::renderGame` draws them after all the players).
+    let layer = commands
+        .spawn((
+            ChildOf(root),
+            LightLayer,
+            LightSlots(0),
+            ArenaRect::new(0.0, 0.0, ARENA.x, ARENA.y),
+            Node {
+                position_type: PositionType::Absolute,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .id();
+    for slot in 0..INITIAL_LIGHT_SLOTS {
+        spawn_light_slot(commands, layer, slot, skin);
+    }
+    commands
+        .entity(layer)
+        .insert(LightSlots(INITIAL_LIGHT_SLOTS));
     root
+}
+
+/// Lights drawn at once before more sprites are made: two Seats' links
+/// overlap at most this much.
+const INITIAL_LIGHT_SLOTS: usize = 4;
+
+/// The node the lights are drawn in, above the Seats.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct LightLayer;
+
+/// How many lights' sprites a [`LightLayer`] has.
+#[derive(Component, Debug, Clone, Copy)]
+struct LightSlots(usize);
+
+/// One sprite of the light drawn in slot `.0`.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct LightSprite(pub usize, pub LightPart);
+
+/// A light's sprites, in Legacy's draw order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LightPart {
+    /// The `k`th tail piece drawn, oldest first.
+    Tail(usize),
+    Head,
+    /// The hit star, turned one way (`false`) or the other.
+    Hit(bool),
+}
+
+/// Light sprite sizes (`Light.png`, `Light_s.png` at 0.75, `Light_hit.png`)
+/// and the placeholder's head without the art.
+const LIGHT_BALL: f32 = 128.0;
+const LIGHT_TAIL_SIZE: f32 = 24.0 * show::LIGHT_TAIL_SCALE;
+const LIGHT_HIT: f32 = 96.0;
+const PLACEHOLDER_BALL: f32 = 20.0;
+
+fn spawn_light_slot(commands: &mut Commands, layer: Entity, slot: usize, skin: &ArenaSkin) {
+    let parts = (0..show::LIGHT_TAIL).map(LightPart::Tail).chain([
+        LightPart::Head,
+        LightPart::Hit(false),
+        LightPart::Hit(true),
+    ]);
+    for part in parts {
+        let image = match part {
+            LightPart::Tail(_) => &skin.light.tail,
+            LightPart::Head => &skin.light.ball,
+            LightPart::Hit(_) => &skin.light.hit,
+        };
+        let mut sprite = commands.spawn((
+            ChildOf(layer),
+            LightSprite(slot, part),
+            sprite(ArenaRect::new(0.0, 0.0, 0.0, 0.0)),
+        ));
+        sprite.insert(Node {
+            position_type: PositionType::Absolute,
+            display: Display::None,
+            border_radius: if image.is_some() || matches!(part, LightPart::Hit(_)) {
+                BorderRadius::ZERO
+            } else {
+                BorderRadius::all(percent(50))
+            },
+            ..default()
+        });
+        if let Some(h) = image {
+            sprite.insert(ImageNode::new(h.clone()));
+        }
+    }
 }
 
 /// Scales each arena to fit its area, centred.
@@ -624,17 +712,17 @@ fn apply_arena_rects(
 
 /// A bounce of one puyo after it, or one above it, landed
 /// (`Field::searchBounce`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Bounce {
     seat: usize,
     x: i32,
     y: i32,
-    /// The Tick it started on.
+    /// The Tick its timer is 2 on.
     start: u32,
     /// 1, 1/2, 1/4, 1/8 down the column from the puyo that landed.
     multiplier: f32,
-    /// The nuisance row the bounce stops at (`m_bottomY`).
-    bottom: i32,
+    /// `m_puyoBounceEnd`: 50, or 40 in fever.
+    end: f32,
 }
 
 /// A puyo popping.
@@ -657,8 +745,9 @@ pub struct ArenaAnimations {
 }
 
 /// Legacy's bounce timer: from 2, +2 per Tick (`m_puyoBounceSpeed`), over
-/// at 50 (`m_puyoBounceEnd`).
+/// at 50 (`m_puyoBounceEnd`), 40 in fever (`Player::startFever`).
 const BOUNCE_END: f32 = 50.0;
+const FEVER_BOUNCE_END: f32 = 40.0;
 /// `m_chainPopSpeed`: a popped group is on screen for that many Ticks; fever's is shorter (`Player::startFever`).
 const POP_SPEED: f32 = 25.0;
 const FEVER_POP_SPEED: f32 = 11.0;
@@ -667,7 +756,15 @@ impl ArenaAnimations {
     fn take(&mut self, cues: Vec<(u32, Cue)>, m: &Match) {
         for (tick, cue) in cues {
             match cue {
-                Cue::Landed { seat, x, y } => self.land(m.view().seat(seat), seat, x, y, tick),
+                Cue::Landed { seat, x, y } => {
+                    let view = m.view().seat(seat);
+                    let end = if view.fever().active {
+                        FEVER_BOUNCE_END
+                    } else {
+                        BOUNCE_END
+                    };
+                    self.land(|x, y| view.cell(x, y), seat, (x, y), tick, end);
+                }
                 Cue::Event(Event::Popped { seat, groups, .. }) => {
                     let speed = if m.view().seat(seat).fever().active {
                         FEVER_POP_SPEED
@@ -692,45 +789,65 @@ impl ArenaAnimations {
         }
     }
 
-    fn land(&mut self, view: SeatView, seat: usize, x: i32, y: i32, tick: u32) {
-        self.bounces
-            .retain(|b| !(b.seat == seat && b.x == x && b.y <= y && b.y > y - 4));
-        let mut bounced = Vec::new();
-        let mut bottom = 0;
+    /// A puyo came to rest at `at` on Tick `tick`.
+    ///
+    /// On that Tick a colour puyo's timer is 2 (`Puyo::landProper`) with its
+    /// multiplier still 0, and a nuisance's is 0, so it does not move
+    /// (`NuisancePuyo::landProper`). On the next Tick `Field::fallPuyo`
+    /// restarts the bounce of every puyo that landed, of any kind, and
+    /// `Field::searchBounce` gives it and the three rows under it timer 2
+    /// and multipliers 1, 1/2, 1/4, 1/8 (`Field.cpp:928-934,1003-1037`).
+    /// Only a hard puyo stops that search, and no Rule Set here has any:
+    /// nuisance is not hard (`Puyo.cpp:53`), so the bounce goes through it.
+    fn land(
+        &mut self,
+        cell: impl Fn(i32, i32) -> Option<PuyoView>,
+        seat: usize,
+        (x, y): (i32, i32),
+        tick: u32,
+        end: f32,
+    ) {
+        if let Some(PuyoView {
+            kind: PuyoKind::Color(_),
+            ..
+        }) = cell(x, y)
+        {
+            self.bounces.push(Bounce {
+                seat,
+                x,
+                y,
+                start: tick,
+                multiplier: 0.0,
+                end,
+            });
+        }
         for i in 0..4 {
             let row = y - i;
             if row < 0 {
                 break;
             }
-            match view.cell(x, row) {
-                Some(p) if p.kind == PuyoKind::Nuisance => {
-                    bottom = row;
-                    break;
-                }
-                Some(_) => bounced.push((row, 1.0 / 2f32.powi(i))),
-                None => {}
+            if cell(x, row).is_some_and(|p| p.rise == 0) {
+                self.bounces.push(Bounce {
+                    seat,
+                    x,
+                    y: row,
+                    start: tick + 1,
+                    multiplier: 1.0 / 2f32.powi(i),
+                    end,
+                });
             }
-        }
-        for (row, multiplier) in bounced {
-            self.bounces.push(Bounce {
-                seat,
-                x,
-                y: row,
-                start: tick,
-                multiplier,
-                bottom,
-            });
         }
     }
 
-    /// The bounce timer of `(x, y)` at `time` (in Ticks), if it bounces.
+    /// The bounce timer of `(x, y)` at `time` (in Ticks), if it bounces: the
+    /// latest bounce begun by then.
     fn bounce_at(&self, seat: usize, x: i32, y: i32, time: f32) -> Option<(f32, &Bounce)> {
         self.bounces
             .iter()
             .rev()
-            .find(|b| b.seat == seat && b.x == x && b.y == y)
-            .map(|b| (2.0 + 2.0 * (time - b.start as f32).max(0.0), b))
-            .filter(|(t, _)| *t < BOUNCE_END)
+            .find(|b| b.seat == seat && b.x == x && b.y == y && b.start as f32 <= time)
+            .map(|b| (2.0 + 2.0 * (time - b.start as f32), b))
+            .filter(|(t, b)| *t < b.end)
     }
 
     fn pop_at(&self, seat: usize, x: i32, y: i32, time: f32) -> Option<(f32, &Pop)> {
@@ -743,7 +860,7 @@ impl ArenaAnimations {
 
     fn expire(&mut self, time: f32) {
         self.bounces
-            .retain(|b| 2.0 + 2.0 * (time - b.start as f32) < BOUNCE_END);
+            .retain(|b| 2.0 + 2.0 * (time - b.start as f32) < b.end);
         self.pops
             .retain(|p| pop_scale(time - p.start as f32, p.speed).is_some());
     }
@@ -762,7 +879,9 @@ fn bounce_shape(t: f32, b: &Bounce) -> (f32, f32, f32) {
         (1.0, 1.0)
     };
     let dy = if b.y > 0 {
-        let reach = 1.2 - 0.2 * ((5 - b.y + b.bottom).max(0) + 1) as f32;
+        // `m_bottomY` is the row of a hard puyo under it, and there are none.
+        let bottom = 0;
+        let reach = 1.2 - 0.2 * ((5 - b.y + bottom).max(0) + 1) as f32;
         wave * ROW * 1.14 * reach.min(b.multiplier) + 1.0 + (-t / 2.0).exp()
     } else {
         0.0
@@ -1176,6 +1295,105 @@ fn draw_scores(
     }
 }
 
+/// The attack and defence lights (`LightEffect::draw`): each light's tail
+/// pieces, the flying light, and the hit star where it lands, white and
+/// alpha-blended like Legacy's sprites. More sprites are made when more
+/// lights fly than there are slots.
+#[allow(clippy::type_complexity)]
+fn draw_lights(
+    mut commands: Commands,
+    arena: Option<Res<ArenaMatch>>,
+    skin: Res<ArenaSkin>,
+    mut layers: Query<(Entity, &mut LightSlots), With<LightLayer>>,
+    mut sprites: Query<(
+        &LightSprite,
+        &mut ArenaRect,
+        &mut Node,
+        &mut ImageNode,
+        &mut BackgroundColor,
+        &mut UiTransform,
+    )>,
+) {
+    let Some(arena) = arena else { return };
+    let lights = arena.lights();
+    for (layer, mut slots) in &mut layers {
+        while slots.0 < lights.len() {
+            spawn_light_slot(&mut commands, layer, slots.0, &skin);
+            slots.0 += 1;
+        }
+    }
+    let seats = arena.current().view().seat_count();
+    struct Drawn {
+        tail: Vec<(Vec2, f32)>,
+        head: Option<Vec2>,
+        end: Vec2,
+        hit: Option<show::HitStar>,
+    }
+    let drawn: Vec<Drawn> = lights
+        .iter()
+        .filter(|l| l.from < seats && l.to < seats)
+        .map(|l| {
+            let (from, to) = (SeatLayout::of(l.from, seats), SeatLayout::of(l.to, seats));
+            let path = show::light_path(
+                (from.field, from.scale, from.local),
+                l.cell,
+                (to.field, to.scale),
+            );
+            Drawn {
+                tail: l.tail(&path),
+                head: l.head(&path),
+                end: path.end,
+                hit: l.hit(),
+            }
+        })
+        .collect();
+    let art = &skin.light;
+    for (sprite, mut rect, mut node, mut image, mut fill, mut transform) in &mut sprites {
+        let LightSprite(slot, part) = *sprite;
+        let look = drawn.get(slot).and_then(|d| match part {
+            LightPart::Tail(k) => d
+                .tail
+                .get(k)
+                .map(|&(at, alpha)| (at, LIGHT_TAIL_SIZE, alpha, 0.0, art.tail.is_some())),
+            LightPart::Head => d.head.map(|at| {
+                let size = if art.ball.is_some() {
+                    LIGHT_BALL
+                } else {
+                    PLACEHOLDER_BALL
+                };
+                (at, size, 1.0, 0.0, art.ball.is_some())
+            }),
+            LightPart::Hit(back) => d.hit.map(|h| {
+                let angle = if back { -h.angle } else { h.angle };
+                let size = if art.hit.is_some() {
+                    LIGHT_HIT
+                } else {
+                    LIGHT_HIT / 4.0
+                };
+                (d.end, size * h.scale, h.alpha, angle, art.hit.is_some())
+            }),
+        });
+        set_display(&mut node, look.is_some());
+        let Some((at, size, alpha, angle, has_art)) = look else {
+            continue;
+        };
+        let half = size / 2.0;
+        rect.set_if_neq(ArenaRect::new(at.x - half, at.y - half, size, size));
+        let turn = Rot2::degrees(angle);
+        if transform.rotation != turn {
+            transform.rotation = turn;
+        }
+        let color = Color::WHITE.with_alpha(alpha);
+        if has_art {
+            if image.color != color {
+                image.color = color;
+            }
+        } else {
+            fill.set_if_neq(BackgroundColor(color));
+        }
+    }
+}
+
 fn set_display(node: &mut Mut<Node>, on: bool) {
     let display = if on { Display::Flex } else { Display::None };
     if node.display != display {
@@ -1366,6 +1584,7 @@ impl Plugin for ArenaPlugin {
                     draw_scores,
                     draw_marks,
                     draw_fever,
+                    draw_lights,
                 ),
                 apply_arena_rects,
             )
@@ -1404,6 +1623,84 @@ mod tests {
         let last = pop_scale(24.0, 25.0).expect("visible");
         assert!((last - 0.52).abs() < 1e-5, "{last}");
         assert_eq!(pop_scale(25.0, 25.0), None);
+    }
+
+    fn column(cells: &[Option<PuyoKind>]) -> impl Fn(i32, i32) -> Option<PuyoView> + '_ {
+        move |x, y| {
+            (x == 2 && y >= 0)
+                .then(|| cells.get(y as usize).copied().flatten())
+                .flatten()
+                .map(|kind| PuyoView { kind, rise: 0 })
+        }
+    }
+
+    const RED: Option<PuyoKind> = Some(PuyoKind::Color(PuyoColor::Red));
+    const NUISANCE: Option<PuyoKind> = Some(PuyoKind::Nuisance);
+
+    /// `(timer, multiplier)` of the bounce drawn at `(2, y)` at `time`.
+    fn drawn(anims: &ArenaAnimations, y: i32, time: u32) -> Option<(f32, f32)> {
+        anims
+            .bounce_at(0, 2, y, time as f32)
+            .map(|(t, b)| (t, b.multiplier))
+    }
+
+    /// Legacy squashes and bounces a nuisance that lands, and the puyos under
+    /// it: `NuisancePuyo::landProper` (`Puyo.cpp:404-412`) leaves its timer at
+    /// 0 on the landing Tick; on the next one `Field::fallPuyo`
+    /// (`Field.cpp:928-934`) restarts it at 2 and `Field::searchBounce`
+    /// (`Field.cpp:1003-1037`) walks down the column, stopping only at a hard
+    /// puyo (`m_hard`, false for nuisance, `Puyo.cpp:53`), with multipliers
+    /// 1, 1/2, 1/4 and 1/8 over four rows.
+    #[test]
+    fn a_landing_nuisance_and_the_puyos_under_it_bounce() {
+        let mut anims = ArenaAnimations::default();
+        let cells = [RED, NUISANCE, NUISANCE, NUISANCE];
+        anims.land(column(&cells), 0, (2, 3), 10, BOUNCE_END);
+        // The landing Tick: nothing moves yet.
+        for y in 0..4 {
+            assert_eq!(drawn(&anims, y, 10), None, "row {y}");
+        }
+        // The next Tick: timer 2 down the column, through the nuisance.
+        assert_eq!(drawn(&anims, 3, 11), Some((2.0, 1.0)));
+        assert_eq!(drawn(&anims, 2, 11), Some((2.0, 0.5)));
+        assert_eq!(drawn(&anims, 1, 11), Some((2.0, 0.25)));
+        assert_eq!(drawn(&anims, 0, 11), Some((2.0, 0.125)));
+        // +2 a Tick (`m_puyoBounceSpeed`); drawn through timer 48, gone once
+        // it passes `m_puyoBounceEnd` 50 (`Field::bouncePuyo`).
+        assert_eq!(drawn(&anims, 3, 12), Some((4.0, 1.0)));
+        assert_eq!(drawn(&anims, 3, 34), Some((48.0, 1.0)));
+        assert_eq!(drawn(&anims, 3, 35), None);
+        // At timer 4 the landed nuisance is squashed (`Puyo::bounce`,
+        // `Puyo.cpp:235-239`).
+        let (t, b) = anims.bounce_at(0, 2, 3, 12.0).unwrap();
+        let (sx, sy, _) = bounce_shape(t, b);
+        assert!(sx > 1.0 && sy < 1.0, "{sx} {sy}");
+    }
+
+    /// A colour puyo landing on nuisance: on its landing Tick its own timer
+    /// is 2 (`Puyo::landProper`, `Puyo.cpp:211-220`) with its multiplier
+    /// still 0; the next Tick the bounce reaches the nuisance under it.
+    #[test]
+    fn a_nuisance_under_a_landing_puyo_bounces() {
+        let mut anims = ArenaAnimations::default();
+        let cells = [NUISANCE, NUISANCE, RED];
+        anims.land(column(&cells), 0, (2, 2), 10, BOUNCE_END);
+        assert_eq!(drawn(&anims, 2, 10), Some((2.0, 0.0)));
+        assert_eq!(drawn(&anims, 1, 10), None);
+        assert_eq!(drawn(&anims, 2, 11), Some((2.0, 1.0)));
+        assert_eq!(drawn(&anims, 1, 11), Some((2.0, 0.5)));
+        assert_eq!(drawn(&anims, 0, 11), Some((2.0, 0.25)));
+    }
+
+    /// In fever `m_puyoBounceEnd` is 40 (`Player::startFever`,
+    /// `Player.cpp:1998-2001`): drawn through timer 38, as at 40 it ends.
+    #[test]
+    fn a_fever_bounce_ends_at_40() {
+        let mut anims = ArenaAnimations::default();
+        let cells = [NUISANCE];
+        anims.land(column(&cells), 0, (2, 0), 10, FEVER_BOUNCE_END);
+        assert_eq!(drawn(&anims, 0, 29), Some((38.0, 1.0)));
+        assert_eq!(drawn(&anims, 0, 30), None);
     }
 
     /// Fever pops with `m_chainPopSpeed` 11 (`Player::startFever`): the same
