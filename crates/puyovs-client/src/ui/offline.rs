@@ -10,6 +10,8 @@
 
 use super::arena::{ArenaRect, ArenaText, spawn_arena};
 use super::charselect::{SlotClicked, spawn_char_select};
+use super::end_menu::spawn_end_menu;
+use super::ready_go::spawn_ready_go;
 use super::shell::MainPanel;
 use super::theme::{self, *};
 use super::widgets::{ButtonStyle, Choice, Picked, Select, TextField, button, select};
@@ -77,10 +79,6 @@ pub struct BannerHint;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct OfflinePause;
 
-/// "Play again", once the game is over.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct OfflinePlayAgain;
-
 /// "Quit": back to the setup form.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct OfflineQuit;
@@ -88,6 +86,10 @@ pub struct OfflineQuit;
 /// The arena's pause overlay.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PauseOverlay;
+
+/// The pause overlay's place in the arena's stack: over everything,
+/// the next holders ([`super::arena::HOLDER_Z`]) included.
+const PAUSE_Z: ZIndex = ZIndex(5);
 
 /// Where the game's Buttons are on the setup form: one of the three
 /// selects, or "Choose characters". Shown once a Button has moved it.
@@ -639,9 +641,12 @@ fn spawn_game(
     let (_, fit, banner) =
         spawn_arena_screen(&mut commands, *panel, OfflineView::Game, OfflineGameScreen);
     let root = spawn_arena(&mut commands, fit, seats, &skin);
+    spawn_ready_go(&mut commands, root, &skin);
+    spawn_end_menu(&mut commands, root, seats, &skin);
     commands.spawn((
         ChildOf(root),
         PauseOverlay,
+        PAUSE_Z,
         ArenaRect::new(0.0, 0.0, 640.0, 480.0),
         Node {
             position_type: PositionType::Absolute,
@@ -690,13 +695,6 @@ fn spawn_game(
     commands
         .spawn((
             ChildOf(banner),
-            OfflinePlayAgain,
-            button(ButtonStyle::Primary, Tr::new("offline-play-again")),
-        ))
-        .observe(request(OfflineRequest::Play));
-    commands
-        .spawn((
-            ChildOf(banner),
             OfflinePause,
             button(ButtonStyle::Ghost, Tr::new("offline-pause")),
         ))
@@ -741,8 +739,10 @@ fn follow_game_texts(
         .next()
         .is_none_or(|n| n.size().x * n.inverse_scale_factor() > HINT_MIN_WIDTH);
     for (mut tr, mut node) in &mut hints {
+        let menu = game.end_menu.is_some();
         tr.set_if_neq(Tr::new(match (over, game.solo()) {
-            (true, _) => "offline-hint-over",
+            (true, _) if menu => "offline-hint-over",
+            (true, _) => "offline-hint-done",
             (false, true) => "offline-hint",
             // Start gives up only a game alone.
             (false, false) => "offline-hint-versus",
@@ -753,29 +753,18 @@ fn follow_game_texts(
     }
 }
 
-type AgainOnly = (
-    With<OfflinePlayAgain>,
-    Without<OfflinePause>,
-    Without<PauseOverlay>,
-);
 type PauseOnly = (With<OfflinePause>, Without<PauseOverlay>);
 
-/// Play again shows once the game is over, Pause until then; the pause
-/// overlay while paused.
+/// Pause shows until the game is over (the end menu takes over then); the
+/// pause overlay while paused.
 fn follow_game_buttons(
     game: Option<Res<OfflineGame>>,
-    mut again: Query<&mut Node, AgainOnly>,
     mut pause: Query<(&mut Node, &Children), PauseOnly>,
     mut overlay: Query<&mut Node, With<PauseOverlay>>,
     mut labels: Query<&mut Tr>,
 ) {
     let Some(game) = game else { return };
     let over = game.is_over();
-    for mut node in &mut again {
-        if node.display != shown(over) {
-            node.display = shown(over);
-        }
-    }
     let label = Tr::new(if game.paused {
         "offline-resume"
     } else {

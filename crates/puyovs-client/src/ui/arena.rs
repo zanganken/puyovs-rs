@@ -121,6 +121,20 @@ impl SeatLayout {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct FieldNode(pub usize);
 
+/// A Seat's next-piece holder. Holders are drawn above the arena's
+/// round overlays ([`HOLDER_Z`]), so READY / GO never hides the next pairs.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct NextHolder(pub usize);
+
+/// The holders' place in the arena's stack: above READY / GO
+/// ([`super::ready_go::READY_GO_Z`]), below the lights, the menus and the
+/// pause overlay.
+pub const HOLDER_Z: ZIndex = ZIndex(2);
+
+/// The lights' place in the arena's stack: over the Seats, holders
+/// included, as Legacy draws them after every player (`Game.cpp:715-722`).
+pub const LIGHT_Z: ZIndex = ZIndex(3);
+
 /// A death cross: 0 on the spawn cell, 1 right of it (offline Endless).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeathCross(pub usize, pub usize);
@@ -374,6 +388,8 @@ pub fn spawn_arena(
         let holder = commands
             .spawn((
                 ChildOf(root),
+                NextHolder(seat),
+                HOLDER_Z,
                 sprite(ArenaRect::new(
                     l.next.x,
                     l.next.y,
@@ -556,6 +572,7 @@ pub fn spawn_arena(
         .spawn((
             ChildOf(root),
             LightLayer,
+            LIGHT_Z,
             LightSlots(0),
             ArenaRect::new(0.0, 0.0, ARENA.x, ARENA.y),
             Node {
@@ -680,7 +697,7 @@ fn root_scale(
 }
 
 /// Sizes every [`ArenaRect`] and [`ArenaText`] at its arena's scale.
-fn apply_arena_rects(
+pub(crate) fn apply_arena_rects(
     changed_roots: Query<(), Changed<ArenaRoot>>,
     mut rects: Query<(Entity, Ref<ArenaRect>, &mut Node)>,
     mut texts: Query<(Entity, &ArenaText, &mut TextFont)>,

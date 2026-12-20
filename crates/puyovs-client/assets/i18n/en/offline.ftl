@@ -48,10 +48,18 @@ offline-banner-over = Offline · { $rules } · game over
 offline-banner-won = Offline · { $rules } · you win
 offline-hint = Esc pause · Start give up · F11 fullscreen
 offline-hint-versus = Esc pause · F11 fullscreen
-offline-hint-over = Start play again · B back to setup
+# Once the game is over, before the end menu opens.
+offline-hint-done = F11 fullscreen
+offline-hint-over = Up/Down choose · A confirm
 offline-pause = Pause
 offline-resume = Resume
-offline-play-again = Play again
 offline-quit = Quit
 offline-paused = Paused
 offline-paused-hint = Press Esc or Select to resume, or B to quit.
+
+## The end-of-match menu in the field (drawn from Legacy's images when the
+## Content Folder has them)
+
+menu-rematch = Rematch
+menu-select-character = Select Character
+menu-quit = Quit

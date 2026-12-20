@@ -26,6 +26,9 @@ pub struct ArenaSkin {
     pub char_select: CharSelectArt,
     /// The fever field's background, 30 frames (`Data/Fever/f0-29.png`).
     pub fever_back: Vec<Handle<Image>>,
+    /// The end-of-match menu's entries (`Data/Menu/menu<i><j>.png`, 200×40):
+    /// Rematch, Select Character, Quit; `[i][0]` idle, `[i][1]` selected.
+    pub menu: [[Option<Handle<Image>>; 2]; 3],
     pub light: LightArt,
 }
 
@@ -49,6 +52,7 @@ impl Default for ArenaSkin {
             background: Background::default(),
             char_select: CharSelectArt::default(),
             fever_back: Vec::new(),
+            menu: Default::default(),
             light: LightArt::default(),
         }
     }
@@ -110,6 +114,10 @@ pub struct Background {
     pub fever_gauge: Option<Handle<Image>>,
     /// Fever time digits, 20×28 each.
     pub fever_counter: Option<Handle<Image>>,
+    /// READY and GO at the start of a round (`Animation/ready.png`,
+    /// `Animation/go.png`).
+    pub ready: Option<Handle<Image>>,
+    pub go: Option<Handle<Image>>,
 }
 
 /// The built-in skin and background.
@@ -117,6 +125,7 @@ pub const DEFAULT_PUYO: &str = "Puyo/Default.png";
 pub const DEFAULT_BACKGROUND: &str = "Backgrounds/Forest";
 pub const CHAR_SELECT: &str = "Data/CharSelect";
 pub const FEVER_BACK: &str = "Data/Fever";
+pub const MENU: &str = "Data/Menu";
 pub const DATA: &str = "Data";
 
 /// Decodes the PNG at `path` into `images`, or logs why it can't.
@@ -155,6 +164,8 @@ impl ArenaSkin {
             lose: image("lose.png"),
             fever_gauge: image("fgauge.png"),
             fever_counter: image("fcounter.png"),
+            ready: image("Animation/ready.png"),
+            go: image("Animation/go.png"),
         };
         let cs = folder.join(CHAR_SELECT);
         let mut image = |name: &str| load_png(&cs.join(name), images);
@@ -169,6 +180,10 @@ impl ArenaSkin {
         let fever_back = (0..30)
             .map_while(|i| load_png(&fever.join(format!("f{i}.png")), images))
             .collect();
+        let menu_dir = folder.join(MENU);
+        let menu = std::array::from_fn(|i| {
+            std::array::from_fn(|j| load_png(&menu_dir.join(format!("menu{i}{j}.png")), images))
+        });
         let data = folder.join(DATA);
         let light = LightArt {
             ball: load_png(&data.join("Light.png"), images),
@@ -186,6 +201,7 @@ impl ArenaSkin {
             background,
             char_select,
             fever_back,
+            menu,
             light,
         }
     }

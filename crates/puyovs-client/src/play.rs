@@ -19,6 +19,7 @@
 use crate::charselect::{CharacterSelect, SelectOutcome};
 use crate::controls::ButtonSampler;
 use crate::cpu::Cpu;
+use crate::end_menu::{self, EndChoice, EndMenu};
 use crate::session::Section;
 use crate::show::{Light, Lights, SeatShow};
 use bevy::prelude::*;
@@ -245,9 +246,6 @@ impl OfflineSetup {
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub struct LastPicks(pub Vec<u8>);
 
-/// Ticks after a game ends before Start plays again.
-pub const RESTART_DELAY: u32 = 60;
-
 /// An offline game: the player on Seat 0, a CPU on each other Seat.
 #[derive(Resource, Debug, Clone)]
 pub struct OfflineGame {
@@ -255,6 +253,10 @@ pub struct OfflineGame {
     pub paused: bool,
     /// The Tick the player's Seat lost or won on.
     pub over_at: Option<u32>,
+    /// The Tick on which no Seat was playing any more.
+    pub settled_at: Option<u32>,
+    /// Legacy's in-field end-of-match menu, once open.
+    pub end_menu: Option<EndMenu>,
     /// Each Seat's Character Slot.
     characters: Vec<u8>,
     /// The CPUs of Seats 1 and up.
@@ -275,6 +277,8 @@ impl OfflineGame {
             setup,
             paused: false,
             over_at: None,
+            settled_at: None,
+            end_menu: None,
             characters,
             cpus,
             last: Buttons::NONE,
@@ -318,8 +322,8 @@ pub enum OfflineRequest {
     /// Pick this Character Slot for whoever is choosing (a click on the
     /// grid).
     Pick(u8),
-    /// Start a game with the characters picked, or once a game is over,
-    /// play it again with the same ones.
+    /// Start a game with the characters picked, or once a game is over
+    /// (Rematch on the end menu), play it again with the same ones.
     Play,
     /// Pause, or resume.
     TogglePause,
@@ -368,6 +372,9 @@ fn handle_requests(
     for request in requests.read() {
         match request {
             OfflineRequest::ChooseCharacters => {
+                // From the end menu, the game is over and done with.
+                commands.remove_resource::<OfflineGame>();
+                commands.remove_resource::<ArenaMatch>();
                 commands.insert_resource(CharacterSelect::new(
                     usize::from(setup.players.clamp(1, MAX_PLAYERS)),
                     &last_picks.0,
@@ -472,24 +479,42 @@ fn tick_offline(
         let seat = i + 1;
         input = input.hold(seat, cpu.buttons(arena.current().view().seat(seat)));
     }
+    // Legacy plays the menu before the players (`Game::playGame`).
+    if let Some(menu) = game.end_menu.as_mut()
+        && let Some(choice) = menu.tick(fresh)
+    {
+        requests.write(match choice {
+            EndChoice::Rematch => OfflineRequest::Play,
+            EndChoice::SelectCharacter => OfflineRequest::ChooseCharacters,
+            EndChoice::Quit => OfflineRequest::Quit,
+        });
+    }
     let seat_lost = arena.current().view().seat(0).lost();
     if game.solo() && buttons.contains(Buttons::START) && !seat_lost {
         input = input.give_up(0);
     }
     arena.tick(input);
-    let tick = arena.current().view().tick();
-    let player = arena.current().view().seat(0);
+    let view = arena.current().view();
+    let tick = view.tick();
+    let player = view.seat(0);
     if game.over_at.is_none() && (player.lost() || player.won()) {
         game.over_at = Some(tick);
     }
-    if let Some(over) = game.over_at
-        && tick >= over + RESTART_DELAY
+    let playing = (0..view.seat_count()).any(|i| {
+        let seat = view.seat(i);
+        !seat.lost() && !seat.won()
+    });
+    if game.settled_at.is_none() && !playing {
+        game.settled_at = Some(tick);
+    }
+    if let Some(settled) = game.settled_at
+        && game.end_menu.is_none()
+        && end_menu::opens(settled, tick)
     {
-        if fresh.contains(Buttons::START) {
-            requests.write(OfflineRequest::Play);
-        } else if fresh.contains(Buttons::B) {
-            requests.write(OfflineRequest::Quit);
-        }
+        game.end_menu = Some(EndMenu::default());
+        // `Game::checkEnd` releases everyone's Buttons as the menu opens.
+        sampler.release_all();
+        game.last = Buttons::NONE;
     }
 }
 
