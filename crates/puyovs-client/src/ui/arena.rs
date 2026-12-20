@@ -5,9 +5,13 @@
 //! [`ArenaFit`] area; every frame it draws the [`ArenaMatch`]: fields
 //! (background, death cross, linked puyo sprites, the falling piece),
 //! borders, next-piece holders, garbage trays, score digits and win/lose
-//! art. Falling, squash and bounce are interpolated between Ticks with the
-//! fixed timestep's overstep. Without the built-in skin the reference
-//! prototype's placeholder look is drawn instead.
+//! art, and in the Fever Rule Sets the fever gauge, fever time and the
+//! fever field's background. Falling, squash and bounce, and the
+//! animations [`crate::show`] steps per Tick (the next pair's slide, the
+//! piece's turn and slide, eyes, the score flash, the field falling away
+//! on a loss, the field's turn into fever), are interpolated between Ticks
+//! with the fixed timestep's overstep. Without the built-in skin the
+//! reference prototype's placeholder look is drawn instead.
 //!
 //! Every position is in arena units (the 640×480 block); [`ArenaRect`]
 //! turns them into pixels at the current scale. A screen adds its own
@@ -17,6 +21,7 @@
 
 use super::theme;
 use crate::play::{ArenaMatch, Cue};
+use crate::show::{self, SeatShow, SpritePart};
 use crate::skin::ArenaSkin;
 use bevy::prelude::*;
 use puyovs_core::game::{Color as PuyoColor, Event, Match, PuyoKind, RuleSetKind, SeatView};
@@ -129,9 +134,29 @@ struct CellSprite {
 #[derive(Component, Debug, Clone, Copy)]
 struct PieceSprite(usize, usize);
 
-/// One of the next pair's and next-next pair's puyos.
+/// One of the holder's sprites: three pairs of up to two puyos and two
+/// eyes each.
 #[derive(Component, Debug, Clone, Copy)]
 struct NextSprite(usize, usize);
+
+/// Sprites in a holder: 3 pairs × (2 puyos + 2 eyes).
+const NEXT_SPRITES: usize = 12;
+
+/// The fever field's background, under a field's puyos.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct FeverBack(pub usize);
+
+/// One of a Seat's 7 fever gauge lights, or its glow over it.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct GaugeLight {
+    pub seat: usize,
+    pub light: usize,
+    pub glow: bool,
+}
+
+/// One of the fever time's two digits.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct GaugeDigit(pub usize, pub usize);
 
 #[derive(Component, Debug, Clone, Copy)]
 struct TraySprite(usize, usize);
@@ -218,6 +243,7 @@ fn sprite(rect: ArenaRect) -> impl Bundle {
         },
         ImageNode::default(),
         BackgroundColor(Color::NONE),
+        UiTransform::IDENTITY,
         Pickable::IGNORE,
     )
 }
@@ -273,6 +299,19 @@ pub fn spawn_arena(
             .insert(image_or(field_back, Color::BLACK.with_alpha(0.67)))
             .id();
         let s = l.scale;
+        let mut back = commands.spawn((
+            ChildOf(field),
+            FeverBack(seat),
+            sprite(ArenaRect::new(0.0, 0.0, FIELD.x * s, FIELD.y * s)),
+        ));
+        back.insert(Node {
+            position_type: PositionType::Absolute,
+            display: Display::None,
+            ..default()
+        });
+        if skin.fever_back.is_empty() {
+            back.insert(BackgroundColor(Color::srgb_u8(0x20, 0x20, 0x60)));
+        }
         for i in 0..2 {
             let mut cross = commands.spawn((
                 ChildOf(field),
@@ -351,12 +390,84 @@ pub fn spawn_arena(
             })
             .insert(image_or(holder_image, Color::BLACK.with_alpha(0.4)))
             .id();
-        for i in 0..4 {
+        for i in 0..NEXT_SPRITES {
             commands.spawn((
                 ChildOf(holder),
                 NextSprite(seat, i),
                 sprite(ArenaRect::new(0.0, 0.0, 0.0, 0.0)),
             ));
+        }
+        // The fever gauge beside the holder, shown in the Fever Rule Sets.
+        for (light, &(at, size, tile)) in show::gauge_lights(l.local).iter().enumerate() {
+            for glow in [false, true] {
+                let half = 20.0 * size;
+                let mut node = commands.spawn((
+                    ChildOf(root),
+                    GaugeLight { seat, light, glow },
+                    sprite(ArenaRect::new(
+                        l.next.x + (at.x - half) * s,
+                        l.next.y + (at.y - half) * s,
+                        2.0 * half * s,
+                        2.0 * half * s,
+                    )),
+                ));
+                node.insert(Node {
+                    position_type: PositionType::Absolute,
+                    display: Display::None,
+                    ..default()
+                });
+                match &bg.fever_gauge {
+                    Some(h) => {
+                        let row = if glow { 40.0 } else { 0.0 };
+                        node.insert(ImageNode {
+                            rect: Some(Rect::new(tile.min.x, row, tile.max.x, row + 40.0)),
+                            ..ImageNode::new(h.clone())
+                        });
+                    }
+                    None if !glow => {
+                        node.insert(Node {
+                            position_type: PositionType::Absolute,
+                            display: Display::None,
+                            border_radius: BorderRadius::all(percent(50)),
+                            ..default()
+                        });
+                    }
+                    None => {}
+                }
+            }
+        }
+        let at = show::gauge_seconds_at(l.local);
+        for i in 0..2 {
+            let x = at.x - 10.0 + 20.0 * i as f32;
+            let mut digit = commands.spawn((
+                ChildOf(root),
+                GaugeDigit(seat, i),
+                sprite(ArenaRect::new(
+                    l.next.x + (x - 10.0) * s,
+                    l.next.y + (at.y - 14.0) * s,
+                    20.0 * s,
+                    28.0 * s,
+                )),
+            ));
+            digit.insert(Node {
+                position_type: PositionType::Absolute,
+                display: Display::None,
+                justify_content: JustifyContent::Center,
+                ..default()
+            });
+            match &bg.fever_counter {
+                Some(h) => {
+                    digit.insert(ImageNode::new(h.clone()));
+                }
+                None => {
+                    digit.with_child((
+                        Text::default(),
+                        ArenaText(22.0 * s),
+                        theme::font_weight(22.0, theme::BOLD),
+                        TextColor(Color::WHITE),
+                    ));
+                }
+            }
         }
         for i in 0..TRAY_SPRITES {
             commands.spawn((
@@ -532,6 +643,8 @@ struct Pop {
     y: i32,
     color: PuyoColor,
     start: u32,
+    /// `m_chainPopSpeed`: 25, or 11 in fever.
+    speed: f32,
 }
 
 /// What the arena animates beyond the Match's own state.
@@ -544,8 +657,10 @@ pub struct ArenaAnimations {
 /// Legacy's bounce timer: from 2, +2 per Tick (`m_puyoBounceSpeed`), over
 /// at 50 (`m_puyoBounceEnd`).
 const BOUNCE_END: f32 = 50.0;
-/// Ticks a popped group stays on screen (`m_chainPopSpeed` in Tsu).
-const POP_TICKS: f32 = 24.0;
+/// `m_chainPopSpeed`: a popped group shrinks away over it, one Tick less
+/// than it on screen; fever's is shorter (`Player::startFever`).
+const POP_SPEED: f32 = 25.0;
+const FEVER_POP_SPEED: f32 = 11.0;
 
 impl ArenaAnimations {
     fn take(&mut self, cues: Vec<(u32, Cue)>, m: &Match) {
@@ -553,6 +668,11 @@ impl ArenaAnimations {
             match cue {
                 Cue::Landed { seat, x, y } => self.land(m.view().seat(seat), seat, x, y, tick),
                 Cue::Event(Event::Popped { seat, groups, .. }) => {
+                    let speed = if m.view().seat(seat).fever().active {
+                        FEVER_POP_SPEED
+                    } else {
+                        POP_SPEED
+                    };
                     for g in groups {
                         for (x, y) in g.cells {
                             self.pops.push(Pop {
@@ -561,6 +681,7 @@ impl ArenaAnimations {
                                 y,
                                 color: g.color,
                                 start: tick,
+                                speed,
                             });
                         }
                     }
@@ -616,13 +737,14 @@ impl ArenaAnimations {
             .iter()
             .find(|p| p.seat == seat && p.x == x && p.y == y)
             .map(|p| ((time - p.start as f32).max(0.0), p))
-            .filter(|(e, _)| *e < POP_TICKS)
+            .filter(|(e, p)| *e < p.speed - 1.0)
     }
 
     fn expire(&mut self, time: f32) {
         self.bounces
             .retain(|b| 2.0 + 2.0 * (time - b.start as f32) < BOUNCE_END);
-        self.pops.retain(|p| time - (p.start as f32) < POP_TICKS);
+        self.pops
+            .retain(|p| time - (p.start as f32) < p.speed - 1.0);
     }
 }
 
@@ -664,6 +786,31 @@ struct Look {
     rect: ArenaRect,
     tile: Option<Rect>,
     kind: Option<PuyoKind>,
+    /// Degrees clockwise about the rect's centre.
+    angle: f32,
+}
+
+impl Look {
+    fn new(rect: ArenaRect, tile: Option<Rect>, kind: Option<PuyoKind>) -> Self {
+        Self {
+            rect,
+            tile,
+            kind,
+            angle: 0.0,
+        }
+    }
+
+    /// A sheet sprite placed in a Seat's own units, offset by `origin`.
+    fn part(part: &SpritePart, scale: f32, origin: Vec2) -> Self {
+        let size = part.tile.size() * part.scale * scale;
+        let c = origin + part.centre() * scale;
+        Self {
+            rect: ArenaRect::new(c.x - size.x / 2.0, c.y - size.y / 2.0, size.x, size.y),
+            tile: Some(part.tile),
+            kind: Some(part.kind),
+            angle: part.angle,
+        }
+    }
 }
 
 /// The rect of a 32 px puyo whose bottom centre is at `(cx, bottom)`,
@@ -694,14 +841,14 @@ fn cell_look(
         let scale = if e < 10.0 {
             1.3
         } else {
-            1.3 - 1.3 * (e - 10.0) / 25.0
+            1.3 - 1.3 * (e - 10.0) / pop.speed
         };
         let bottom = row_bottom(y as f32) - ROW / 2.0 + PUYO * scale / 2.0;
-        return Some(Look {
-            rect: puyo_rect(l, cx, bottom, scale, scale),
-            tile: Some(pop_tile(pop.color)),
-            kind: Some(PuyoKind::Color(pop.color)),
-        });
+        return Some(Look::new(
+            puyo_rect(l, cx, bottom, scale, scale),
+            Some(pop_tile(pop.color)),
+            Some(PuyoKind::Color(pop.color)),
+        ));
     }
     let p = view.cell(x, y)?;
     let rise = match before.cell(x, y) {
@@ -716,6 +863,18 @@ fn cell_look(
         None
     };
     let (sx, sy, dy) = bounce.map_or((1.0, 1.0, 0.0), |(t, b)| bounce_shape(t, b));
+    // A lost field falls away, every puyo on its own (`Field::loseDrop`).
+    let losing = view.lose_timer() > 0;
+    let fallen = if losing {
+        let t = show::lerp(
+            before.lose_timer() as f32,
+            view.lose_timer() as f32,
+            moment.alpha,
+        );
+        show::lose_drop(x, t)
+    } else {
+        0.0
+    };
     let landed = |nx: i32, ny: i32| {
         (0..VISIBLE_ROWS).contains(&ny)
             && view
@@ -723,23 +882,37 @@ fn cell_look(
                 .is_some_and(|n| n.kind == p.kind && n.rise == 0)
             && anims.bounce_at(seat, nx, ny, moment.time).is_none()
     };
-    let links = if p.rise == 0 && bounce.is_none() && matches!(p.kind, PuyoKind::Color(_)) {
-        u32::from(landed(x, y - 1))
-            + 2 * u32::from(landed(x, y + 1))
-            + 4 * u32::from(landed(x + 1, y))
-            + 8 * u32::from(landed(x - 1, y))
-    } else {
-        0
-    };
-    Some(Look {
-        rect: puyo_rect(l, cx, row_bottom(y as f32) - rise / 4.0 + dy, sx, sy),
-        tile: Some(puyo_tile(p.kind, links)),
-        kind: Some(p.kind),
-    })
+    let links =
+        if !losing && p.rise == 0 && bounce.is_none() && matches!(p.kind, PuyoKind::Color(_)) {
+            u32::from(landed(x, y - 1))
+                + 2 * u32::from(landed(x, y + 1))
+                + 4 * u32::from(landed(x + 1, y))
+                + 8 * u32::from(landed(x - 1, y))
+        } else {
+            0
+        };
+    Some(Look::new(
+        puyo_rect(
+            l,
+            cx,
+            row_bottom(y as f32) - rise / 4.0 + dy + fallen,
+            sx,
+            sy,
+        ),
+        Some(puyo_tile(p.kind, links)),
+        Some(p.kind),
+    ))
 }
 
-/// The falling piece's puyos: each cell, eased down between Ticks.
-fn piece_looks(moment: &Moment, l: &SeatLayout, seat: usize) -> Vec<Look> {
+/// The falling piece's sprites (`MovePuyo::draw`): eased down, sideways
+/// and round between Ticks, with a triplet's or quadruplet's eyes.
+fn piece_looks(
+    moment: &Moment,
+    shows: (&SeatShow, &SeatShow),
+    l: &SeatLayout,
+    seat: usize,
+    quad_centre: f32,
+) -> Vec<Look> {
     let view = moment.current.view().seat(seat);
     let Some(piece) = view.piece() else {
         return Vec::new();
@@ -749,65 +922,55 @@ fn piece_looks(moment: &Moment, l: &SeatLayout, seat: usize) -> Vec<Look> {
     let lift = |fall: i32| (100 - fall.clamp(0, 100)) as f32 / 100.0;
     let height = |p: &puyovs_core::game::PieceView| p.cells[0].1 as f32 + lift(p.fall_counter);
     let mut offset = lift(piece.fall_counter);
+    let mut angle = show::piece_angle(&piece);
+    let mut x = shows.1.piece_x;
     let before = moment.previous.view().seat(seat);
     if let Some(old) = before.piece()
         && before.turns() == view.turns()
     {
         let (from, to) = (height(&old), height(&piece));
         offset += (from - to) * (1.0 - moment.alpha);
+        angle = show::lerp_angle(show::piece_angle(&old), angle, moment.alpha);
+        x = show::lerp(shows.0.piece_x, x, moment.alpha);
     }
-    piece
-        .cells
+    let (_, y, _) = piece.cells[0];
+    let axis = vec2(x, row_bottom(y as f32) - offset * ROW - PUYO / 2.0);
+    show::piece_sprites(&piece, axis, angle, quad_centre)
         .iter()
-        .copied()
-        .chain(piece.more.iter().flatten().copied())
-        .map(|(x, y, color)| {
-            let cx = COLUMN * x as f32 + COLUMN / 2.0;
-            let bottom = row_bottom(y as f32) - offset * ROW;
-            Look {
-                rect: puyo_rect(l, cx, bottom, 1.0, 1.0),
-                tile: Some(puyo_tile(PuyoKind::Color(color), 0)),
-                kind: Some(PuyoKind::Color(color)),
-            }
+        .map(|part| Look::part(part, l.scale, Vec2::ZERO))
+        .collect()
+}
+
+/// The holder's sprites (`NextPuyo::draw`), eased between Ticks; sprites
+/// wholly outside the holder are not drawn.
+fn next_looks(
+    shows: (&SeatShow, &SeatShow),
+    alpha: f32,
+    l: &SeatLayout,
+    quad_centre: f32,
+) -> Vec<Option<Look>> {
+    let (before, now) = (&shows.0.next, &shows.1.next);
+    let mut next = now.clone();
+    if before.pairs == now.pairs {
+        next.pair1_y = show::lerp(before.pair1_y, now.pair1_y, alpha);
+        next.pair2_x = show::lerp(before.pair2_x, now.pair2_x, alpha);
+        next.pair2_y = show::lerp(before.pair2_y, now.pair2_y, alpha);
+        next.pair3_y = show::lerp(before.pair3_y, now.pair3_y, alpha);
+        next.pair2_scale = show::lerp(before.pair2_scale, now.pair2_scale, alpha);
+    }
+    let holder = Rect::new(0.0, 0.0, NEXT_HOLDER.x * l.scale, NEXT_HOLDER.y * l.scale);
+    show::holder_sprites(&next, l.local, quad_centre)
+        .iter()
+        .map(|part| {
+            let look = Look::part(part, l.scale, Vec2::ZERO);
+            (!look.rect.0.intersect(holder).is_empty()).then_some(look)
         })
         .collect()
 }
 
-/// The next pair at full size and the next-next pair at 22 px
-/// (`NextPuyo`): centres measured from Build 31.
-fn next_looks(view: &SeatView, l: &SeatLayout) -> Vec<Look> {
-    let pairs = view.next_pairs();
-    let (bx, sx) = if l.local { (25.0, 47.0) } else { (40.0, 18.0) };
-    let s = l.scale;
-    let mut out = Vec::new();
-    let mut put = |color: PuyoColor, cx: f32, cy: f32, size: f32| {
-        let kind = PuyoKind::Color(color);
-        out.push(Look {
-            rect: ArenaRect::new(
-                (cx - size / 2.0) * s,
-                (cy - size / 2.0) * s,
-                size * s,
-                size * s,
-            ),
-            tile: Some(puyo_tile(kind, 0)),
-            kind: Some(kind),
-        });
-    };
-    // The second puyo above the axis, as the piece comes in.
-    if let Some(&(axis, second)) = pairs.first() {
-        put(second, bx, 26.0, PUYO);
-        put(axis, bx, 58.0, PUYO);
-    }
-    if let Some(&(axis, second)) = pairs.get(1) {
-        put(second, sx, 86.0, 22.0);
-        put(axis, sx, 108.0, 22.0);
-    }
-    out
-}
-
 /// Applies `look` to a sprite, or hides it.
 fn show(
-    (mut rect, mut node, mut image, mut fill): SpriteParts,
+    (mut rect, mut node, mut image, mut fill, mut transform): SpriteParts,
     look: Option<Look>,
     sheet: &Option<Handle<Image>>,
 ) {
@@ -821,6 +984,10 @@ fn show(
         node.display = Display::Flex;
     }
     rect.set_if_neq(look.rect);
+    let turn = Rot2::degrees(look.angle);
+    if transform.rotation != turn {
+        transform.rotation = turn;
+    }
     match sheet {
         Some(h) => {
             if image.image != *h || image.rect != look.tile {
@@ -844,6 +1011,7 @@ type SpriteParts<'a> = (
     Mut<'a, Node>,
     Mut<'a, ImageNode>,
     Mut<'a, BackgroundColor>,
+    Mut<'a, UiTransform>,
 );
 
 type SpriteQuery<'w, 's, M> = Query<
@@ -855,6 +1023,7 @@ type SpriteQuery<'w, 's, M> = Query<
         &'static mut Node,
         &'static mut ImageNode,
         &'static mut BackgroundColor,
+        &'static mut UiTransform,
     ),
 >;
 
@@ -897,7 +1066,7 @@ fn draw_cells(
     let Some(arena) = arena else { return };
     let moment = moment(&arena, &fixed);
     let seats = moment.current.view().seat_count();
-    for (c, rect, node, image, fill) in &mut cells {
+    for (c, rect, node, image, fill, transform) in &mut cells {
         if c.seat >= seats {
             continue;
         }
@@ -909,7 +1078,7 @@ fn draw_cells(
             c.x,
             c.y,
         );
-        show((rect, node, image, fill), look, &skin.puyo);
+        show((rect, node, image, fill, transform), look, &skin.puyo);
     }
 }
 
@@ -923,30 +1092,36 @@ fn draw_pieces(
     let moment = moment(&arena, &fixed);
     let seats = moment.current.view().seat_count();
     let looks: Vec<Vec<Look>> = (0..seats)
-        .map(|seat| piece_looks(&moment, &SeatLayout::of(seat, seats), seat))
+        .map(|seat| {
+            let shows = (arena.previous_show(seat), arena.show(seat));
+            let l = SeatLayout::of(seat, seats);
+            piece_looks(&moment, shows, &l, seat, skin.quad_centre)
+        })
         .collect();
-    for (p, rect, node, image, fill) in &mut pieces {
+    for (p, rect, node, image, fill, transform) in &mut pieces {
         let look = looks.get(p.0).and_then(|l| l.get(p.1)).cloned();
-        show((rect, node, image, fill), look, &skin.puyo);
+        show((rect, node, image, fill, transform), look, &skin.puyo);
     }
 }
 
 fn draw_next(
     arena: Option<Res<ArenaMatch>>,
+    fixed: Res<Time<Fixed>>,
     skin: Res<ArenaSkin>,
     mut nexts: SpriteQuery<NextSprite>,
 ) {
     let Some(arena) = arena else { return };
-    let view = arena.current().view();
-    let seats = view.seat_count();
-    for (n, rect, node, image, fill) in &mut nexts {
-        if n.0 >= seats {
-            continue;
-        }
-        let look = next_looks(&view.seat(n.0), &SeatLayout::of(n.0, seats))
-            .into_iter()
-            .nth(n.1);
-        show((rect, node, image, fill), look, &skin.puyo);
+    let seats = arena.current().view().seat_count();
+    let alpha = fixed.overstep_fraction().clamp(0.0, 1.0);
+    let looks: Vec<Vec<Option<Look>>> = (0..seats)
+        .map(|seat| {
+            let shows = (arena.previous_show(seat), arena.show(seat));
+            next_looks(shows, alpha, &SeatLayout::of(seat, seats), skin.quad_centre)
+        })
+        .collect();
+    for (n, rect, node, image, fill, transform) in &mut nexts {
+        let look = looks.get(n.0).and_then(|l| l.get(n.1)).cloned().flatten();
+        show((rect, node, image, fill, transform), look, &skin.puyo);
     }
 }
 
@@ -958,7 +1133,7 @@ fn draw_trays(
     let Some(arena) = arena else { return };
     let view = arena.current().view();
     let seats = view.seat_count();
-    for (t, rect, node, image, fill) in &mut trays {
+    for (t, rect, node, image, fill, transform) in &mut trays {
         if t.0 >= seats {
             continue;
         }
@@ -982,16 +1157,13 @@ fn draw_trays(
                     let c = rect.0.center();
                     rect = ArenaRect(Rect::new(c.x - half, c.y - half, c.x + half, c.y + half));
                 }
-                Look {
-                    rect,
-                    tile: Some(tile),
-                    kind: Some(PuyoKind::Nuisance),
-                }
+                Look::new(rect, Some(tile), Some(PuyoKind::Nuisance))
             });
-        show((rect, node, image, fill), look, &skin.puyo);
+        show((rect, node, image, fill, transform), look, &skin.puyo);
     }
 }
 
+/// Scores, or a link's point × bonus for a while after it.
 fn draw_scores(
     arena: Option<Res<ArenaMatch>>,
     skin: Res<ArenaSkin>,
@@ -1001,32 +1173,39 @@ fn draw_scores(
     let Some(arena) = arena else { return };
     let view = arena.current().view();
     let seats = view.seat_count();
-    for (d, rect, node, image, fill) in &mut digits {
+    let glyphs = |seat: usize| {
+        arena
+            .show(seat)
+            .score_glyphs(view.seat(seat).score(), view.tick())
+    };
+    for (d, rect, node, image, fill, transform) in &mut digits {
         if d.0 >= seats {
             continue;
         }
-        let score = view.seat(d.0).score().max(0) as u64;
-        let digit = (score / 10u64.pow((DIGITS - 1 - d.1) as u32)) % 10;
-        let x = 20.0 * digit as f32;
-        let look = Look {
-            rect: SeatLayout::of(d.0, seats).at(
-                6.0 + DIGIT.x * d.1 as f32,
-                344.0,
-                DIGIT.x,
-                DIGIT.y,
-            ),
-            tile: Some(Rect::new(x, 0.0, x + 20.0, 34.0)),
-            kind: None,
-        };
+        let look = glyphs(d.0)[d.1].map(|g| {
+            let x = 20.0 * f32::from(g);
+            Look::new(
+                SeatLayout::of(d.0, seats).at(6.0 + DIGIT.x * d.1 as f32, 344.0, DIGIT.x, DIGIT.y),
+                Some(Rect::new(x, 0.0, x + 20.0, 34.0)),
+                None,
+            )
+        });
         show(
-            (rect, node, image, fill),
-            Some(look),
+            (rect, node, image, fill, transform),
+            look,
             &skin.background.score,
         );
     }
     for (score, mut text) in &mut texts {
         if score.0 < seats {
-            let value = format!("{:010}", view.seat(score.0).score().max(0));
+            let value: String = glyphs(score.0)
+                .iter()
+                .map(|g| match g {
+                    None => ' ',
+                    Some(show::TIMES_GLYPH) => '×',
+                    Some(d) => char::from(b'0' + d),
+                })
+                .collect();
             if text.0 != value {
                 text.0 = value;
             }
@@ -1043,15 +1222,19 @@ fn set_display(node: &mut Mut<Node>, on: bool) {
 
 type CrossOnly = (Without<LoseArt>, Without<WinArt>);
 
-/// Death crosses, and win and lose art.
+/// Death crosses, and win and lose art: the win art sways up and down from
+/// the moment the Seat wins; the lose art shows 60 Ticks into the loss and
+/// swells and shrinks (`Player::drawWin`, `drawLose`).
 fn draw_marks(
     arena: Option<Res<ArenaMatch>>,
+    fixed: Res<Time<Fixed>>,
     mut crosses: Query<(&DeathCross, &mut Node), CrossOnly>,
-    mut loses: Query<(&LoseArt, &mut Node), Without<WinArt>>,
-    mut wins: Query<(&WinArt, &mut Node), Without<LoseArt>>,
+    mut loses: Query<(&LoseArt, &mut Node, &mut UiTransform), Without<WinArt>>,
+    mut wins: Query<(&WinArt, &mut Node, &mut ArenaRect), Without<LoseArt>>,
 ) {
     let Some(arena) = arena else { return };
-    let view = arena.current().view();
+    let alpha = fixed.overstep_fraction().clamp(0.0, 1.0);
+    let (view, before) = (arena.current().view(), arena.previous().view());
     let seats = view.seat_count();
     // Every Rule Set but Tsu also loses on the cell right of the spawn cell
     // (`m_doubleSpawn`), and Legacy marks it too.
@@ -1059,11 +1242,162 @@ fn draw_marks(
     for (cross, mut node) in &mut crosses {
         set_display(&mut node, cross.0 < seats && (cross.1 == 0 || double_spawn));
     }
-    for (art, mut node) in &mut loses {
-        set_display(&mut node, art.0 < seats && view.seat(art.0).lost());
+    for (art, mut node, mut transform) in &mut loses {
+        let scale = (art.0 < seats && view.seat(art.0).lost())
+            .then(|| {
+                let t = show::lerp(
+                    before.seat(art.0).lose_timer() as f32,
+                    view.seat(art.0).lose_timer() as f32,
+                    alpha,
+                );
+                show::lose_art_scale(t)
+            })
+            .flatten();
+        set_display(&mut node, scale.is_some());
+        let scale = Vec2::splat(scale.unwrap_or(1.0));
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
     }
-    for (art, mut node) in &mut wins {
-        set_display(&mut node, art.0 < seats && view.seat(art.0).won());
+    for (art, mut node, mut rect) in &mut wins {
+        let won = art.0 < seats && view.seat(art.0).won();
+        set_display(&mut node, won);
+        if won {
+            let l = SeatLayout::of(art.0, seats);
+            let t = show::lerp(
+                arena.previous_show(art.0).won_for as f32,
+                arena.show(art.0).won_for as f32,
+                alpha,
+            );
+            let (w, h) = (128.0, 61.0);
+            rect.set_if_neq(l.at(96.0 - w / 2.0, 84.0 - h / 2.0 + show::win_art_sway(t), w, h));
+        }
+    }
+}
+
+/// The fever in the arena: the field turning over into and out of fever,
+/// the fever background (a new frame every 2 Ticks, tinted by the colour of
+/// the fever chain), and in the Fever Rule Sets the gauge and fever time.
+#[allow(clippy::type_complexity)]
+fn draw_fever(
+    arena: Option<Res<ArenaMatch>>,
+    fixed: Res<Time<Fixed>>,
+    skin: Res<ArenaSkin>,
+    mut fields: Query<(&FieldNode, &mut UiTransform, &mut ImageNode), Without<FeverBack>>,
+    mut backs: Query<
+        (&FeverBack, &mut Node, &mut ImageNode, &mut BackgroundColor),
+        (Without<FieldNode>, Without<GaugeLight>, Without<GaugeDigit>),
+    >,
+    mut lights: Query<
+        (&GaugeLight, &mut Node, &mut ImageNode, &mut BackgroundColor),
+        (Without<FieldNode>, Without<FeverBack>, Without<GaugeDigit>),
+    >,
+    mut digits: Query<
+        (&GaugeDigit, &mut Node, &mut ImageNode, Option<&Children>),
+        (Without<FieldNode>, Without<FeverBack>, Without<GaugeLight>),
+    >,
+    mut texts: Query<&mut Text>,
+) {
+    let Some(arena) = arena else { return };
+    let alpha = fixed.overstep_fraction().clamp(0.0, 1.0);
+    let (view, before) = (arena.current().view(), arena.previous().view());
+    let seats = view.seat_count();
+    let tick = view.tick();
+    let gauge_shown = !matches!(view.rule_set(), RuleSetKind::Tsu | RuleSetKind::Endless);
+    for (field, mut transform, mut image) in &mut fields {
+        if field.0 >= seats {
+            continue;
+        }
+        let (s, b) = (view.seat(field.0), before.seat(field.0));
+        let mut t = s.fever().transition as f32;
+        if b.phase() == s.phase() {
+            t = show::lerp(b.fever().transition as f32, t, alpha);
+        }
+        let scale = vec2(show::fever_turn_scale(s.phase(), t), 1.0);
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
+        // The normal field's background gives way to the fever one.
+        let shown = if show::shows_fever_field(&s) {
+            0.0
+        } else {
+            1.0
+        };
+        if image.color.alpha() != shown {
+            image.color.set_alpha(shown);
+        }
+    }
+    for (back, mut node, mut image, mut fill) in &mut backs {
+        let on = back.0 < seats && show::shows_fever_field(&view.seat(back.0));
+        set_display(&mut node, on);
+        if !on {
+            continue;
+        }
+        let [r, g, b] = arena.show(back.0).fever_tint;
+        let tint = Color::srgb(r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
+        if let Some(frame) = skin
+            .fever_back
+            .get(show::fever_frame(tick) % skin.fever_back.len().max(1))
+        {
+            if image.image != *frame {
+                image.image = frame.clone();
+            }
+            if image.color != tint {
+                image.color = tint;
+            }
+        } else {
+            fill.set_if_neq(BackgroundColor(tint.darker(0.3)));
+        }
+    }
+    for (light, mut node, mut image, mut fill) in &mut lights {
+        let on = gauge_shown && light.seat < seats;
+        set_display(&mut node, on);
+        if !on {
+            continue;
+        }
+        let shown = view.seat(light.seat).fever().shown;
+        let [r, g, b] = show::gauge_light_tint(light.light, shown, tick);
+        let tint = if light.glow {
+            Color::WHITE
+        } else {
+            Color::srgb(r, g, b)
+        };
+        if skin.background.fever_gauge.is_some() {
+            if image.color != tint {
+                image.color = tint;
+            }
+        } else if !light.glow {
+            fill.set_if_neq(BackgroundColor(tint));
+        }
+    }
+    for (digit, mut node, mut image, children) in &mut digits {
+        let on = gauge_shown && digit.0 < seats;
+        set_display(&mut node, on);
+        if !on {
+            continue;
+        }
+        let secs = show::gauge_seconds(view.seat(digit.0).fever().seconds);
+        let d = if digit.1 == 0 {
+            secs / 10 % 10
+        } else {
+            secs % 10
+        };
+        if skin.background.fever_counter.is_some() {
+            let x = 20.0 * d as f32;
+            let tile = Some(Rect::new(x, 0.0, x + 20.0, 28.0));
+            if image.rect != tile {
+                image.rect = tile;
+            }
+        } else if let Some(children) = children {
+            for child in children.iter() {
+                if let Ok(mut text) = texts.get_mut(child) {
+                    let value = d.to_string();
+                    if text.0 != value {
+                        text.0 = value;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1083,6 +1417,7 @@ impl Plugin for ArenaPlugin {
                     draw_trays,
                     draw_scores,
                     draw_marks,
+                    draw_fever,
                 ),
                 apply_arena_rects,
             )

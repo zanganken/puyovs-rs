@@ -21,6 +21,7 @@ use crate::charselect::{CharacterSelect, SelectOutcome};
 use crate::controls::ButtonSampler;
 use crate::cpu::Cpu;
 use crate::session::Section;
+use crate::show::SeatShow;
 use bevy::prelude::*;
 use puyovs_core::game::{
     Buttons, Event, Match, MatchSetup, RoomOptions, RuleSetKind, SeatSetup, TICK, TickInput,
@@ -44,15 +45,34 @@ pub struct ArenaMatch {
     previous: Match,
     /// Each cue with the Tick it happened on (the Tick count after it).
     cues: Vec<(u32, Cue)>,
+    /// Each Seat's presentation, after the current Tick and before it.
+    shows: Vec<SeatShow>,
+    previous_shows: Vec<SeatShow>,
 }
 
 impl ArenaMatch {
     pub fn new(m: Match) -> Self {
+        let shows: Vec<SeatShow> = (0..m.view().seat_count())
+            .map(|seat| SeatShow::new(&m.view().seat(seat), seat))
+            .collect();
         Self {
             previous: m.clone(),
             current: m,
             cues: Vec::new(),
+            previous_shows: shows.clone(),
+            shows,
         }
+    }
+
+    /// What the arena shows of Seat `seat` beyond the Match's state, after
+    /// the current Tick.
+    pub fn show(&self, seat: usize) -> &SeatShow {
+        &self.shows[seat]
+    }
+
+    /// The same, one Tick before.
+    pub fn previous_show(&self, seat: usize) -> &SeatShow {
+        &self.previous_shows[seat]
     }
 
     pub fn current(&self) -> &Match {
@@ -79,12 +99,42 @@ impl ArenaMatch {
                 self.cues.push((tick, Cue::Event(event.clone())));
             }
         }
+        self.previous_shows = self.shows.clone();
+        let (before, after) = (self.previous.view(), self.current.view());
+        for (seat, show) in self.shows.iter_mut().enumerate() {
+            let events: Vec<&Event> = out
+                .events
+                .iter()
+                .filter(|e| event_seat(e) == Some(seat))
+                .collect();
+            show.step(
+                &before.seat(seat),
+                &after.seat(seat),
+                &events,
+                after.rule_set(),
+                tick,
+            );
+        }
         out
     }
 
     /// The cues since the last call.
     pub fn take_cues(&mut self) -> Vec<(u32, Cue)> {
         std::mem::take(&mut self.cues)
+    }
+}
+
+/// The Seat an event is about.
+fn event_seat(event: &Event) -> Option<usize> {
+    match event {
+        Event::Popped { seat, .. }
+        | Event::AttackSent { seat, .. }
+        | Event::GarbageDropped { seat, .. }
+        | Event::AllClear { seat }
+        | Event::FeverStarted { seat }
+        | Event::FeverEnded { seat }
+        | Event::Lost { seat } => Some(*seat),
+        Event::Diagnostic(_) => None,
     }
 }
 
@@ -107,21 +157,34 @@ fn landings(before: &Match, after: &Match, seat: usize) -> Vec<(i32, i32)> {
     out
 }
 
-/// The offline Rule Sets this screen offers (Fever modes come with #56).
+/// The offline Rule Sets the setup offers, in the reference prototype's
+/// order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OfflineRules {
     #[default]
     Tsu,
+    Fever,
     Endless,
+    EndlessFever,
+    NonStopFever,
 }
 
 impl OfflineRules {
-    pub const ALL: [OfflineRules; 2] = [OfflineRules::Tsu, OfflineRules::Endless];
+    pub const ALL: [OfflineRules; 5] = [
+        OfflineRules::Tsu,
+        OfflineRules::Fever,
+        OfflineRules::Endless,
+        OfflineRules::EndlessFever,
+        OfflineRules::NonStopFever,
+    ];
 
     pub fn kind(self) -> RuleSetKind {
         match self {
             OfflineRules::Tsu => RuleSetKind::Tsu,
+            OfflineRules::Fever => RuleSetKind::OfflineFever,
             OfflineRules::Endless => RuleSetKind::Endless,
+            OfflineRules::EndlessFever => RuleSetKind::EndlessFever,
+            OfflineRules::NonStopFever => RuleSetKind::NonStopFever,
         }
     }
 
@@ -129,7 +192,19 @@ impl OfflineRules {
     pub fn label(self) -> &'static str {
         match self {
             OfflineRules::Tsu => "rules-tsu",
+            OfflineRules::Fever => "rules-fever",
             OfflineRules::Endless => "rules-endless",
+            OfflineRules::EndlessFever => "rules-endless-fever",
+            OfflineRules::NonStopFever => "rules-non-stop-fever",
+        }
+    }
+
+    /// The target point Legacy's offline setup gives it
+    /// (`RuleSetInfo::setRules`): 120 for Fever, 70 for the others.
+    pub fn target_point(self) -> i32 {
+        match self {
+            OfflineRules::Fever => 120,
+            _ => 70,
         }
     }
 }
@@ -163,7 +238,10 @@ impl OfflineSetup {
     pub fn match_setup(&self, seed: u32, characters: &[u8]) -> MatchSetup {
         MatchSetup {
             rule_set: self.rules.kind(),
-            options: RoomOptions::default(),
+            options: RoomOptions {
+                target_point: self.rules.target_point(),
+                ..RoomOptions::default()
+            },
             seed,
             seats: characters
                 .iter()

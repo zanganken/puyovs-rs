@@ -15,11 +15,44 @@ use std::path::Path;
 
 /// The puyo skin in use (a 512×512 sheet on a 32 px grid) and the
 /// background's images.
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone)]
 pub struct ArenaSkin {
     pub puyo: Option<Handle<Image>>,
+    /// Where a quadruplet half turns, pixels from its left edge, read from
+    /// the sheet as Legacy does (`Game::loadImages`).
+    pub quad_centre: f32,
     pub background: Background,
     pub char_select: CharSelectArt,
+    /// The fever field's background, 30 frames (`Data/Fever/f0-29.png`).
+    pub fever_back: Vec<Handle<Image>>,
+}
+
+impl Default for ArenaSkin {
+    fn default() -> Self {
+        Self {
+            puyo: None,
+            quad_centre: DEFAULT_QUAD_CENTRE,
+            background: Background::default(),
+            char_select: CharSelectArt::default(),
+            fever_back: Vec::new(),
+        }
+    }
+}
+
+/// A quadruplet's pivot when the sheet has none to read.
+pub const DEFAULT_QUAD_CENTRE: f32 = 32.0;
+
+/// `Game::loadImages`: the first column from the right, scanning left
+/// from x 352 on row 448, whose pixel is more than 50 opaque.
+pub fn quad_centre(sheet: &Image) -> f32 {
+    for i in 0..32u32 {
+        if let Ok(c) = sheet.get_color_at(352 - i, 448)
+            && c.alpha() * 255.0 > 50.0
+        {
+            return (32 - i) as f32;
+        }
+    }
+    DEFAULT_QUAD_CENTRE
 }
 
 /// Character select's frames (Legacy `Data/CharSelect/`). Character art
@@ -58,12 +91,17 @@ pub struct Background {
     pub score: Option<Handle<Image>>,
     pub win: Option<Handle<Image>>,
     pub lose: Option<Handle<Image>>,
+    /// The fever gauge's lights (160×80: four sizes, glows below).
+    pub fever_gauge: Option<Handle<Image>>,
+    /// Fever time digits, 20×28 each.
+    pub fever_counter: Option<Handle<Image>>,
 }
 
 /// The built-in skin and background.
 pub const DEFAULT_PUYO: &str = "Puyo/Default.png";
 pub const DEFAULT_BACKGROUND: &str = "Backgrounds/Forest";
 pub const CHAR_SELECT: &str = "Data/CharSelect";
+pub const FEVER_BACK: &str = "Data/Fever";
 
 /// Decodes the PNG at `path` into `images`, or logs why it can't.
 fn load_png(path: &Path, images: &mut Assets<Image>) -> Option<Handle<Image>> {
@@ -99,6 +137,8 @@ impl ArenaSkin {
             score: image("score.png"),
             win: image("win.png"),
             lose: image("lose.png"),
+            fever_gauge: image("fgauge.png"),
+            fever_counter: image("fcounter.png"),
         };
         let cs = folder.join(CHAR_SELECT);
         let mut image = |name: &str| load_png(&cs.join(name), images);
@@ -109,10 +149,21 @@ impl ArenaSkin {
             name_holder: image("nameHolder.png"),
             player_number: image("playernumber.png"),
         };
+        let fever = folder.join(FEVER_BACK);
+        let fever_back = (0..30)
+            .map_while(|i| load_png(&fever.join(format!("f{i}.png")), images))
+            .collect();
+        let puyo = load_png(&folder.join(DEFAULT_PUYO), images);
+        let quad_centre = puyo
+            .as_ref()
+            .and_then(|h| images.get(h))
+            .map_or(DEFAULT_QUAD_CENTRE, quad_centre);
         Self {
-            puyo: load_png(&folder.join(DEFAULT_PUYO), images),
+            puyo,
+            quad_centre,
             background,
             char_select,
+            fever_back,
         }
     }
 }

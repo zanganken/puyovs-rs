@@ -9,7 +9,10 @@ offline-rules = Rules
 offline-players = Players
 offline-colours = Colours
 rules-tsu = Tsu
+rules-fever = Fever
 rules-endless = Endless
+rules-endless-fever = Endless Fever
+rules-non-stop-fever = Non-stop Fever
 offline-note = Characters are chosen in the arena next, as in Legacy: you pick first, then each CPU in turn.
 offline-choose = Choose characters
 

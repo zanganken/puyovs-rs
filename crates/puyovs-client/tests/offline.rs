@@ -349,11 +349,18 @@ fn a_solo_tsu_game_plays_to_its_end() {
     assert!(the_match(&app).view().seat(0).turns() >= 5);
     app.update();
     let lose = find::<LoseArt>(&mut app);
+    let display = |app: &App| app.world().get::<Node>(lose).unwrap().display;
     assert_eq!(
-        app.world().get::<Node>(lose).unwrap().display,
-        Display::Flex,
-        "the lose art shows"
+        display(&app),
+        Display::None,
+        "not yet: the field falls first"
     );
+    // The lose art shows 60 Ticks into the loss (`Player::drawLose`).
+    update_until(&mut app, "60 Ticks of losing", |app| {
+        the_match(app).view().seat(0).lose_timer() > 60
+    });
+    app.update();
+    assert_eq!(display(&app), Display::Flex, "the lose art shows");
 }
 
 /// The death crosses the arena shows.
@@ -433,6 +440,7 @@ fn the_arena_draws_from_the_skin_when_there_is_one() {
             score: image(),
             win: image(),
             lose: image(),
+            ..default()
         },
         ..default()
     };
@@ -448,8 +456,10 @@ fn the_arena_draws_from_the_skin_when_there_is_one() {
         .filter(|(i, n)| i.image == sheet && n.display != Display::None)
         .filter_map(|(i, _)| i.rect)
         .collect();
-    // The falling pair, the next two pairs and the death cross.
-    assert_eq!(tiles.len(), 2 + 4 + 1, "{tiles:?}");
+    // The falling pair, the death cross, and in the holder the pair just
+    // dealt, about to rise out, and the next pair, small (the one after is
+    // still below the holder).
+    assert_eq!(tiles.len(), 2 + 1 + 2 + 2, "{tiles:?}");
 }
 
 #[test]
