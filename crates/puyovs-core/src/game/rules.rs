@@ -19,6 +19,11 @@ pub enum RuleSetKind {
     /// Legacy's online Endless Fever VS (`EndlessFeverVsOnlineRuleSet`):
     /// Fever 15th with every Seat in fever from the start, for good.
     EndlessFeverVs,
+    /// Legacy's offline Endless (`EndlessRuleSet`), with no parity promise:
+    /// Tsu's turn order without fevers, but each Character's drop pattern
+    /// and chain power, the Fever link and colour bonuses, puyos falling
+    /// one after another, and a second death cell right of the spawn cell.
+    Endless,
 }
 
 /// Room options that adjust a Rule Set, as typed values. The defaults are
@@ -163,15 +168,18 @@ pub(crate) struct Rules {
 impl Rules {
     pub(crate) fn resolve(kind: RuleSetKind, options: &RoomOptions) -> Self {
         let tsu = kind == RuleSetKind::Tsu;
+        let endless = kind == RuleSetKind::Endless;
+        // Tsu's turn order: no fever (Tsu and offline Endless).
+        let no_fever = tsu || endless;
         let positive = |v: i32, default: i32| if v > 0 { v } else { default };
         Self {
             kind,
-            target_point: positive(options.target_point, if tsu { 70 } else { 120 }),
+            target_point: positive(options.target_point, if no_fever { 70 } else { 120 }),
             margin_time: options.margin_time * 60,
             required_chain: options.required_chain.max(0),
             // Legacy Rule `fever-puyo-to-clear`: the Fever Rule Sets always
             // pop groups of 4 (`onInit`), whatever the Room says.
-            puyo_to_clear: if tsu {
+            puyo_to_clear: if no_fever {
                 positive(options.puyo_to_clear, 4)
             } else {
                 4
@@ -188,15 +196,15 @@ impl Rules {
                 0
             },
             drop_pattern: !tsu,
-            legacy_rng: !tsu,
+            legacy_rng: !no_fever,
             double_spawn: !tsu,
-            all_clear_start: tsu,
+            all_clear_start: no_fever,
             // Legacy's base `RuleSet` default; only Fever clears it.
             fever_death: matches!(kind, RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs),
             bonus_eq: kind == RuleSetKind::Fever,
-            fever: !tsu,
+            fever: !no_fever,
             endless_fever: kind == RuleSetKind::EndlessFeverVs,
-            all_clear_pays_with_chain: tsu,
+            all_clear_pays_with_chain: no_fever,
             offset_fills_gauge: !tsu,
             offset_rewards_attacker: kind == RuleSetKind::Fever,
             attack_adds_fever_time: matches!(
@@ -206,6 +214,8 @@ impl Rules {
             fever_chain_types: if kind == RuleSetKind::Fever { 4 } else { 12 },
             delayed_fall: !tsu,
             add_drop_bonus: tsu,
+            // (`EndlessRuleSet` keeps the base `RuleSet`'s defaults for the
+            // rest: delayed fall, double spawn, no drop bonus.)
             chain_pop_speed: 25,
             bounce_end: 50,
             bounce_speed: 2,
@@ -225,7 +235,7 @@ impl Rules {
             ..
         } = at;
         match self.kind {
-            RuleSetKind::Tsu => match phase {
+            RuleSetKind::Tsu | RuleSetKind::Endless => match phase {
                 Phase::GetReady | Phase::CheckAllClear if remote => Phase::WaitGarbage,
                 Phase::GetReady | Phase::CheckAllClear => Phase::DropGarbage,
                 Phase::Prepare => Phase::Move,
@@ -340,7 +350,9 @@ impl Rules {
             RuleSetKind::Fever if n == 0 => 0,
             _ if n > 23 => 999,
             RuleSetKind::Fever => table[character][n] * 699 / 999,
-            RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs => table[character][n],
+            RuleSetKind::Fever15 | RuleSetKind::EndlessFeverVs | RuleSetKind::Endless => {
+                table[character][n]
+            }
         }
     }
 

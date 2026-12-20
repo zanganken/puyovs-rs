@@ -1196,6 +1196,22 @@ pub(crate) fn leave(seats: &mut [Seat], seat: usize, out: &mut TickOutput) {
     }
 }
 
+/// The player of Local Seat `seat` gives up: it loses now, as a top-out
+/// would make it (Legacy `Game::playGame`: Start in a solo game calls
+/// `setLose` after the Tick's play). Anything else is left alone.
+pub(crate) fn give_up(seats: &mut [Seat], seat: usize, out: &mut TickOutput) {
+    let Some(s) = seats.get_mut(seat) else {
+        return;
+    };
+    if s.driver == Driver::Local
+        && s.active
+        && s.lose_win == LoseWin::Playing
+        && s.phase != Phase::Idle
+    {
+        s.set_lose(seat, out);
+    }
+}
+
 /// One Seat's go within a Tick, `Player::play` and the handlers it calls:
 /// every Seat, as `Player` reaches into `m_currentGame->m_players`, the
 /// index of the Seat playing, and what the Match shares for the Tick.
