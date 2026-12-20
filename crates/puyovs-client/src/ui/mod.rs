@@ -7,6 +7,7 @@ pub mod icons;
 pub mod login;
 pub mod offline;
 pub mod play;
+pub mod ready_go;
 pub mod rooms;
 pub mod shell;
 pub mod theme;
@@ -32,6 +33,7 @@ impl Plugin for UiScreensPlugin {
                 play::PlayPlugin,
                 rooms::RoomsPlugin,
                 arena::ArenaPlugin,
+                ready_go::ReadyGoPlugin,
                 charselect::CharSelectPlugin,
                 offline::OfflineScreenPlugin,
             ))

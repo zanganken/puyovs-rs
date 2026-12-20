@@ -9,6 +9,7 @@
 //! so a keyboard or a gamepad alone reaches every mode.
 
 use super::arena::{ArenaRect, ArenaText, spawn_arena};
+use super::ready_go::spawn_ready_go;
 use super::charselect::{SlotClicked, spawn_char_select};
 use super::shell::MainPanel;
 use super::theme::{self, *};
@@ -88,6 +89,10 @@ pub struct OfflineQuit;
 /// The arena's pause overlay.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PauseOverlay;
+
+/// The pause overlay's place in the arena's stack: over everything,
+/// the next holders ([`super::arena::HOLDER_Z`]) included.
+const PAUSE_Z: ZIndex = ZIndex(4);
 
 /// Where the game's Buttons are on the setup form: one of the three
 /// selects, or "Choose characters". Shown once a Button has moved it.
@@ -639,9 +644,11 @@ fn spawn_game(
     let (_, fit, banner) =
         spawn_arena_screen(&mut commands, *panel, OfflineView::Game, OfflineGameScreen);
     let root = spawn_arena(&mut commands, fit, seats, &skin);
+    spawn_ready_go(&mut commands, root, &skin);
     commands.spawn((
         ChildOf(root),
         PauseOverlay,
+        PAUSE_Z,
         ArenaRect::new(0.0, 0.0, 640.0, 480.0),
         Node {
             position_type: PositionType::Absolute,

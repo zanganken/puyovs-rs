@@ -14,9 +14,11 @@ use common::*;
 use puyovs_client::charselect::CharacterSelect;
 use puyovs_client::play::{ArenaMatch, OfflineGame, OfflineRules, OfflineSetup, OfflineView};
 use puyovs_client::session::{LoginRequest, Section};
-use puyovs_client::ui::arena::{ArenaFit, ArenaRoot, DeathCross, LoseArt};
+use puyovs_client::ready_go;
+use puyovs_client::ui::arena::{ArenaFit, ArenaRect, ArenaRoot, DeathCross, LoseArt, NextHolder};
 use puyovs_client::ui::charselect::{CellLabel, NameBanner, Portrait};
 use puyovs_client::ui::login::LoginButton;
+use puyovs_client::ui::ready_go::ReadyGoSprite;
 use puyovs_client::ui::offline::{
     OfflineChoose, OfflineQuit, PlayersSelect, RulesSelect, SelectPlay, SelectUndo,
 };
@@ -870,5 +872,68 @@ fn the_falling_piece_is_drawn_where_the_current_tick_puts_it() {
         } {
             assert_eq!(drawn_piece(&mut app), first, "the same until the next Tick");
         }
+    }
+}
+
+/// The READY or GO sprite's place, if it is shown.
+fn ready_go_shown(app: &mut App, which: ReadyGoSprite) -> Option<Rect> {
+    let mut q = app
+        .world_mut()
+        .query::<(&ReadyGoSprite, &Node, &ArenaRect)>();
+    q.iter(app.world())
+        .find(|(s, n, _)| **s == which && n.display != Display::None)
+        .map(|(_, _, r)| r.0)
+}
+
+/// Legacy draws READY / GO at the arena's centre over everything
+/// (`Game.cpp:723-725`), so it hides the bottom of the next holders. Ours
+/// plays the same animation in the same place, over the fields, but every
+/// next holder (with its pairs) is drawn above it, in every layout.
+#[test]
+fn ready_go_plays_at_the_round_start_but_never_over_a_next_holder() {
+    for players in [1u8, 2, 4] {
+        let (mut app, _data) = offline(16);
+        set_players(&mut app, players);
+        choose_characters(&mut app);
+        pick_all_and_play(&mut app);
+        let n = 60 - tick(&app).min(60);
+        run_ticks(&mut app, n);
+        app.update();
+        let t = tick(&app);
+        let expected = ready_go::ready_rect(&ready_go::at_tick(t).unwrap().ready);
+        let ready = ready_go_shown(&mut app, ReadyGoSprite::Ready).expect("READY shows");
+        assert!(
+            (ready.min - expected.min).length() < 1e-3 && (ready.max - expected.max).length() < 1e-3,
+            "{players}P: READY at {ready:?}, Legacy {expected:?}"
+        );
+        // The holders: READY overlaps the local one as in Legacy...
+        let mut q = app.world_mut().query::<(Entity, &NextHolder, &ArenaRect)>();
+        let holders: Vec<(Entity, Rect)> = q.iter(app.world()).map(|(e, _, r)| (e, r.0)).collect();
+        assert_eq!(holders.len(), usize::from(players));
+        assert!(
+            holders.iter().any(|(_, r)| !r.intersect(ready).is_empty()),
+            "{players}P: READY reaches a holder"
+        );
+        // ...but every holder is drawn after (above) both sprites.
+        let stack = app.world().resource::<bevy::ui::UiStack>().uinodes.clone();
+        let at = |e: Entity| stack.iter().position(|x| *x == e).expect("in the stack");
+        let mut q = app.world_mut().query_filtered::<Entity, With<ReadyGoSprite>>();
+        let sprites: Vec<Entity> = q.iter(app.world()).collect();
+        assert_eq!(sprites.len(), 2);
+        for (holder, _) in &holders {
+            for sprite in &sprites {
+                assert!(at(*holder) > at(*sprite), "{players}P: a holder under READY/GO");
+            }
+        }
+        // GO from Tick 101; all gone after Tick 180.
+        let n = 115 - tick(&app);
+        run_ticks(&mut app, n);
+        app.update();
+        assert!(ready_go_shown(&mut app, ReadyGoSprite::Ready).is_none());
+        assert!(ready_go_shown(&mut app, ReadyGoSprite::Go).is_some(), "GO shows");
+        let n = 181 - tick(&app);
+        run_ticks(&mut app, n);
+        app.update();
+        assert!(ready_go_shown(&mut app, ReadyGoSprite::Go).is_none(), "over");
     }
 }
