@@ -9,6 +9,8 @@
 # Download: gh run download <run-id> -n puyovs-rs-windows-<short-sha>
 #
 # The artifact is the unzipped layout below; run puyovs-client.exe from it.
+# pad-probe.exe (same folder) prints what a gamepad sends and writes
+# pad-probe.txt beside itself; double-click it, press every button, close it.
 # It holds the `portable` marker, so Settings.json and User/ are written
 # beside the exe. First slice of #73's Windows zip (`cargo xtask dist`).
 name: Windows test build
@@ -50,6 +52,9 @@ jobs:
       - run: cargo xtask fetch-assets
       # --no-default-features: release builds must not compile the BRP crates.
       - run: cargo build --release --package puyovs-client --no-default-features
+      # pad-probe: console tool for gamepad button/axis diagnosis (its own
+      # crate, gilrs only, no Bevy).
+      - run: cargo build --release --package pad-probe
       - name: Check that no BRP crate was compiled
         run: |
           if cargo tree --package puyovs-client --no-default-features -e normal | grep -E 'bevy_remote|bevy_brp'; then
@@ -62,7 +67,7 @@ jobs:
           name="puyovs-rs-windows-${GITHUB_SHA::7}"
           out="dist/$name"
           mkdir -p "$out/fonts"
-          cp target/release/puyovs-client.exe "$out/"
+          cp target/release/puyovs-client.exe target/release/pad-probe.exe "$out/"
           # The client looks beside the exe for each of these (content.rs,
           # fonts.rs::locate_cjk_fallback, data.rs::PORTABLE_MARKER).
           cp -r builtin-content "$out/builtin-content"
