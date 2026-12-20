@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Vendored, patched upstream crates (see vendor/README.md): not ours to lint.
+exclude = ["vendor"]
 default-members = ["crates/puyovs-core", "crates/puyovs-net", "crates/puyovs-client", "crates/puyovs-relay", "crates/xtask", "crates/puyolib-oracle", "crates/pad-probe"]
 
 [workspace.package]
@@ -13,6 +15,10 @@ publish = false
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false }
 bevy_brp_extras = "0.24.0"
+
+# gilrs-core with D-pad diagonals fixed on Windows (WGI Gamepad path). See vendor/README.md.
+[patch.crates-io]
+gilrs-core = { path = "vendor/gilrs-core" }
 
 # Keep dependencies optimised in dev builds so the Bevy app is usable.
 [profile.dev.package."*"]

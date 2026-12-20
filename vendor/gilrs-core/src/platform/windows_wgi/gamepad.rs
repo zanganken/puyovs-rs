@@ -184,9 +184,10 @@ impl Gilrs {
                         {
                             None => {
                                 let reading = match WgiGamepad::FromGameController(controller) {
-                                    Ok(wgi_gamepad) => {
-                                        Reading::Gamepad(wgi_gamepad.GetCurrentReading().unwrap())
-                                    }
+                                    Ok(wgi_gamepad) => Reading::Gamepad(
+                                        wgi_gamepad.GetCurrentReading().unwrap(),
+                                        hat_reading(controller),
+                                    ),
                                     _ => Reading::Raw(RawGamepadReading::new(controller).unwrap()),
                                 };
 
@@ -363,17 +364,59 @@ fn direction_from_switch(switch: GameControllerSwitchPosition) -> (i32, i32) {
     }
 }
 
+/// PATCHED (puyovs-rs, see vendor/README.md): the controller's first switch (hat), read
+/// through `RawGameController` beside the `Gamepad` reading.
+///
+/// Windows maps some HID pads (e.g. the Nintendo Switch Pro Controller, 057e:2009) to a
+/// `Gamepad` whose `Buttons` get no D-pad bit while the hat is on a diagonal, although the
+/// same controller's `RawGameController` reports the diagonal on its EightWay switch.
+type HatReading = Option<RawGamepadReading>;
+
+/// PATCHED (puyovs-rs): a raw reading when the controller has a switch, else `None`.
+fn hat_reading(controller: &RawGameController) -> HatReading {
+    if controller.SwitchCount().unwrap_or(0) > 0 {
+        RawGamepadReading::new(controller).ok()
+    } else {
+        None
+    }
+}
+
+/// PATCHED (puyovs-rs): adds the D-pad bits for the hat's direction to `buttons`, so a
+/// diagonal sets both of its bits. Only adds bits: a hat on center leaves `buttons` as the
+/// `Gamepad` reading has them.
+fn with_hat_dpad(
+    buttons: GamepadButtons,
+    switch: Option<GameControllerSwitchPosition>,
+) -> GamepadButtons {
+    let (x, y) = switch.map_or((0, 0), direction_from_switch);
+    let mut buttons = buttons;
+    if x > 0 {
+        buttons |= GamepadButtons::DPadRight;
+    }
+    if x < 0 {
+        buttons |= GamepadButtons::DPadLeft;
+    }
+    if y > 0 {
+        buttons |= GamepadButtons::DPadUp;
+    }
+    if y < 0 {
+        buttons |= GamepadButtons::DPadDown;
+    }
+    buttons
+}
+
 #[derive(Clone)]
 enum Reading {
     Raw(RawGamepadReading),
-    Gamepad(GamepadReading),
+    // PATCHED (puyovs-rs): also holds the hat's raw reading.
+    Gamepad(GamepadReading, HatReading),
 }
 
 impl Reading {
-    fn time(&self) -> u64 {
+    fn time(&self) -> (u64, u64) {
         match self {
-            Reading::Raw(r) => r.time,
-            Reading::Gamepad(r) => r.Timestamp,
+            Reading::Raw(r) => (r.time, 0),
+            Reading::Gamepad(r, hat) => (r.Timestamp, hat.as_ref().map_or(0, |h| h.time)),
         }
     }
 
@@ -382,9 +425,14 @@ impl Reading {
             Reading::Raw(raw_reading) => {
                 raw_reading.update(controller)?;
             }
-            Reading::Gamepad(gamepad_reading) => {
+            Reading::Gamepad(gamepad_reading, hat) => {
                 let gamepad: WgiGamepad = WgiGamepad::FromGameController(controller)?;
                 *gamepad_reading = gamepad.GetCurrentReading()?;
+                if let Some(hat) = hat {
+                    hat.update(controller)?;
+                    gamepad_reading.Buttons =
+                        with_hat_dpad(gamepad_reading.Buttons, hat.switches.first().copied());
+                }
             }
         }
         Ok(())
@@ -460,7 +508,7 @@ impl Reading {
                 }
             }
             // WGI Gamepad
-            (Reading::Gamepad(old), Reading::Gamepad(new)) => {
+            (Reading::Gamepad(old, _), Reading::Gamepad(new, _)) => {
                 #[rustfmt::skip]
                 let axes = [
                     (new.LeftTrigger, old.LeftTrigger, nec::AXIS_LT2, 1.0),
@@ -513,7 +561,7 @@ impl Reading {
     }
 
     fn is_gamepad(&self) -> bool {
-        matches!(self, Reading::Gamepad(_))
+        matches!(self, Reading::Gamepad(..))
     }
 }
 
@@ -957,4 +1005,47 @@ pub mod native_ev_codes {
         AXIS_RT2,
         AXIS_RSTICKY,
     ];
+}
+
+// PATCHED (puyovs-rs): pins the diagonal fix. Windows only, like this module; run with
+// `cargo test --manifest-path vendor/gilrs-core/Cargo.toml --lib` on Windows.
+#[cfg(test)]
+mod puyovs_hat_tests {
+    use super::with_hat_dpad;
+    use windows::Gaming::Input::{GameControllerSwitchPosition as Pos, GamepadButtons as B};
+
+    #[test]
+    fn a_diagonal_hat_sets_both_dpad_bits_when_the_gamepad_reading_has_none() {
+        assert_eq!(
+            with_hat_dpad(B::None, Some(Pos::DownLeft)),
+            B::DPadDown | B::DPadLeft
+        );
+        assert_eq!(
+            with_hat_dpad(B::None, Some(Pos::DownRight)),
+            B::DPadDown | B::DPadRight
+        );
+        assert_eq!(
+            with_hat_dpad(B::None, Some(Pos::UpLeft)),
+            B::DPadUp | B::DPadLeft
+        );
+        assert_eq!(
+            with_hat_dpad(B::None, Some(Pos::UpRight)),
+            B::DPadUp | B::DPadRight
+        );
+    }
+
+    #[test]
+    fn a_cardinal_hat_matches_the_gamepad_reading() {
+        assert_eq!(with_hat_dpad(B::DPadDown, Some(Pos::Down)), B::DPadDown);
+        assert_eq!(with_hat_dpad(B::None, Some(Pos::Left)), B::DPadLeft);
+    }
+
+    #[test]
+    fn a_centred_or_missing_hat_keeps_the_other_buttons() {
+        assert_eq!(
+            with_hat_dpad(B::A | B::DPadUp, Some(Pos::Center)),
+            B::A | B::DPadUp
+        );
+        assert_eq!(with_hat_dpad(B::B, None), B::B);
+    }
 }
