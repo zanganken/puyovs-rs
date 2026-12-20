@@ -571,13 +571,14 @@ fn shown(on: bool) -> Display {
 
 /// The banner's title and hint follow the game.
 fn follow_game_texts(
-    game: Res<OfflineGame>,
+    game: Option<Res<OfflineGame>>,
     arena: Option<Res<ArenaMatch>>,
     strings: Res<Strings>,
     screens: Query<&ComputedNode, With<OfflineGameScreen>>,
     mut titles: Query<&mut Tr, (With<BannerTitle>, Without<BannerHint>)>,
     mut hints: Query<(&mut Tr, &mut Node), With<BannerHint>>,
 ) {
+    let Some(game) = game else { return };
     let over = game.is_over();
     let won = arena.is_some_and(|a| a.current().view().seat(0).won());
     let rules = strings.get(game.setup.rules.label());
@@ -595,10 +596,11 @@ fn follow_game_texts(
         .next()
         .is_none_or(|n| n.size().x * n.inverse_scale_factor() > HINT_MIN_WIDTH);
     for (mut tr, mut node) in &mut hints {
-        tr.set_if_neq(Tr::new(if over {
-            "offline-hint-over"
-        } else {
-            "offline-hint"
+        tr.set_if_neq(Tr::new(match (over, game.solo()) {
+            (true, _) => "offline-hint-over",
+            (false, true) => "offline-hint",
+            // Start gives up only a game alone.
+            (false, false) => "offline-hint-versus",
         }));
         if node.display != shown(wide) {
             node.display = shown(wide);
@@ -616,12 +618,13 @@ type PauseOnly = (With<OfflinePause>, Without<PauseOverlay>);
 /// Play again shows once the game is over, Pause until then; the pause
 /// overlay while paused.
 fn follow_game_buttons(
-    game: Res<OfflineGame>,
+    game: Option<Res<OfflineGame>>,
     mut again: Query<&mut Node, AgainOnly>,
     mut pause: Query<(&mut Node, &Children), PauseOnly>,
     mut overlay: Query<&mut Node, With<PauseOverlay>>,
     mut labels: Query<&mut Tr>,
 ) {
+    let Some(game) = game else { return };
     let over = game.is_over();
     for mut node in &mut again {
         if node.display != shown(over) {

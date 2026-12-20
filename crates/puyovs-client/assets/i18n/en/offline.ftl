@@ -44,6 +44,7 @@ offline-banner = Offline · { $rules }
 offline-banner-over = Offline · { $rules } · game over
 offline-banner-won = Offline · { $rules } · you win
 offline-hint = Esc pause · Start give up · F11 fullscreen
+offline-hint-versus = Esc pause · F11 fullscreen
 offline-hint-over = Start play again · B back to setup
 offline-pause = Pause
 offline-resume = Resume
