@@ -74,16 +74,19 @@ fn style_buttons(
     mut labels: Query<&mut TextColor>,
 ) {
     for (style, hovered, disabled, mut fill, children) in &mut buttons {
+        // A bare button's fill belongs to its screen (the active rail item,
+        // a selected tab, a hovered row).
+        if *style == ButtonStyle::Bare {
+            continue;
+        }
         let alpha = if disabled { DISABLED } else { 1.0 };
         let color = style
             .fill(hovered.0 && !disabled)
             .with_alpha(style.fill(false).alpha() * alpha);
         fill.set_if_neq(BackgroundColor(color));
-        if *style != ButtonStyle::Bare {
-            for child in children {
-                if let Ok(mut label) = labels.get_mut(*child) {
-                    label.set_if_neq(TextColor(WHITE.with_alpha(alpha)));
-                }
+        for child in children {
+            if let Ok(mut label) = labels.get_mut(*child) {
+                label.set_if_neq(TextColor(WHITE.with_alpha(alpha)));
             }
         }
     }
@@ -109,9 +112,29 @@ fn field_frame() -> (Node, BackgroundColor, BorderColor) {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct TextField;
 
-/// The placeholder shown while a field is empty.
+/// The placeholder shown while a field is empty (a child of the
+/// [`TextField`]; screens may change its [`Tr`]).
 #[derive(Component, Debug, Clone, Copy)]
-struct Placeholder;
+pub struct Placeholder;
+
+/// A text field's look. The login card and Settings use the default; the chat
+/// dock's input and Users filter take the prototype's dock styles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FieldLook {
+    /// `.field-in`: dark inset with a grey border.
+    #[default]
+    Default,
+    /// The dock's message input (`.input`): a card-coloured box with no
+    /// border until focused, 8px from the dock's edges.
+    Chat,
+    /// The Users tab's filter (`.mfind`): smaller, 12px text.
+    Filter,
+}
+
+/// The border a [`TextField`] shows while not focused, if not the default
+/// grey.
+#[derive(Component, Debug, Clone, Copy)]
+struct IdleBorder(Color);
 
 /// A password field: the field shows one bullet per character, and the
 /// characters are kept here.
@@ -132,17 +155,62 @@ const BULLET: char = '•';
 /// that holds the text (a marker the screen queries it by, plus
 /// [`Masked::default()`] for a password field).
 pub fn text_field(placeholder: Tr, initial: &str, input: impl Bundle) -> impl Bundle {
+    text_field_look(FieldLook::Default, placeholder, initial, input)
+}
+
+/// A [`text_field`] with another look.
+pub fn text_field_look(
+    look: FieldLook,
+    placeholder: Tr,
+    initial: &str,
+    input: impl Bundle,
+) -> impl Bundle {
+    let (mut frame, mut fill, mut border) = field_frame();
+    let mut idle = CARD_BORDER;
+    let mut size = BODY;
+    let mut line = CONTROL_LINE;
+    let mut left = 9.0;
+    match look {
+        FieldLook::Default => {}
+        FieldLook::Chat => {
+            frame.width = Val::Auto;
+            frame.margin = UiRect::all(px(8));
+            frame.padding = UiRect::all(px(7));
+            fill = BackgroundColor(CARD_BG);
+            idle = Color::NONE;
+            left = 7.0;
+        }
+        FieldLook::Filter => {
+            frame.width = Val::Auto;
+            frame.margin = UiRect::new(px(12), px(12), px(4), px(6));
+            frame.padding = UiRect::axes(px(8), px(5));
+            frame.border_radius = BorderRadius::all(px(5));
+            fill = BackgroundColor(CARD_BG);
+            idle = Color::NONE;
+            size = SMALL;
+            line = bevy::text::LineHeight::Px(15.0);
+            left = 8.0;
+        }
+    }
+    border = if idle == CARD_BORDER {
+        border
+    } else {
+        BorderColor::all(idle)
+    };
     (
         TextField,
-        field_frame(),
+        IdleBorder(idle),
+        frame,
+        fill,
+        border,
         children![
             (
                 input,
                 TextInput,
                 TabIndex(0),
                 EditableText::new(initial),
-                theme::font(BODY),
-                CONTROL_LINE,
+                theme::font(size),
+                line,
                 TextColor(TEXT),
                 Node {
                     flex_grow: 1.0,
@@ -152,13 +220,13 @@ pub fn text_field(placeholder: Tr, initial: &str, input: impl Bundle) -> impl Bu
             (
                 Placeholder,
                 placeholder,
-                theme::font(BODY),
-                CONTROL_LINE,
+                theme::font(size),
+                line,
                 TextColor(MUTED),
                 Pickable::IGNORE,
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(9),
+                    left: px(left),
                     ..default()
                 },
             ),
@@ -193,14 +261,15 @@ fn show_placeholders(
 /// Outlines the focused field in the accent blue.
 fn outline_focus(
     focus: Res<InputFocus>,
-    mut fields: Query<(&Children, &mut BorderColor), With<TextField>>,
+    mut fields: Query<(&Children, &mut BorderColor, &IdleBorder), With<TextField>>,
+    added: Query<(), Added<TextField>>,
 ) {
-    if !focus.is_changed() {
+    if !focus.is_changed() && added.is_empty() {
         return;
     }
-    for (children, mut border) in &mut fields {
+    for (children, mut border, idle) in &mut fields {
         let focused = focus.get().is_some_and(|f| children.contains(&f));
-        let color = if focused { ACCENT } else { CARD_BORDER };
+        let color = if focused { ACCENT } else { idle.0 };
         if border.top != color {
             *border = BorderColor::all(color);
         }
