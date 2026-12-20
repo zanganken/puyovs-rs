@@ -226,7 +226,7 @@ fn a_tap_between_ticks_still_counts() {
 #[test]
 fn a_tap_within_one_frame_still_counts() {
     use bevy::input::gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent};
-    let (mut app, _data) = offline(4);
+    let (mut app, _data) = offline(16);
     play(&mut app);
     let pad = spawn_pad(&mut app);
     to_move(&mut app);
@@ -822,9 +822,11 @@ fn the_falling_piece_is_drawn_where_the_current_tick_puts_it() {
     // Legacy draws right after each Tick (`renderGame` after `playGame`):
     // the picture is the Tick just played, the same on every frame until
     // the next one.
-    let (mut app, _data) = offline(4);
+    let (mut app, _data) = offline(16);
     play(&mut app);
     to_move(&mut app);
+    // Four frames a Tick from here on.
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(4)));
     let start = column(&app);
     assert_eq!(start, 2);
     key(&mut app, KeyCode::ArrowLeft, ButtonState::Pressed);
