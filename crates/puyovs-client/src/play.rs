@@ -53,7 +53,7 @@ pub struct ArenaMatch {
 impl ArenaMatch {
     pub fn new(m: Match) -> Self {
         let shows: Vec<SeatShow> = (0..m.view().seat_count())
-            .map(|seat| SeatShow::new(&m.view().seat(seat), seat))
+            .map(|seat| SeatShow::new(&m.view().seat(seat), seat, m.view().rule_set()))
             .collect();
         Self {
             previous: m.clone(),
@@ -107,13 +107,7 @@ impl ArenaMatch {
                 .iter()
                 .filter(|e| event_seat(e) == Some(seat))
                 .collect();
-            show.step(
-                &before.seat(seat),
-                &after.seat(seat),
-                &events,
-                after.rule_set(),
-                tick,
-            );
+            show.step(&before.seat(seat), &after.seat(seat), &events, tick);
         }
         out
     }

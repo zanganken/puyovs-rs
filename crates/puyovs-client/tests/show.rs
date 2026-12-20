@@ -83,16 +83,78 @@ fn the_next_pair_slides_into_place_over_16_ticks() {
     assert_eq!(a.show(0).next.pair2_y, 40.0, "and stays");
 }
 
-#[test]
-fn the_endless_fever_modes_keep_the_holder_still() {
-    for rules in [RuleSetKind::EndlessFever, RuleSetKind::NonStopFever] {
-        let mut a = solo(rules, 0, 6);
-        to_move(&mut a);
+/// Plays `turns` pieces, spreading them over the columns so the field
+/// does not fill, and returns, per piece dealt, what the holder shows once
+/// it has settled (20 Ticks into the piece's Move) and the piece itself.
+fn holder_per_turn(
+    rules: RuleSetKind,
+    turns: usize,
+) -> (Vec<puyovs_client::show::NextHolder>, Vec<Pair>) {
+    let mut a = solo(rules, 0, 6);
+    let (mut holders, mut dealt) = (vec![], vec![]);
+    for turn in 0..turns {
+        while phase(&a) != Phase::Move {
+            idle(&mut a);
+            if a.current().view().seat(0).lost() {
+                return (holders, dealt);
+            }
+        }
+        let p = piece(&a);
+        dealt.push(Pair {
+            colors: p.colors,
+            shape: p.shape,
+        });
+        // Walk the piece to a column of its own, then settle the holder.
+        let side = if turn % 2 == 0 {
+            Buttons::LEFT
+        } else {
+            Buttons::RIGHT
+        };
+        for _ in 0..(turn % 3) {
+            hold(&mut a, side);
+            idle(&mut a);
+        }
         for _ in 0..20 {
             idle(&mut a);
         }
-        let next = &a.show(0).next;
-        assert_eq!((next.go_next, next.pair1_y, next.pair2_y), (0, 40.0, 96.0));
+        holders.push(a.show(0).next.clone());
+        while phase(&a) == Phase::Move {
+            hold(&mut a, Buttons::DOWN);
+        }
+    }
+    (holders, dealt)
+}
+
+#[test]
+fn the_endless_fever_holder_starts_sliding_when_the_first_piece_is_steered() {
+    // `m_nextPuyoActive` starts off there and the first Move phase turns it
+    // on: the first deal holds still, then the holder slides as in Tsu.
+    let mut a = solo(RuleSetKind::EndlessFever, 0, 6);
+    to_move(&mut a);
+    assert_eq!(a.show(0).next.go_next, 0);
+    idle(&mut a);
+    assert_eq!(a.show(0).next.go_next, 0, "the Tick that turns it on");
+    idle(&mut a);
+    assert_eq!(a.show(0).next.go_next, 1);
+}
+
+#[test]
+fn the_holder_shows_the_pairs_that_drop_next_in_every_rule_set() {
+    for rules in [
+        RuleSetKind::Tsu,
+        RuleSetKind::OfflineFever,
+        RuleSetKind::EndlessFever,
+        RuleSetKind::NonStopFever,
+    ] {
+        let (holders, dealt) = holder_per_turn(rules, 40);
+        assert!(dealt.len() >= 12, "{rules:?} played {} turns", dealt.len());
+        for i in 0..dealt.len() - 2 {
+            let h = &holders[i];
+            assert_eq!(h.go_next, NEXT_SLIDE_TICKS, "{rules:?} turn {i}: slid");
+            assert_eq!(h.pair2_y, 40.0, "{rules:?} turn {i}: next pair in front");
+            assert_eq!(h.pairs[1], Some(dealt[i + 1]), "{rules:?} turn {i}");
+            assert_eq!(h.pairs[2], Some(dealt[i + 2]), "{rules:?} turn {i}");
+        }
     }
 }
 
