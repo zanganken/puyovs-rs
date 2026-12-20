@@ -8,10 +8,7 @@ use common::*;
 use puyovs_client::data::{APP_DIR, DataFolder, PORTABLE_MARKER};
 use puyovs_client::session::{LoginRequest, Screen};
 use puyovs_client::settings::Settings;
-use puyovs_client::ui::login::{
-    LoginButton, PasswordInput, RememberMeBox, ServerSelect, UsernameInput,
-};
-use puyovs_client::ui::widgets::Picked;
+use puyovs_client::ui::login::{LoginButton, PasswordInput, RememberMeBox, UsernameInput};
 use puyovs_net::transport::LoopbackNetwork;
 use puyovs_relay::Relay;
 use std::fs;
@@ -23,12 +20,7 @@ fn settings_persist_across_restarts() {
     let data = tempfile::tempdir().unwrap();
 
     let mut first = app(&net, data.path());
-    let select = find::<ServerSelect>(&mut first);
-    first.world_mut().trigger(Picked {
-        entity: select,
-        index: 3,
-    });
-    first.update();
+    pick_custom_server(&mut first);
     type_into::<puyovs_client::ui::login::CustomServerInput>(&mut first, "10.0.0.9");
     type_into::<UsernameInput>(&mut first, "alice");
     type_into::<PasswordInput>(&mut first, "secret");
@@ -69,12 +61,7 @@ fn sign_in(
     toggle_remember: bool,
 ) -> bevy::prelude::App {
     let mut app = app(net, data);
-    let select = find::<ServerSelect>(&mut app);
-    app.world_mut().trigger(Picked {
-        entity: select,
-        index: 3,
-    });
-    app.update();
+    pick_custom_server(&mut app);
     type_into::<puyovs_client::ui::login::CustomServerInput>(&mut app, "10.0.0.9");
     type_into::<UsernameInput>(&mut app, "alice");
     if let Some(typed) = typed {
