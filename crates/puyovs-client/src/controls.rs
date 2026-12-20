@@ -75,8 +75,9 @@ pub struct Bindings {
 }
 
 impl Default for Bindings {
-    /// Legacy's: arrows, X = A, Z = B, Enter = Start; on a pad the D-pad,
-    /// East = A, South = B and Start = Start.
+    /// Legacy's keyboard defaults: arrows, X = A, Z = B, Enter = Start.
+    /// Legacy has no pad defaults, so the pad uses the Xbox-style layout:
+    /// the D-pad, South = A, East = B and Start = Start.
     fn default() -> Self {
         let k = |code| Some(KeyName(code));
         let p = |button| Some(PadName(PadBinding::Button(button)));
@@ -95,8 +96,8 @@ impl Default for Bindings {
                 down: p(GamepadButton::DPadDown),
                 left: p(GamepadButton::DPadLeft),
                 right: p(GamepadButton::DPadRight),
-                a: p(GamepadButton::East),
-                b: p(GamepadButton::South),
+                a: p(GamepadButton::South),
+                b: p(GamepadButton::East),
                 start: p(GamepadButton::Start),
             },
         }
@@ -323,6 +324,19 @@ impl Plugin for ControlsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_pad_a_is_south_and_b_is_east() {
+        let bindings = Bindings::default();
+        assert_eq!(
+            bindings.gamepad.a,
+            Some(PadName(PadBinding::Button(GamepadButton::South)))
+        );
+        assert_eq!(
+            bindings.gamepad.b,
+            Some(PadName(PadBinding::Button(GamepadButton::East)))
+        );
+    }
 
     #[test]
     fn bindings_round_trip_through_json_by_name() {
