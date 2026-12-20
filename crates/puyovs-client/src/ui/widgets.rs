@@ -323,6 +323,29 @@ fn mask_passwords(
     }
 }
 
+/// Text fields (not password ones) whose text changed.
+type EditedPlainFields = (With<TextInput>, Without<Masked>, Changed<EditableText>);
+
+/// Keeps text fields on one line: the text input inserts the "\n" that some
+/// Enter presses carry (BRP's `send_keys`, some layouts), and pastes can
+/// bring line breaks. Password fields keep their own bookkeeping.
+fn keep_single_line(mut fields: Query<&mut EditableText, EditedPlainFields>) {
+    for mut text in &mut fields {
+        if text.is_composing() {
+            continue;
+        }
+        let value = text.value().to_string();
+        if value.contains(['\n', '\r']) {
+            let one_line: String = value
+                .split(['\n', '\r'])
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            set_field_text(&mut text, one_line.trim());
+        }
+    }
+}
+
 /// Replaces a field's text (for example when a screen restores a value).
 pub fn set_field_text(text: &mut EditableText, value: &str) {
     text.clear();
@@ -667,6 +690,7 @@ impl Plugin for WidgetsPlugin {
                     hover_rows,
                     show_placeholders,
                     outline_focus,
+                    keep_single_line,
                 ),
             )
             .add_systems(

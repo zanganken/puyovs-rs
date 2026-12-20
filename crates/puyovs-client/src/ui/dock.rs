@@ -534,27 +534,6 @@ pub(crate) fn is_enter_press(key: &KeyboardInput) -> bool {
             || key.text.as_deref().is_some_and(|t| t == "\n" || t == "\r"))
 }
 
-/// Keeps the single-line chat input free of line breaks (the text field
-/// inserts the "\n" some Enter presses carry).
-fn strip_line_breaks(
-    mut fields: Query<&mut EditableText, (With<ChatInput>, Changed<EditableText>)>,
-) {
-    for mut text in &mut fields {
-        if text.is_composing() {
-            continue;
-        }
-        let value = text.value().to_string();
-        if value.contains(['\n', '\r']) {
-            let one_line: String = value
-                .split(['\n', '\r'])
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            set_field_text(&mut text, one_line.trim());
-        }
-    }
-}
-
 /// Sends the input's text on Enter.
 fn send_on_enter(
     input: On<FocusedInput<KeyboardInput>>,
@@ -1315,7 +1294,6 @@ impl Plugin for DockPlugin {
                     show_view,
                     show_footer_and_placeholder,
                     enable_input,
-                    strip_line_breaks,
                 )
                     .chain()
                     .after(ChatSystems)
