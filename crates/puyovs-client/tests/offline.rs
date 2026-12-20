@@ -746,6 +746,26 @@ fn the_setup_form_is_played_with_the_game_buttons() {
 }
 
 #[test]
+fn a_pads_select_pauses_through_the_raw_gamepad_events() {
+    // What bevy_gilrs writes for a Switch Pro's minus (gilrs Select).
+    use bevy::input::gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent};
+    let (mut app, _data) = offline(16);
+    play(&mut app);
+    let pad = spawn_pad(&mut app);
+    run_ticks(&mut app, 5);
+    for value in [1.0, 0.0] {
+        app.world_mut()
+            .write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                pad,
+                GamepadButton::Select,
+                value,
+            )));
+        app.update();
+    }
+    assert!(app.world().resource::<OfflineGame>().paused);
+}
+
+#[test]
 fn b_quits_a_paused_game() {
     let (mut app, _data) = offline(16);
     play(&mut app);
