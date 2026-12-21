@@ -22,7 +22,7 @@
 //! [`ArenaRoot`] with an [`ArenaRect`], and arena-scaled text with
 //! [`ArenaText`].
 
-use super::theme;
+use super::{pixels, theme};
 use crate::play::{ArenaMatch, Cue};
 use crate::show::{self, SeatShow, SpritePart};
 use crate::skin::ArenaSkin;
@@ -52,6 +52,8 @@ pub struct ArenaFit;
 pub struct ArenaRoot {
     /// Pixels per arena unit.
     pub scale: f32,
+    /// Screen pixels per logical pixel.
+    pub dpi: f32,
 }
 
 /// A node's place in arena units, relative to its parent node.
@@ -270,7 +272,15 @@ fn sprite(rect: ArenaRect) -> impl Bundle {
             position_type: PositionType::Absolute,
             ..default()
         },
-        ImageNode::default(),
+        // Edges are already on whole pixels ([`pixels::snap`]); Taffy's own
+        // rounding can leave a pixel between two sprites.
+        LayoutConfig {
+            use_rounding: false,
+        },
+        // Fill the node: by default an image keeps its aspect ratio, which
+        // shows a sliver beside a node rounded a pixel off square, and
+        // undoes a bounce's squash.
+        ImageNode::default().with_mode(NodeImageMode::Stretch),
         BackgroundColor(Color::NONE),
         UiTransform::IDENTITY,
         Pickable::IGNORE,
@@ -299,7 +309,10 @@ pub fn spawn_arena(
     let root = commands
         .spawn((
             ChildOf(parent),
-            ArenaRoot { scale: 1.0 },
+            ArenaRoot {
+                scale: 1.0,
+                dpi: 1.0,
+            },
             Node {
                 position_type: PositionType::Absolute,
                 width: px(ARENA.x),
@@ -356,7 +369,7 @@ pub fn spawn_arena(
                 Some(h) => {
                     cross.insert(ImageNode {
                         rect: Some(tile(7, 12)),
-                        ..ImageNode::new(h.clone())
+                        ..ImageNode::new(h.clone()).with_mode(NodeImageMode::Stretch)
                     });
                 }
                 None => {
@@ -684,8 +697,10 @@ fn fit_arenas(
         };
         let size = fit.size() * fit.inverse_scale_factor();
         let scale = (size.x / ARENA.x).min(size.y / ARENA.y).max(0.01);
-        if (root.scale - scale).abs() > 1e-4 {
+        let dpi = fit.inverse_scale_factor().recip();
+        if (root.scale - scale).abs() > 1e-4 || root.dpi != dpi {
             root.scale = scale;
+            root.dpi = dpi;
         }
         let (w, h) = (ARENA.x * scale, ARENA.y * scale);
         let (left, top) = (px((size.x - w) / 2.0), px((size.y - h) / 2.0));
@@ -698,15 +713,15 @@ fn fit_arenas(
     }
 }
 
-/// The [`ArenaRoot`] above `entity`.
+/// The [`ArenaRoot`] above `entity`: its scale and screen pixel ratio.
 fn root_scale(
     mut entity: Entity,
     parents: &Query<&ChildOf>,
     roots: &Query<&ArenaRoot>,
-) -> Option<f32> {
+) -> Option<(f32, f32)> {
     loop {
         if let Ok(root) = roots.get(entity) {
-            return Some(root.scale);
+            return Some((root.scale, root.dpi));
         }
         entity = parents.get(entity).ok()?.parent();
     }
@@ -725,18 +740,18 @@ pub(crate) fn apply_arena_rects(
         if !rescale && !rect.is_changed() {
             continue;
         }
-        let Some(s) = root_scale(entity, &parents, &roots) else {
+        let Some((s, dpi)) = root_scale(entity, &parents, &roots) else {
             continue;
         };
-        let r = rect.0;
-        node.left = px(r.min.x * s);
-        node.top = px(r.min.y * s);
-        node.width = px(r.width() * s);
-        node.height = px(r.height() * s);
+        let r = pixels::snap(rect.0, s, dpi);
+        node.left = px(r.min.x);
+        node.top = px(r.min.y);
+        node.width = px(r.width());
+        node.height = px(r.height());
     }
     if rescale {
         for (entity, text, mut font) in &mut texts {
-            if let Some(s) = root_scale(entity, &parents, &roots) {
+            if let Some((s, _)) = root_scale(entity, &parents, &roots) {
                 font.font_size = bevy::text::FontSize::Px((text.0 * s).max(1.0));
             }
         }
@@ -1114,7 +1129,7 @@ fn show(
     }
     match sheet {
         Some(h) => {
-            if image.image != *h || image.rect != look.tile {
+            if image.image != *h || image.rect.map(pixels::logical_tile) != look.tile {
                 image.image = h.clone();
                 image.rect = look.tile;
             }
@@ -1637,6 +1652,7 @@ impl Plugin for ArenaPlugin {
                     draw_lights,
                 ),
                 apply_arena_rects,
+                pixels::keep_sampling_in_tiles,
             )
                 .chain()
                 .before(bevy::ui::UiSystems::Prepare),
