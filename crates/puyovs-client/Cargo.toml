@@ -49,6 +49,8 @@ fontique = { version = "0.11.1", default-features = false, features = ["std"] }
 fontique = { version = "0.11.1", default-features = false, features = ["fontconfig-dlopen"] }
 
 [dev-dependencies]
+# Legacy's own matches, to compare what the garbage trays show.
+puyolib-oracle = { path = "../puyolib-oracle" }
 puyovs-relay = { path = "../puyovs-relay" }
 tempfile = "3"
 # The headless test app propagates visibility (bevy_camera's VisibilityPlugin

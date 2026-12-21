@@ -21,7 +21,7 @@ use crate::controls::ButtonSampler;
 use crate::cpu::Cpu;
 use crate::end_menu::{self, EndChoice, EndMenu};
 use crate::session::Section;
-use crate::show::{Light, Lights, SeatShow};
+use crate::show::{Light, Lights, SeatShow, SeatTrays, TrayBounces};
 use bevy::prelude::*;
 use puyovs_core::game::{
     Buttons, Event, Match, MatchSetup, RoomOptions, RuleSetKind, SeatSetup, TICK, TickInput,
@@ -46,6 +46,7 @@ pub struct ArenaMatch {
     /// Each Seat's presentation after the current Tick.
     shows: Vec<SeatShow>,
     lights: Lights,
+    trays: TrayBounces,
 }
 
 impl ArenaMatch {
@@ -56,6 +57,7 @@ impl ArenaMatch {
         Self {
             current: m,
             cues: Vec::new(),
+            trays: TrayBounces::new(shows.len()),
             shows,
             lights: Lights::default(),
         }
@@ -65,6 +67,11 @@ impl ArenaMatch {
     /// the current Tick.
     pub fn show(&self, seat: usize) -> &SeatShow {
         &self.shows[seat]
+    }
+
+    /// Seat `seat`'s garbage trays' bounce after the current Tick.
+    pub fn trays(&self, seat: usize) -> SeatTrays {
+        self.trays.seat(seat)
     }
 
     /// The attack and defence lights after the current Tick.
@@ -93,6 +100,7 @@ impl ArenaMatch {
         }
         let (before, after) = (previous.view(), self.current.view());
         self.lights.step(&after, &out.events);
+        self.trays.step(&before, &after, &out.events, tick);
         for (seat, show) in self.shows.iter_mut().enumerate() {
             let events: Vec<&Event> = out
                 .events

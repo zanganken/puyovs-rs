@@ -363,6 +363,42 @@ pub fn shows_fever_field(view: &SeatView) -> bool {
     fever.active && !(view.phase() == Phase::PrepareFever && fever.transition <= 100)
 }
 
+/// What a Seat's two garbage trays show (`m_normalTray`, `m_feverTray`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trays {
+    /// The normal tray's garbage: its `cq + gq` (`Player::updateTray`,
+    /// `Player.cpp:820-838`).
+    pub normal: i32,
+    /// The fever tray's, drawn over the normal tray's place, on top of it
+    /// (`Player.cpp:113, 2626-2627`). Empty outside fever.
+    pub fever: i32,
+    /// The normal tray moved aside, 16 px left and up, and darkened to
+    /// 180/255: from the end of the turn into fever (`Player.cpp:2002-2003`)
+    /// until the field turns back (`Player.cpp:2197-2198`).
+    pub normal_aside: bool,
+}
+
+/// What the trays show after the current Tick. Legacy redraws a tray on
+/// every change of its garbage (each `cq`/`gq` change calls `updateTray`:
+/// the attack as its light lands, `Player.cpp:1614-1615`; the offset,
+/// `:1635-1649`; the drop, `Field.cpp:1499-1502`), so the trays follow the
+/// garbage Tick by Tick.
+pub fn trays(view: &SeatView) -> Trays {
+    let (normal, fever) = (view.garbage(), view.fever_garbage());
+    let f = view.fever();
+    Trays {
+        normal: normal.incoming + normal.ready,
+        fever: fever.incoming + fever.ready,
+        normal_aside: f.active && view.phase() != Phase::PrepareFever,
+    }
+}
+
+/// The normal tray's offset from its place while it is aside, in Seat
+/// units.
+pub const TRAY_ASIDE: Vec2 = vec2(-16.0, -16.0);
+/// The normal tray's tint while it is aside (`NuisanceTray::draw`).
+pub const TRAY_DARKEN: f32 = 180.0 / 255.0;
+
 /// The fever background frame at Tick count `tick` (`imgFeverBack`, a new
 /// one every 2 frames, 30 in turn).
 pub fn fever_frame(tick: u32) -> usize {
@@ -908,6 +944,228 @@ impl Lights {
                     counter,
                     ..Light::new(i, j, cell, fever)
                 });
+            }
+        }
+    }
+}
+
+/// A garbage tray's bounce (`NuisanceTray`, `OtherObjects.cpp:370-500`):
+/// each change of the tray starts it over (`update` sets `m_timer` to 0),
+/// and `play` steps it once a Tick (`Player.cpp:645-647`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrayBounce {
+    /// `m_timer`: 1.5 a Tick since the last `play` after the change.
+    timer: f32,
+    /// `m_animationTimer`: each sprite's own timer, 3 behind the one before.
+    sprites: [f32; TRAY_SIZE],
+}
+
+/// Sprites in a tray (`NuisanceTray::m_sprite`).
+pub const TRAY_SIZE: usize = 6;
+
+impl Default for TrayBounce {
+    /// As `Player::reset` leaves a tray (`update(0)`), before the first
+    /// `play`.
+    fn default() -> Self {
+        Self {
+            timer: 0.0,
+            sprites: [0.0; TRAY_SIZE],
+        }
+    }
+}
+
+impl TrayBounce {
+    /// `NuisanceTray::update`: the bounce starts over.
+    pub fn update(&mut self) {
+        self.timer = 0.0;
+    }
+
+    /// `NuisanceTray::play`.
+    pub fn play(&mut self) {
+        for (i, t) in self.sprites.iter_mut().enumerate() {
+            *t = if self.timer == 0.0 {
+                0.0
+            } else {
+                (self.timer - i as f32 * 3.0).max(0.0)
+            };
+        }
+        self.timer += 1.5;
+    }
+
+    /// Sprite `i`'s scale, or `None` while it is not drawn
+    /// (`NuisanceTray::draw` draws it once its timer passes 6, and nothing
+    /// in the Tick of a change). The scale is a spring that overshoots and
+    /// settles, from timer 0 to 160, about the sprite's centre.
+    pub fn sprite(&self, i: usize) -> Option<f32> {
+        let t = *self.sprites.get(i)?;
+        if !(t > 6.0 && self.timer > 1.0) {
+            return None;
+        }
+        Some(if t > 0.0 && t < 160.0 {
+            (-(-t / 30.0).exp() * ((t * 7.0 - 45.0).to_radians()).cos() + 1.0) + (-t * 0.5).exp()
+        } else {
+            1.0
+        })
+    }
+}
+
+/// A Seat's two tray bounces.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SeatTrays {
+    pub normal: TrayBounce,
+    pub fever: TrayBounce,
+}
+
+/// Every Seat's tray bounces, stepped once per Tick.
+///
+/// Legacy steps a Seat's trays (`Player::play`, `Player.cpp:645-647`)
+/// before its Phase handlers, and the Seats in order, so a tray changed by
+/// its own Seat (an offset, a drop, the fever's end) starts over after its
+/// `play`, and is not drawn that Tick; a tray changed by an earlier Seat's
+/// attack landing (`Player.cpp:1614-1615`) is played once more in the same
+/// Tick; one changed by a later Seat's, not.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TrayBounces {
+    seats: Vec<SeatTrays>,
+    /// Seats whose link's light is flying with an attack or a defence.
+    attacking: Vec<bool>,
+    defending: Vec<bool>,
+    /// Counter-attacks in flight: the Seat and the Tick they land on.
+    counters: Vec<(usize, u32)>,
+}
+
+/// When in its Seat's Tick a tray changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Change {
+    BeforePlay,
+    AfterPlay,
+}
+
+/// Whether the Seat's garbage goes to its fever tray (`m_activeGarbage`):
+/// from the middle of the turn into fever to the middle of the turn back.
+fn fever_tray_active(view: &SeatView) -> bool {
+    let f = view.fever();
+    f.active && !(view.phase() == Phase::PrepareFever && f.transition < 101)
+}
+
+fn tray_sum(g: puyovs_core::game::GarbageQueue) -> i32 {
+    g.incoming + g.ready
+}
+
+impl TrayBounces {
+    pub fn new(seats: usize) -> Self {
+        Self {
+            seats: vec![SeatTrays::default(); seats],
+            attacking: vec![false; seats],
+            defending: vec![false; seats],
+            counters: Vec::new(),
+        }
+    }
+
+    pub fn seat(&self, seat: usize) -> SeatTrays {
+        self.seats.get(seat).copied().unwrap_or_default()
+    }
+
+    /// One Tick: the Match either side of it, what it made, and the Tick
+    /// count after it.
+    pub fn step(&mut self, before: &MatchView, after: &MatchView, events: &[Event], tick: u32) {
+        let n = after.seat_count();
+        self.seats.resize(n, SeatTrays::default());
+        self.attacking.resize(n, false);
+        self.defending.resize(n, false);
+        let garbage_ended = |a: usize| {
+            before.seat(a).phase() == Phase::Garbage && after.seat(a).phase() != Phase::Garbage
+        };
+        // Seats whose attack lands this Tick (`endGarbage`).
+        let landing: Vec<usize> = (0..n)
+            .filter(|&a| {
+                (self.attacking[a] && garbage_ended(a))
+                    || self.counters.iter().any(|&(s, t)| s == a && t == tick)
+            })
+            .collect();
+        self.counters.retain(|&(_, t)| t > tick);
+        let mut changes: Vec<[Option<Change>; 2]> = vec![[None; 2]; n];
+        for j in 0..n {
+            let (b, a) = (before.seat(j), after.seat(j));
+            let sums = |v: &SeatView| [tray_sum(v.garbage()), tray_sum(v.fever_garbage())];
+            let (was, now) = (sums(&b), sums(&a));
+            let attacked_self = events
+                .iter()
+                .any(|e| matches!(e, Event::AttackSent { seat, .. } if *seat == j));
+            for k in 0..2 {
+                if now[k] == was[k] {
+                    continue;
+                }
+                // Garbage only grows on a tray when an attack lands on it,
+                // unless the Seat's own attack cleared what it had offset
+                // beyond its garbage (`Player.cpp:1450-1456`).
+                changes[j][k] = Some(if now[k] > was[k] && !attacked_self {
+                    let by: Vec<_> = landing.iter().filter(|&&s| s != j).collect();
+                    if !by.is_empty() && by.iter().all(|&&s| s < j) {
+                        Change::BeforePlay
+                    } else {
+                        Change::AfterPlay
+                    }
+                } else {
+                    Change::AfterPlay
+                });
+            }
+            // The offset lands (`Player.cpp:1633-1649`), or the attack does
+            // with garbage due on its own Seat after all, which it offsets
+            // first (`:1571-1605`): `updateTray()`, whether or not it changed
+            // anything: the tray in play, and in fever the normal one too
+            // once the fever tray is empty.
+            let due_after_all =
+                was[0] + was[1] > 0 && (b.garbage().ready > 0 || b.fever_garbage().ready > 0);
+            if (self.defending[j] && garbage_ended(j)) || (landing.contains(&j) && due_after_all) {
+                if fever_tray_active(&a) {
+                    changes[j][1] = Some(Change::AfterPlay);
+                    if now[1] <= 0 {
+                        changes[j][0] = Some(Change::AfterPlay);
+                    }
+                } else {
+                    changes[j][0] = Some(Change::AfterPlay);
+                }
+            }
+            // The field turns back (`Player.cpp:2189-2190`).
+            if events
+                .iter()
+                .any(|e| matches!(e, Event::FeverEnded { seat } if *seat == j))
+            {
+                changes[j] = [Some(Change::AfterPlay); 2];
+            }
+        }
+        for (j, trays) in self.seats.iter_mut().enumerate() {
+            let [normal, fever] = changes[j];
+            for (tray, change) in [(&mut trays.normal, normal), (&mut trays.fever, fever)] {
+                if change == Some(Change::BeforePlay) {
+                    tray.update();
+                }
+                tray.play();
+                if change == Some(Change::AfterPlay) {
+                    tray.update();
+                }
+            }
+        }
+        for a in 0..n {
+            if garbage_ended(a) {
+                self.attacking[a] = false;
+                self.defending[a] = false;
+            }
+        }
+        for e in events {
+            match *e {
+                Event::AttackSent { seat, .. } => self.attacking[seat] = true,
+                Event::Defended { seat, .. } => self.defending[seat] = true,
+                Event::CounterAttack { seat, .. } => {
+                    let flight = if after.seat(seat).fever().active {
+                        10
+                    } else {
+                        20
+                    };
+                    self.counters.push((seat, tick + flight));
+                }
+                _ => {}
             }
         }
     }

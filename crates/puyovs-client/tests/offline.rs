@@ -1083,13 +1083,21 @@ struct CpuGame {
 
 impl CpuGame {
     fn new() -> Self {
-        use puyovs_core::game::{MatchSetup, RoomOptions, RuleSetKind, SeatSetup};
-        let options = RoomOptions::default();
+        use puyovs_core::game::{RoomOptions, RuleSetKind};
+        Self::with(RuleSetKind::Tsu, 11, RoomOptions::default())
+    }
+
+    fn with(
+        rule_set: puyovs_core::game::RuleSetKind,
+        seed: u32,
+        options: puyovs_core::game::RoomOptions,
+    ) -> Self {
+        use puyovs_core::game::{MatchSetup, SeatSetup};
         Self {
             arena: ArenaMatch::new(Match::new(MatchSetup {
-                rule_set: RuleSetKind::Tsu,
+                rule_set,
                 options,
-                seed: 11,
+                seed,
                 seats: vec![SeatSetup::local(), SeatSetup::local()],
             })),
             cpus: vec![
@@ -1105,11 +1113,27 @@ impl CpuGame {
             if done(self.arena.lights()) {
                 return;
             }
-            let mut input = TickInput::new();
-            for (seat, cpu) in self.cpus.iter_mut().enumerate() {
-                input = input.hold(seat, cpu.buttons(self.arena.current().view().seat(seat)));
+            self.step();
+        }
+        panic!("never happened in {limit} Ticks");
+    }
+
+    /// One Tick, the CPUs steering.
+    fn step(&mut self) -> puyovs_core::game::TickOutput {
+        let mut input = TickInput::new();
+        for (seat, cpu) in self.cpus.iter_mut().enumerate() {
+            input = input.hold(seat, cpu.buttons(self.arena.current().view().seat(seat)));
+        }
+        self.arena.tick(input)
+    }
+
+    /// Ticks until `done` holds for the Match, at most `limit` Ticks.
+    fn until_match(&mut self, limit: u32, done: impl Fn(&Match) -> bool) {
+        for _ in 0..limit {
+            if done(self.arena.current()) {
+                return;
             }
-            self.arena.tick(input);
+            self.step();
         }
         panic!("never happened in {limit} Ticks");
     }
@@ -1232,4 +1256,314 @@ fn the_winners_pair_stays_drawn_frozen_after_the_win() {
         arena.tick(TickInput::new());
         assert_eq!(show(&mut app, &arena), frozen);
     }
+}
+
+/// A tray as drawn: the garbage each shown sprite stands for (read back
+/// from its tile, or from the placeholder circle's size without a skin,
+/// net of its bounce), each one's scale and centre (Seat units, from the
+/// field's corner), and whether it is darkened.
+#[derive(Debug, Clone, PartialEq)]
+struct DrawnTray {
+    values: Vec<i32>,
+    scales: Vec<f32>,
+    centres: Vec<Vec2>,
+    dark: bool,
+}
+
+impl DrawnTray {
+    /// Where the first sprite's 32 px cell is.
+    fn at(&self) -> Option<Vec2> {
+        self.centres.first().map(|c| *c - Vec2::splat(16.0))
+    }
+
+    /// Its sprites are what a tray of `amount` shows, as far as drawn yet.
+    fn shows_part_of(&self, amount: i32) -> bool {
+        let all: Vec<i32> = puyovs_client::ui::arena::tray_tiles(amount.max(0))
+            .iter()
+            .map(|t| t.0)
+            .collect();
+        all.starts_with(&self.values)
+    }
+}
+
+fn drawn_tray(app: &mut App, seat: usize, tray: puyovs_client::ui::arena::TrayKind) -> DrawnTray {
+    use puyovs_client::ui::arena::{SeatLayout, TrayKind, TraySprite, tray_tiles};
+    let l = SeatLayout::of(seat, 2);
+    let bounce = app.world().resource::<ArenaMatch>().trays(seat);
+    let bounce = match tray {
+        TrayKind::Normal => bounce.normal,
+        TrayKind::Fever => bounce.fever,
+    };
+    let mut q = app
+        .world_mut()
+        .query::<(&TraySprite, &ArenaRect, &Node, &ImageNode, &BackgroundColor)>();
+    let mut shown: Vec<_> = q
+        .iter(app.world())
+        .filter(|(t, _, n, _, _)| t.seat == seat && t.tray == tray && n.display != Display::None)
+        .map(|(t, r, _, i, f)| (t.index, *r, i.rect, i.color, f.0))
+        .collect();
+    shown.sort_by_key(|s| s.0);
+    let scales: Vec<f32> = shown
+        .iter()
+        .map(|&(i, ..)| bounce.sprite(i).expect("drawn while hidden"))
+        .collect();
+    let values: Vec<i32> = shown
+        .iter()
+        .zip(&scales)
+        .map(|(&(_, r, tile, _, _), scale)| {
+            let by_tile = [720, 360, 180, 30, 6, 1]
+                .into_iter()
+                .find(|&v| tile.is_some() && Some(tray_tiles(v)[0].1) == tile);
+            by_tile.unwrap_or_else(|| match (r.0.width() / l.scale / scale).round() as i32 {
+                30 => 720,
+                28 => 360,
+                26 => 180,
+                22 => 30,
+                16 => 6,
+                _ => 1,
+            })
+        })
+        .collect();
+    let centres = shown
+        .iter()
+        .map(|&(_, r, _, _, _)| (r.0.center() - l.field) / l.scale)
+        .collect();
+    let dark = shown.first().is_some_and(|&(_, _, _, image, fill)| {
+        image.to_srgba().red < 0.9 && (fill == Color::NONE || fill.to_srgba().red < 0.8)
+    });
+    DrawnTray {
+        values,
+        scales,
+        centres,
+        dark,
+    }
+}
+
+/// Draws `arena` in the app's arena (a second frame for sprites spawned on
+/// the first).
+fn show_arena(app: &mut App, arena: &ArenaMatch) {
+    app.insert_resource(arena.clone());
+    app.update();
+    app.update();
+}
+
+/// An app in an offline game that plays no Tick itself: the test steps
+/// the Match.
+fn stepped_arena() -> (App, tempfile::TempDir) {
+    let (mut app, data) = offline(16);
+    set_players(&mut app, 2);
+    choose_characters(&mut app);
+    pick_all_and_play(&mut app);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    (app, data)
+}
+
+/// Legacy's offline Tsu: a link's garbage reaches the other Seat's tray
+/// when its GARBAGE Phase ends (`Player::endGarbage`,
+/// `Player.cpp:1614-1615`: its 21st Tick, the light a Tick short of
+/// landing), not when it pops. The change starts the tray's bounce over
+/// (`NuisanceTray::update`): nothing is drawn, then sprite `i` springs in
+/// 5 + 2i Ticks later when the attacker plays before the tray's Seat in
+/// Legacy's Tick (Seat 0 on Seat 1), 6 + 2i when after
+/// (`Player.cpp:645-647`). The tray empties in the Tick the garbage falls
+/// (`Field.cpp:1499-1502`), starting over again. No fever tray shows.
+#[test]
+fn a_tsu_tray_fills_as_the_attack_lands_and_springs_in() {
+    use puyovs_client::ui::arena::TrayKind::{Fever, Normal};
+    use puyovs_core::game::{Event, RoomOptions, RuleSetKind};
+    let (mut app, _data) = stepped_arena();
+    let mut game = CpuGame::with(RuleSetKind::OfflineTsu, 11, RoomOptions::default());
+    let queued = |m: &Match, seat: usize| {
+        let g = m.view().seat(seat).garbage();
+        g.incoming + g.ready
+    };
+    let mut checked = [false; 2];
+    while !(checked[0] && checked[1]) {
+        let (attacker, amount, before) = loop {
+            let before = game.arena.clone();
+            let out = game.step();
+            let sent = out.events.iter().find_map(|e| match e {
+                Event::AttackSent { seat, amount, .. } if *amount > 0 => Some((*seat, *amount)),
+                _ => None,
+            });
+            if let Some((seat, amount)) = sent {
+                break (seat, amount, before);
+            }
+            assert!(game.arena.current().view().tick() < 40_000, "no attack");
+        };
+        let target = 1 - attacker;
+        show_arena(&mut app, &before);
+        let was = drawn_tray(&mut app, target, Normal);
+        // The link pops: the tray does not change.
+        game.show_in(&mut app);
+        assert_eq!(drawn_tray(&mut app, target, Normal).values, was.values);
+        assert!(drawn_tray(&mut app, target, Fever).values.is_empty());
+        for _ in 0..19 {
+            game.step();
+        }
+        assert_eq!(
+            queued(game.arena.current(), target),
+            queued(before.current(), target)
+        );
+        // The 21st Tick: the attack is on the tray, which starts over.
+        game.step();
+        let total = queued(game.arena.current(), target);
+        if total != queued(before.current(), target) + amount {
+            continue; // Something else changed the tray meanwhile.
+        }
+        game.show_in(&mut app);
+        assert!(drawn_tray(&mut app, target, Normal).values.is_empty());
+        let first = if attacker < target { 5 } else { 6 };
+        let mut drawn = Vec::new();
+        for _ in 1..=first + 2 {
+            game.step();
+            game.show_in(&mut app);
+            drawn.push(drawn_tray(&mut app, target, Normal));
+        }
+        if queued(game.arena.current(), target) != total {
+            continue;
+        }
+        let k = first as usize;
+        assert!(drawn[k - 2].values.is_empty(), "{drawn:?}");
+        assert_eq!(drawn[k - 1].values.len(), 1, "{drawn:?}");
+        let t = drawn[k - 1].clone();
+        assert!(t.shows_part_of(total) && !t.dark, "{t:?}");
+        assert_eq!(t.centres[0], vec2(16.0, -32.0));
+        // Sprite 0's timer is 7.5: the spring's first drawn size.
+        let spring = (-(-7.5f32 / 30.0).exp() * (7.5f32 * 7.0 - 45.0).to_radians().cos() + 1.0)
+            + (-7.5f32 * 0.5).exp();
+        assert!((t.scales[0] - spring).abs() < 1e-4, "{t:?}");
+        // Two Ticks on, sprite 1 joins it, one cell along.
+        if tray_tiles_len(total) > 1 {
+            assert_eq!(drawn[k + 1].values.len(), 2, "{drawn:?}");
+            assert_eq!(drawn[k + 1].centres[1], vec2(48.0, -32.0));
+        }
+        checked[attacker] = true;
+    }
+}
+
+fn tray_tiles_len(amount: i32) -> usize {
+    puyovs_client::ui::arena::tray_tiles(amount.max(0)).len()
+}
+
+/// Legacy's offline Endless Fever VS (`EndlessFeverVsRuleSet`, Non-stop
+/// Fever here): the normal tray starts with 270 (`RuleSet.cpp:961-962`).
+/// Once the field has turned into fever it moves 16 px left and up,
+/// darkened (`Player.cpp:2002-2003`), without bouncing, and the fever tray,
+/// in the normal tray's place and on top of it, shows the garbage sent
+/// during the fever.
+#[test]
+fn endless_fever_vs_shows_the_fever_tray_over_the_darkened_normal_tray() {
+    use puyovs_client::ui::arena::TrayKind::{Fever, Normal};
+    use puyovs_core::game::{RoomOptions, RuleSetKind};
+    let (mut app, _data) = stepped_arena();
+    let mut game = CpuGame::with(RuleSetKind::NonStopFever, 11, RoomOptions::default());
+    let phase = |m: &Match| m.view().seat(0).phase();
+    game.until_match(2_000, |m| phase(m) == Phase::PrepareFever);
+    game.step();
+    game.show_in(&mut app);
+    let turning = drawn_tray(&mut app, 0, Normal);
+    assert_eq!(turning.values, vec![180, 30, 30, 30]);
+    assert_eq!(
+        (turning.at(), turning.dark),
+        (Some(vec2(0.0, -48.0)), false)
+    );
+    assert!(drawn_tray(&mut app, 0, Fever).values.is_empty());
+    // The last Tick of the turn into fever: still in place...
+    let mut last = game.arena.clone();
+    while phase(game.arena.current()) == Phase::PrepareFever {
+        last = game.arena.clone();
+        game.step();
+    }
+    show_arena(&mut app, &last);
+    assert_eq!(drawn_tray(&mut app, 0, Normal).at(), Some(vec2(0.0, -48.0)));
+    // ...and aside, darkened, settled, from the Tick it ends.
+    game.show_in(&mut app);
+    let aside = drawn_tray(&mut app, 0, Normal);
+    assert_eq!(aside.values, vec![180, 30, 30, 30]);
+    assert_eq!((aside.at(), aside.dark), (Some(vec2(-16.0, -64.0)), true));
+    assert_eq!(aside.scales, vec![1.0; 4]);
+    // Garbage sent during the fever: on the fever tray, in the normal place.
+    let fever_sum = |m: &Match, s: usize| {
+        let g = m.view().seat(s).fever_garbage();
+        g.incoming + g.ready
+    };
+    game.until_match(20_000, |m| (0..2).any(|s| fever_sum(m, s) > 0));
+    let seat = (0..2)
+        .find(|&s| fever_sum(game.arena.current(), s) > 0)
+        .unwrap();
+    for _ in 0..8 {
+        game.step();
+    }
+    game.show_in(&mut app);
+    let fever = drawn_tray(&mut app, seat, Fever);
+    assert!(!fever.values.is_empty(), "{fever:?}");
+    assert!(
+        fever.shows_part_of(fever_sum(game.arena.current(), seat)),
+        "{fever:?}"
+    );
+    assert_eq!((fever.at(), fever.dark), (Some(vec2(0.0, -48.0)), false));
+}
+
+/// Legacy's offline Fever, a match of Legacy's own played from its buttons
+/// (`tests/trays.rs` compares its trays with Legacy's on every Tick): in
+/// fever the normal tray waits aside, darkened, under the fever tray; when
+/// the field turns back (`Player.cpp:2170-2198`) both trays start over
+/// (`updateTray` on each) and the fever tray's garbage joins the normal
+/// tray, back in place, undarkened.
+#[test]
+fn a_fever_ends_with_the_normal_tray_back_in_place() {
+    use puyovs_client::ui::arena::TrayKind::{Fever, Normal};
+    use puyovs_core::game::Event;
+    let trace = puyolib_oracle::Trace::parse(include_str!(
+        "../../puyolib-oracle/traces/fever-offline.jsonl"
+    ))
+    .expect("valid trace");
+    let (mut app, _data) = stepped_arena();
+    let mut arena = ArenaMatch::new(Match::new(trace.setup()));
+    let garbage = |arena: &ArenaMatch, seat: usize| {
+        let g = arena.current().view().seat(seat).garbage();
+        g.incoming + g.ready
+    };
+    let (mut aside_seen, mut back_seen) = (false, false);
+    // The Seat whose fever ended with garbage waiting, and when.
+    let mut ended = None;
+    for (t, r) in trace.every_tick() {
+        let out = arena.tick(r.input());
+        for e in &out.events {
+            if let Event::FeverEnded { seat } = *e {
+                show_arena(&mut app, &arena);
+                for tray in [Normal, Fever] {
+                    let drawn = drawn_tray(&mut app, seat, tray);
+                    assert!(drawn.values.is_empty(), "{tray:?}: {drawn:?}");
+                }
+                if garbage(&arena, seat) > 0 {
+                    ended = Some((seat, t));
+                }
+            }
+        }
+        let in_fever = |s: &usize| {
+            let s = arena.current().view().seat(*s);
+            s.fever().active && s.phase() == Phase::Move
+        };
+        for seat in (0..2).filter(in_fever).filter(|_| t % 30 == 0) {
+            show_arena(&mut app, &arena);
+            let normal = drawn_tray(&mut app, seat, Normal);
+            if !normal.values.is_empty() {
+                assert_eq!((normal.at(), normal.dark), (Some(vec2(-16.0, -64.0)), true));
+                aside_seen = true;
+            }
+        }
+        if let Some((seat, at)) = ended
+            && t == at + 7
+        {
+            show_arena(&mut app, &arena);
+            assert!(drawn_tray(&mut app, seat, Fever).values.is_empty());
+            let normal = drawn_tray(&mut app, seat, Normal);
+            assert!(normal.shows_part_of(garbage(&arena, seat)), "{normal:?}");
+            assert_eq!((normal.at(), normal.dark), (Some(vec2(0.0, -48.0)), false));
+            back_seen = true;
+        }
+    }
+    assert!(aside_seen && back_seen, "{aside_seen} {back_seen}");
 }
