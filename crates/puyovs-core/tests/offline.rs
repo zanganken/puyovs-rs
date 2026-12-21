@@ -390,3 +390,125 @@ fn a_placed_pair_is_no_longer_shown() {
         m.tick(TickInput::new());
     }
 }
+
+/// What Seat 0 sent at the end of its first two turns of [`drop_turns`],
+/// and the Ticks that decide what Legacy drops on them.
+struct DropTurns {
+    /// The Tick Seat 1's only link starts its GARBAGE Phase, attacking.
+    attack: u32,
+    /// The Tick Seat 0's first pair lands on its field (CREATEPUYO).
+    placed: u32,
+    drops: [GameMessage; 2],
+}
+
+/// Offline Tsu, Local Seat 0 against Seat 1, which places the pair that pops
+/// four reds (4 garbage at target point 10) `delay` Ticks after Seat 0's
+/// first piece is dealt. Seat 0 never touches its pairs, so they lock at the
+/// same Ticks every time.
+fn drop_turns(delay: u32) -> DropTurns {
+    let mut m = Match::new(MatchSetup {
+        rule_set: RuleSetKind::OfflineTsu,
+        options: RoomOptions {
+            target_point: 10,
+            ..RoomOptions::default()
+        },
+        seed: 6,
+        seats: vec![SeatSetup::local(), SeatSetup::remote(7)],
+    });
+    let seat_1 = |m: &Match| m.view().seat(1).phase();
+    let remote = |m: &mut Match, message: GameMessage| {
+        m.tick(TickInput::new().receive(1, message));
+    };
+    run_until(&mut m, 400, |m| seat_1(m) == Phase::WaitGarbage);
+    remote(&mut m, GameMessage::NoGarbage);
+    remote(&mut m, drop_pair((0, 0), 0));
+    run_until(&mut m, 200, |m| seat_1(m) == Phase::WaitGarbage);
+    remote(&mut m, GameMessage::NoGarbage);
+    run_until(&mut m, 400, |m| phase(m) == Phase::Move);
+    let (mut attack, mut placed) = (None, None);
+    let mut drops = Vec::new();
+    for t in 0..2000 {
+        let input = if t == delay {
+            TickInput::new().receive(1, drop_pair((0, 0), 0))
+        } else {
+            TickInput::new()
+        };
+        let out = m.tick(input);
+        let now = m.view().tick();
+        if out.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::AttackSent {
+                    seat: 1,
+                    amount: 4,
+                    ..
+                }
+            )
+        }) {
+            assert_eq!(attack.replace(now), None, "Seat 1 attacks once");
+        }
+        for o in out.messages.into_iter().filter(|o| o.seat == 0) {
+            match o.message {
+                GameMessage::Place(_) => {
+                    placed.get_or_insert(now);
+                }
+                GameMessage::Garbage { .. } | GameMessage::NoGarbage => drops.push(o.message),
+                _ => {}
+            }
+        }
+        if drops.len() == 2 {
+            break;
+        }
+    }
+    DropTurns {
+        attack: attack.expect("Seat 1 attacked"),
+        placed: placed.expect("Seat 0 placed its pair"),
+        drops: drops.try_into().expect("two turns"),
+    }
+}
+
+/// When garbage falls offline (`TsuRuleSet`), by Legacy's rules alone:
+///
+/// - the attack lands, and comes due with its chain's last link, on the
+///   21st Tick of the link's GARBAGE Phase (`Player::garbagePhase` steps
+///   `m_garbageTimer` by 48 until it passes 1000), so 20 Ticks after its
+///   first;
+/// - a pair placed with nothing due forgives its turn
+///   (`Field.cpp:800-805`), and Seat 0 plays before Seat 1 within a Tick,
+///   so garbage due on the very Tick of the placement is too late.
+///
+/// So it falls on the first turn if it came due before the pair was placed,
+/// and on the second, not a later one, if not.
+#[test]
+fn offline_tsu_garbage_falls_on_the_first_turn_placed_after_it_came_due() {
+    use GameMessage::{Garbage, NoGarbage};
+    let (mut same_turn, mut next_turn) = (0, 0);
+    // A coarse sweep of the whole fall, and every Tick around the
+    // one where the outcome turns.
+    let boundary = {
+        let t = drop_turns(0);
+        t.placed - (t.attack + 20)
+    };
+    for delay in (0..boundary + 40)
+        .step_by(20)
+        .chain(boundary - 3..boundary + 4)
+    {
+        let t = drop_turns(delay);
+        let expected = if t.attack + 20 < t.placed {
+            same_turn += 1;
+            [Garbage { amount: 4 }, NoGarbage]
+        } else {
+            next_turn += 1;
+            [NoGarbage, Garbage { amount: 4 }]
+        };
+        assert_eq!(
+            t.drops, expected,
+            "delay {delay}: attack at {}, placed at {}",
+            t.attack, t.placed
+        );
+    }
+    assert!(
+        same_turn > 3 && next_turn > 3,
+        "{same_turn} same, {next_turn} next"
+    );
+}

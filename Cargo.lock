@@ -4629,6 +4629,7 @@ dependencies = [
  "dirs",
  "fluent-bundle",
  "fontique",
+ "puyolib-oracle",
  "puyovs-core",
  "puyovs-net",
  "puyovs-relay",

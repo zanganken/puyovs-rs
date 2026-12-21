@@ -73,3 +73,15 @@ scenario efvs-custom-options --rule-set efvs --seed 2 --cpu-seed 2 \
 	--target-point 70 --margin-time 32 --required-chain 2 --fever-power 192 \
 	--initial-fever-count 2 --puyo-to-clear 3 --colors 5 \
 	--characters 17,5 --ids 6,2
+# The Rule Sets Legacy plays without a server, steered with buttons: when
+# garbage lands, comes due and falls against an offline opponent, and what the
+# garbage trays show meanwhile.
+scenario tsu-offline --rule-set tsu-offline --seed 9 --cpu-seed 9
+scenario fever-offline --rule-set fever-offline --seed 1 --cpu-seed 1 \
+	--target-point 120 --characters 0,17 --initial-fever-count 6
+# In this one an attack lands on a tray in fever while garbage has come due on
+# its own Seat, which it offsets first.
+scenario fever-offline-late-offset --rule-set fever-offline --seed 53 --cpu-seed 53 \
+	--target-point 120 --characters 5,11 --initial-fever-count 4
+scenario efvs-offline --rule-set efvs-offline --seed 6 --cpu-seed 6 \
+	--target-point 120 --characters 0,17

@@ -510,3 +510,55 @@ fn a_doublets_second_puyo_orbits_the_axis() {
     assert!((puyos[0].centre() - vec2(47.0, 96.0 + 11.0)).length() < 1e-3);
     assert!((puyos[1].centre() - vec2(47.0, 96.0 - 11.0)).length() < 1e-3);
 }
+
+/// `NuisanceTray::update` and `play` (`OtherObjects.cpp:407-458`), played
+/// once a Tick after a change: `m_timer` steps 1.5 a Tick from 0, sprite
+/// `i`'s timer is 3i behind it, and a sprite is drawn once its timer
+/// passes 6 (`draw`), so sprite `i` first shows on the (6 + 2i)th `play`,
+/// at timer 7.5. Its scale is Legacy's spring (numbers from Legacy's
+/// formula), and snaps to 1 from timer 160.
+#[test]
+fn a_tray_sprite_springs_in_as_legacy_plays_it() {
+    let mut tray = show::TrayBounce::default();
+    tray.play();
+    tray.update();
+    assert_eq!(tray.sprite(0), None, "nothing in the Tick of the change");
+    let mut first = [0; show::TRAY_SIZE];
+    let mut scale0 = Vec::new();
+    for k in 1..=120 {
+        tray.play();
+        for (i, f) in first.iter_mut().enumerate() {
+            if *f == 0 && tray.sprite(i).is_some() {
+                *f = k;
+            }
+        }
+        scale0.push(tray.sprite(0));
+    }
+    assert_eq!(first, [6, 8, 10, 12, 14, 16]);
+    // Sprite 0's timer after `play` k is 1.5 (k - 1).
+    let at = |timer: f32| scale0[(timer / 1.5) as usize].unwrap();
+    for (timer, legacy) in [
+        (7.5, 0.25138),
+        (12.0, 0.48154),
+        (19.5, 1.01372),
+        (30.0, 1.35534),
+        (45.0, 1.0),
+        (60.0, 0.86928),
+        (90.0, 1.0352),
+        (159.0, 0.99512),
+    ] {
+        assert!(
+            (at(timer) - legacy).abs() < 1e-4,
+            "timer {timer}: {}",
+            at(timer)
+        );
+    }
+    assert_eq!(at(160.5), 1.0);
+    // Sprite 5 is 15 behind sprite 0.
+    assert!((tray.sprite(5).unwrap() - at(178.5 - 15.0)).abs() < 1e-6);
+    // A change starts it over.
+    tray.update();
+    assert_eq!(tray.sprite(0), None);
+    tray.play();
+    assert_eq!(tray.sprite(0), None);
+}

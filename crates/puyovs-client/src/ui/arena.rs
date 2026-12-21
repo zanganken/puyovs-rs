@@ -177,8 +177,20 @@ pub struct GaugeLight {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct GaugeDigit(pub usize, pub usize);
 
-#[derive(Component, Debug, Clone, Copy)]
-struct TraySprite(usize, usize);
+/// Which of a Seat's two garbage trays (`m_normalTray`, `m_feverTray`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayKind {
+    Normal,
+    Fever,
+}
+
+/// Sprite `index` (0-5) of a Seat's garbage tray.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TraySprite {
+    pub seat: usize,
+    pub tray: TrayKind,
+    pub index: usize,
+}
 
 #[derive(Component, Debug, Clone, Copy)]
 struct ScoreDigit(usize, usize);
@@ -501,12 +513,16 @@ pub fn spawn_arena(
                 }
             }
         }
-        for i in 0..TRAY_SPRITES {
-            commands.spawn((
-                ChildOf(root),
-                TraySprite(seat, i),
-                sprite(l.at(32.0 * i as f32, -48.0, PUYO, PUYO)),
-            ));
+        // The fever tray after the normal one, so that it draws on top
+        // (`Player::draw`, `Player.cpp:2626-2627`).
+        for tray in [TrayKind::Normal, TrayKind::Fever] {
+            for index in 0..TRAY_SPRITES {
+                commands.spawn((
+                    ChildOf(root),
+                    TraySprite { seat, tray, index },
+                    sprite(l.at(32.0 * index as f32, -48.0, PUYO, PUYO)),
+                ));
+            }
         }
         if bg.score.is_some() {
             for i in 0..DIGITS {
@@ -1247,33 +1263,54 @@ fn draw_trays(
     let Some(arena) = arena else { return };
     let view = arena.current().view();
     let seats = view.seat_count();
-    for (t, rect, node, image, fill, transform) in &mut trays {
-        if t.0 >= seats {
+    let shown: Vec<show::Trays> = (0..seats).map(|i| show::trays(&view.seat(i))).collect();
+    for (t, rect, node, mut image, mut fill, transform) in &mut trays {
+        let Some(shown) = shown.get(t.seat) else {
             continue;
-        }
-        let g = view.seat(t.0).garbage();
-        let l = SeatLayout::of(t.0, seats);
-        let look = tray_tiles((g.ready + g.incoming).max(0))
-            .get(t.1)
-            .map(|&(value, tile)| {
-                let mut rect = l.at(32.0 * t.1 as f32, -48.0, PUYO, PUYO);
-                if skin.puyo.is_none() {
+        };
+        let l = SeatLayout::of(t.seat, seats);
+        let bounce = arena.trays(t.seat);
+        let (amount, aside, bounce) = match t.tray {
+            TrayKind::Normal => (shown.normal, shown.normal_aside, bounce.normal),
+            TrayKind::Fever => (shown.fever, false, bounce.fever),
+        };
+        let at = if aside { show::TRAY_ASIDE } else { Vec2::ZERO };
+        let look = tray_tiles(amount.max(0))
+            .get(t.index)
+            .zip(bounce.sprite(t.index))
+            .map(|(&(value, tile), scale)| {
+                // Scaled about the sprite's centre (`setCenter(16, 16)`).
+                let size = if skin.puyo.is_none() {
                     // Placeholder: smaller circles for smaller values.
-                    let size = match value {
+                    match value {
                         720 => 30.0,
                         360 => 28.0,
                         180 => 26.0,
                         30 => 22.0,
                         6 => 16.0,
                         _ => 10.0,
-                    };
-                    let half = size * l.scale / 2.0;
-                    let c = rect.0.center();
-                    rect = ArenaRect(Rect::new(c.x - half, c.y - half, c.x + half, c.y + half));
-                }
+                    }
+                } else {
+                    PUYO
+                } * scale;
+                let (cx, cy) = (at.x + 32.0 * t.index as f32 + 16.0, at.y - 32.0);
+                let rect = l.at(cx - size / 2.0, cy - size / 2.0, size, size);
                 Look::new(rect, Some(tile), Some(PuyoKind::Nuisance))
             });
-        show((rect, node, image, fill, transform), look, &skin.puyo);
+        let tint = if aside { show::TRAY_DARKEN } else { 1.0 };
+        let color = Color::srgb(tint, tint, tint);
+        if image.color != color {
+            image.color = color;
+        }
+        show(
+            (rect, node, image.reborrow(), fill.reborrow(), transform),
+            look,
+            &skin.puyo,
+        );
+        if skin.puyo.is_none() && aside {
+            let dark = placeholder_color(PuyoKind::Nuisance).to_srgba() * tint;
+            fill.set_if_neq(BackgroundColor(Color::Srgba(dark.with_alpha(1.0))));
+        }
     }
 }
 
