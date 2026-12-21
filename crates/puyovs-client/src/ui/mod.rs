@@ -7,6 +7,7 @@ pub mod end_menu;
 pub mod icons;
 pub mod login;
 pub mod offline;
+pub mod pixels;
 pub mod play;
 pub mod ready_go;
 pub mod rooms;
