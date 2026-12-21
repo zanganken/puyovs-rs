@@ -1,10 +1,11 @@
-//! Every committed golden trace replays through Rust Remote Seats and shows
+//! Every committed golden trace replays through Rust Remote Seats (Local
+//! Seats, from the buttons held, for an offline one) and shows
 //! the same board, next queue, score, garbage queues and Phase (and in
 //! Fever, fever state) as headless Puyolib at every Tick.
 
 use std::path::{Path, PathBuf};
 
-use puyolib_oracle::{Trace, check};
+use puyolib_oracle::{SeatState, Trace, check};
 
 fn traces() -> Vec<(String, PathBuf)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("traces");
@@ -30,11 +31,14 @@ fn trace(name: &str) -> Trace {
     load(&path)
 }
 
-const TRACES: [&str; 12] = [
+const TRACES: [&str; 16] = [
     "efvs-custom-options",
     "efvs-default",
+    "efvs-offline",
     "fever-custom-options",
     "fever-default",
+    "fever-offline",
+    "fever-offline-late-offset",
     "fever15-custom-options",
     "fever15-default",
     "tsu-counter-attack",
@@ -43,6 +47,7 @@ const TRACES: [&str; 12] = [
     "tsu-default",
     "tsu-loss-confirm-seat1-wins",
     "tsu-loss-confirm-seat2-wins",
+    "tsu-offline",
 ];
 
 #[test]
@@ -92,8 +97,11 @@ fn a_traces_rerun_command_selects_its_own_test() {
 trace_tests! {
     efvs_custom_options => "efvs-custom-options",
     efvs_default => "efvs-default",
+    efvs_offline => "efvs-offline",
     fever_custom_options => "fever-custom-options",
     fever_default => "fever-default",
+    fever_offline => "fever-offline",
+    fever_offline_late_offset => "fever-offline-late-offset",
     fever15_custom_options => "fever15-custom-options",
     fever15_default => "fever15-default",
     tsu_counter_attack => "tsu-counter-attack",
@@ -102,6 +110,49 @@ trace_tests! {
     tsu_default => "tsu-default",
     tsu_loss_confirm_seat1_wins => "tsu-loss-confirm-seat1-wins",
     tsu_loss_confirm_seat2_wins => "tsu-loss-confirm-seat2-wins",
+    tsu_offline => "tsu-offline",
+}
+
+/// Each time one of Legacy's Seats reached its garbage drop with garbage
+/// due: `true` if it fell, `false` if Legacy forgave the turn and kept it
+/// for a later one.
+fn drops(t: &Trace) -> Vec<bool> {
+    let nuisance = |s: &SeatState| s.board.matches('o').count();
+    // FALLGARBAGE, the Phase after the drop.
+    const FALL_GARBAGE: i32 = 42;
+    let mut drops = Vec::new();
+    for w in t.ticks.windows(2) {
+        for (before, after) in w[0].seats.iter().zip(&w[1].seats) {
+            if after.phase != FALL_GARBAGE || before.phase == FALL_GARBAGE {
+                continue;
+            }
+            let due = if after.fever == Some(1) {
+                after.fever_gq.unwrap_or(0)
+            } else {
+                after.gq
+            };
+            if nuisance(after) > nuisance(before) {
+                drops.push(true);
+            } else if due > 0 {
+                drops.push(false);
+            }
+        }
+    }
+    drops
+}
+
+/// The offline traces hold both sides of Legacy's drop timing: turns on
+/// which the garbage due fell, and turns Legacy forgave, where it waited for
+/// a later one. Their own tests above compare the board and both garbage
+/// trays with Legacy's on every Tick, so a drop a turn early or late here
+/// is a divergence.
+#[test]
+fn the_offline_traces_cover_garbage_that_falls_and_garbage_that_waits() {
+    for name in ["efvs-offline", "fever-offline", "tsu-offline"] {
+        let drops = drops(&trace(name));
+        assert!(drops.contains(&true), "{name}: no garbage dropped");
+        assert!(drops.contains(&false), "{name}: no garbage forgiven");
+    }
 }
 
 #[test]
@@ -211,12 +262,12 @@ fn the_endless_fever_vs_trace_outlasts_its_fever_time() {
     assert!(sent("fc") > 0 && sent("fo") > 0 && sent("l") > 0);
 }
 
-/// Legacy Rule `forgive-garbage`: every trace has turns where a Seat had
+/// Legacy Rule `forgive-garbage`: every online trace has turns where a Seat had
 /// garbage due when it sent `n`, and the Rust Remote Seats agree each time
 /// (the desync check computes the `g` or `n` they expect).
 #[test]
 fn forgive_garbage() {
-    for name in TRACES {
+    for name in TRACES.into_iter().filter(|n| !n.contains("-offline")) {
         let t = trace(name);
         let forgiven: usize = t.ticks.iter().map(|r| r.forgiven.len()).sum();
         assert!(forgiven > 0, "{name}: no garbage forgiven");

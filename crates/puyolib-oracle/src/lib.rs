@@ -39,6 +39,12 @@
 //! replay wins, and the case is investigated as a possible unknown Build 31
 //! difference.
 //!
+//! An offline trace (`*-offline`) is a match of the Rule Sets Legacy plays
+//! without a server. No message is sent, so the trace carries the buttons
+//! held on each Seat instead: [`check`] plays them on Rust Local Seats and
+//! compares both Seats' state on every Tick of the match, which pins the
+//! Tick garbage lands, comes due and falls.
+//!
 //! Two Legacy Rules are known to differ on purpose, because Build 31 is an
 //! x87 build that keeps float intermediates in extended precision:
 //!
@@ -60,8 +66,8 @@ use std::fmt::Write as _;
 
 use puyovs_core::conformance::{BoardColumn, Divergence, DivergenceReport, Field, board_rows};
 use puyovs_core::game::{
-    ColorCount, Diagnostic, Event, Match, MatchSetup, MatchView, Problem, RoomOptions, RuleSetKind,
-    SeatSetup, TickInput,
+    Buttons, ColorCount, Diagnostic, Driver, Event, Match, MatchSetup, MatchView, Problem,
+    RoomOptions, RuleSetKind, SeatSetup, TickInput,
 };
 use serde::Deserialize;
 
@@ -123,6 +129,13 @@ pub struct Record {
     pub forgiven: Vec<usize>,
     /// `(seat, what)` where v32 and x87 floats could disagree.
     pub x87: Vec<(usize, String)>,
+    /// Offline traces only: the buttons held on each Seat during the Tick
+    /// and until the next record, one bit mask per Seat.
+    pub held: Vec<u8>,
+    /// Offline traces only: when in the Tick each Seat's `[normal, fever]`
+    /// garbage trays were updated, which starts their bounce over: 0 not
+    /// updated, 1 before the tray's own step of this Tick, 2 after it.
+    pub tray_updates: Vec<[u8; 2]>,
     /// Each Seat's state after the Tick.
     pub seats: Vec<SeatState>,
 }
@@ -138,7 +151,35 @@ struct RawRecord {
     forgiven: Vec<usize>,
     #[serde(default)]
     x87: Vec<(usize, String)>,
+    #[serde(default)]
+    held: Option<Vec<u8>>,
+    #[serde(default)]
+    tray_updates: Vec<[u8; 2]>,
     seats: Vec<Option<SeatState>>,
+}
+
+impl Record {
+    /// The buttons held, as a Tick's input for Local Seats.
+    pub fn input(&self) -> TickInput {
+        const BITS: [Buttons; 6] = [
+            Buttons::UP,
+            Buttons::DOWN,
+            Buttons::LEFT,
+            Buttons::RIGHT,
+            Buttons::A,
+            Buttons::B,
+        ];
+        let mut input = TickInput::new();
+        for (seat, mask) in self.held.iter().enumerate() {
+            let held = BITS
+                .into_iter()
+                .enumerate()
+                .filter(|(bit, _)| mask & (1 << bit) != 0)
+                .fold(Buttons::NONE, |held, (_, b)| held | b);
+            input = input.hold(seat, held);
+        }
+        input
+    }
 }
 
 /// One Seat's state, as Puyolib holds it.
@@ -176,6 +217,22 @@ pub struct SeatState {
     /// Fever traces only: the fever garbage tray's `gq` (due).
     #[serde(default)]
     pub fever_gq: Option<i32>,
+    /// Offline traces only: what the garbage trays show.
+    #[serde(default)]
+    pub trays: Option<TrayState>,
+}
+
+/// What a Seat's garbage trays show (`NuisanceTray`): the presentation
+/// layer's, so [`check`] does not compare it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TrayState {
+    /// The pictures on the normal tray, left to right: `1` to `6` for 1, 6,
+    /// 30, 180, 360 and 720 garbage.
+    pub normal: String,
+    /// The same on the fever tray.
+    pub fever: String,
+    /// The normal tray is darkened (and moved aside).
+    pub dark: bool,
 }
 
 impl Trace {
@@ -198,11 +255,17 @@ impl Trace {
                         .ok_or(format!("line {}: seat {} has no state yet", i + 2, s + 1))
                 })
                 .collect::<Result<_, _>>()?;
+            let held = raw
+                .held
+                .or_else(|| ticks.last().map(|r| r.held.clone()))
+                .unwrap_or_default();
             ticks.push(Record {
                 t: raw.t,
                 out: raw.out,
                 forgiven: raw.forgiven,
                 x87: raw.x87,
+                held,
+                tray_updates: raw.tray_updates,
                 seats,
             });
         }
@@ -211,10 +274,27 @@ impl Trace {
     }
 
     fn fever(&self) -> bool {
-        self.header.rule_set != "tsu"
+        !self.header.rule_set.starts_with("tsu")
     }
 
-    fn setup(&self) -> MatchSetup {
+    /// Played without a server, from the buttons held.
+    pub fn offline(&self) -> bool {
+        self.header.rule_set.ends_with("-offline")
+    }
+
+    /// Every Tick from the first record to the last, each with the latest
+    /// record by then.
+    pub fn every_tick(&self) -> impl Iterator<Item = (u32, &Record)> {
+        let next = self.ticks.iter().skip(1).map(|r| r.t);
+        let last = self.ticks.last().map(|r| r.t + 1);
+        self.ticks
+            .iter()
+            .zip(next.chain(last))
+            .flat_map(|(r, end)| (r.t..end).map(move |t| (t, r)))
+    }
+
+    /// The Match the trace is of.
+    pub fn setup(&self) -> MatchSetup {
         let o = self.header.options;
         MatchSetup {
             rule_set: rule_set(&self.header.rule_set).expect("checked by parse"),
@@ -238,6 +318,11 @@ impl Trace {
                 .map(|s| SeatSetup {
                     character: s.character,
                     colors: s.colors,
+                    driver: if self.offline() {
+                        Driver::Local
+                    } else {
+                        Driver::Remote
+                    },
                     ..SeatSetup::remote(s.peer_id)
                 })
                 .collect(),
@@ -252,6 +337,9 @@ fn rule_set(name: &str) -> Result<RuleSetKind, String> {
         "fever" => Ok(RuleSetKind::Fever),
         "fever15" => Ok(RuleSetKind::Fever15),
         "efvs" => Ok(RuleSetKind::EndlessFeverVs),
+        "tsu-offline" => Ok(RuleSetKind::OfflineTsu),
+        "fever-offline" => Ok(RuleSetKind::OfflineFever),
+        "efvs-offline" => Ok(RuleSetKind::NonStopFever),
         other => Err(format!("rule set {other} is not supported")),
     }
 }
@@ -260,9 +348,13 @@ fn rule_set(name: &str) -> Result<RuleSetKind, String> {
 /// Nothing is compared during them but who won and who lost.
 const SLACK: u32 = 300;
 
-/// Replays `trace` through Rust Remote Seats. `Ok` carries a one-line
-/// summary; `Err` the Divergence report for the first divergence.
+/// Replays `trace` through Rust Remote Seats, or Local Seats for an offline
+/// trace. `Ok` carries a one-line summary; `Err` the Divergence report for
+/// the first divergence.
 pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
+    if trace.offline() {
+        return check_offline(name, trace);
+    }
     let seats = trace.header.seats.len();
     let by_tick: BTreeMap<u32, &Record> = trace.ticks.iter().map(|r| (r.t, r)).collect();
     let last = trace.ticks.last().map_or(0, |r| r.t);
@@ -402,6 +494,35 @@ pub fn check(name: &str, trace: &Trace) -> Result<String, String> {
     Ok(summary)
 }
 
+/// Plays an offline trace's buttons on Rust Local Seats, comparing every
+/// Seat on every Tick.
+fn check_offline(name: &str, trace: &Trace) -> Result<String, String> {
+    let mut m = Match::new(trace.setup());
+    for (t, legacy) in trace.every_tick() {
+        if let Some((seat, what)) = legacy.x87.first() {
+            return Err(format!(
+                "golden trace {name}: x87 note at Tick {t}, seat {} ({what}): \
+                 pick a seed without one",
+                seat + 1
+            ));
+        }
+        m.tick(legacy.input());
+        let view = m.view();
+        let found = legacy
+            .seats
+            .iter()
+            .enumerate()
+            .find_map(|(s, expected)| compare(t, s, expected, &state(view, s, trace.fever())));
+        if let Some(d) = found {
+            return Err(report(name, trace, view, &d));
+        }
+    }
+    Ok(format!(
+        "{} Ticks compared on every Seat",
+        trace.every_tick().count()
+    ))
+}
+
 /// Whether, in Legacy's `record`, a Seat other than `seat` has lost and
 /// waits for its peers to confirm it (`LOSEWAIT`).
 ///
@@ -447,6 +568,7 @@ fn state(view: MatchView<'_>, seat: usize, fever: bool) -> SeatState {
         fever_chain: some(f.chain_length),
         fever_cq: some(fever_garbage.incoming),
         fever_gq: some(fever_garbage.ready),
+        trays: None,
     }
 }
 

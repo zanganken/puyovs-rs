@@ -9,13 +9,28 @@
 // Puyolib functions to see which Seat sends a message and where the v32
 // floats could disagree with Build 31's x87 ones. Nothing here is shipped.
 //
-// Usage: oracle [--rule-set tsu|fever|fever15|efvs] [--seed N] [--cpu-seed N]
+// Usage: oracle [--rule-set tsu|fever|fever15|efvs|tsu-offline|fever-offline|efvs-offline]
+//               [--seed N] [--cpu-seed N]
 //               [--ticks N] [--ids A,B] [--characters A,B] [--colors N]
 //               [--target-point N] [--margin-time N] [--required-chain N]
 //               [--puyo-to-clear N] [--fever-power N]
 //               [--initial-fever-count N] [--spectate T1,T2,...]
 //               [--hold-confirms T] [--pregame T1,T2,...]
 //               [--highlights A,B] [--later-pick T1,T2,...] [--next-seed N]
+//
+// The `-offline` Rule Sets are the ones Legacy plays without a server
+// (`TsuRuleSet`, `FeverRuleSet`, `EndlessFeverVsRuleSet`): nobody is connected, so no message
+// is sent or awaited. The Seats are steered through the frontend's buttons,
+// as a player's keyboard is, towards where Legacy's AI would drop the piece;
+// each record lists the buttons held whenever they change (`"held"`, one bit
+// mask per Seat: up 1, down 2, left 4, right 8, A 16, B 32), so the match can
+// be played again from the buttons alone. They also carry what the garbage
+// trays show: in each Seat's state, the pictures on its normal and its fever
+// tray (`NuisanceTray::setImage`'s numbers, 1 for a single puyo to 6 for 720)
+// and whether the normal one is darkened (`"trays"`); and in the record, the
+// trays updated during the Tick, whether or not their pictures changed, which
+// starts their bounce over (`"tray_updates"`, [normal, fever] per Seat: 0 not
+// updated, 1 before the tray's `play` of this Tick, 2 after it).
 //
 // With --hold-confirms, no peer confirms a garbage drop before Tick T, so
 // a Seat more than three drops ahead waits in WAITCONFIRMGARBAGE until
@@ -112,8 +127,12 @@ struct NullFont final : FeFont {
 	FeText* render(const char*) override { return new NullText; }
 };
 
-// A frontend with no screen, no speakers and no buttons: the CPU players
-// steer through their AI, not through `inputState`.
+// The buttons held on each Seat this Tick, in the `-offline` Rule Sets.
+FeInput g_held[2] = {};
+
+// A frontend with no screen and no speakers. Its buttons are only pressed in
+// the `-offline` Rule Sets; in the others the players steer through their AI,
+// not through `inputState`.
 struct NullFrontend final : Frontend {
 	FeImage* loadImage(const char*) override { return new NullImage; }
 	FeImage* loadImage(const std::string&) override { return new NullImage; }
@@ -141,7 +160,7 @@ struct NullFrontend final : Frontend {
 	FeSound* loadSound(const std::string&) override { return new NullSound; }
 	void musicEvent(FeMusicEvent) override { }
 	void musicVolume(float, bool) override { }
-	FeInput inputState(int) override { return { false, false, false, false, false, false, false }; }
+	FeInput inputState(int seat) override { return g_held[seat]; }
 };
 
 // ------------------------------------------------------------ trace state
@@ -365,6 +384,30 @@ int loseWin(Player* p)
 }
 
 bool g_fever = false;
+bool g_offline = false;
+
+// The pictures a tray shows, one digit per sprite.
+std::string trayImages(const NuisanceTray& tray)
+{
+	std::string out;
+	for (const Sprite& s : tray.m_sprite) {
+		const int col = s.m_subRectX / 32;
+		const int row = s.m_subRectY / 32;
+		if (!s.m_visible || s.m_subRectW == 0)
+			continue;
+		out += row == 12 ? static_cast<char>('0' + 15 - col) : static_cast<char>('0' + 16 - col);
+	}
+	return out;
+}
+
+// When a tray was updated this Tick, from its timer before and after it:
+// `update` sets it to 0, `play` adds 1.5.
+int trayUpdate(float before, const NuisanceTray& tray)
+{
+	if (tray.m_timer == 0)
+		return 2;
+	return tray.m_timer == 1.5f && before != 0 ? 1 : 0;
+}
 
 std::string seatState(Player* p)
 {
@@ -387,8 +430,58 @@ std::string seatState(Player* p)
 		  << ",\"fever_cq\":" << p->m_feverGarbage.cq
 		  << ",\"fever_gq\":" << p->m_feverGarbage.gq;
 	}
+	if (g_offline) {
+		o << ",\"trays\":{\"normal\":" << jsonString(trayImages(p->m_normalTray))
+		  << ",\"fever\":" << jsonString(trayImages(p->m_feverTray))
+		  << ",\"dark\":" << (p->m_normalTray.m_darken ? "true" : "false") << "}";
+	}
 	o << "}";
 	return o.str();
+}
+
+// Steers one Seat with buttons towards the drop Legacy's AI picks.
+struct Steering {
+	std::unique_ptr<AI> ai;
+	bool steering = false;
+	int timer = 0;
+
+	// The buttons to hold in the coming Tick.
+	FeInput hold(Player* p)
+	{
+		FeInput in = {};
+		if (p->m_currentPhase != Phase::MOVE) {
+			steering = false;
+			return in;
+		}
+		MovePuyo& piece = p->m_movePuyo;
+		if (!steering) {
+			steering = true;
+			timer = 0;
+			if (!ai)
+				ai = std::make_unique<AI>(p);
+			// `AI::prepare` also releases Down, which belongs to the player.
+			const int down = p->m_controls.m_down;
+			ai->prepare(piece.getType(), piece.getColor1(), piece.getColor2());
+			p->m_controls.m_down = down;
+			ai->m_pinch = p->m_activeGarbage->gq > 0;
+			ai->findLargest();
+		}
+		timer++;
+		const int turned = piece.getType() == MovePuyoType::BIG ? piece.getColorBig()
+																 : static_cast<int>(piece.getRotation());
+		const int x = piece.getPosX1();
+		// Each press is held one Tick, and let go for three.
+		in.a = turned != ai->m_bestRot && timer % 4 == 0;
+		in.left = x > ai->m_bestPos && timer % 4 == 2;
+		in.right = x < ai->m_bestPos && timer % 4 == 2;
+		in.down = (turned == ai->m_bestRot && x == ai->m_bestPos) || timer > 120;
+		return in;
+	}
+};
+
+int buttonMask(const FeInput& in)
+{
+	return in.up | in.down << 1 | in.left << 2 | in.right << 3 | in.a << 4 | in.b << 5;
 }
 
 struct Options {
@@ -474,8 +567,9 @@ Options parse(int argc, char** argv)
 			std::exit(2);
 		}
 	}
-	if (o.ruleSet != "tsu" && o.ruleSet != "fever" && o.ruleSet != "fever15" && o.ruleSet != "efvs") {
-		std::fprintf(stderr, "--rule-set is tsu, fever, fever15 or efvs\n");
+	if (o.ruleSet != "tsu" && o.ruleSet != "fever" && o.ruleSet != "fever15" && o.ruleSet != "efvs"
+		&& o.ruleSet != "tsu-offline" && o.ruleSet != "fever-offline" && o.ruleSet != "efvs-offline") {
+		std::fprintf(stderr, "--rule-set is tsu, fever, fever15, efvs, tsu-offline, fever-offline or efvs-offline\n");
 		std::exit(2);
 	}
 	if (o.ids.size() != 2 || o.characters.size() != 2 || o.highlights.size() != 2) {
@@ -501,10 +595,15 @@ int main(int argc, char** argv)
 	std::fflush(stdout);
 	dup2(fileno(stderr), fileno(stdout));
 
-	g_fever = opt.ruleSet != "tsu";
+	const bool offline = opt.ruleSet == "tsu-offline" || opt.ruleSet == "fever-offline" || opt.ruleSet == "efvs-offline";
+	g_offline = offline;
+	g_fever = opt.ruleSet != "tsu" && opt.ruleSet != "tsu-offline";
 	RuleSetInfo rules(opt.ruleSet == "fever" ? Rules::FEVER_ONLINE
 			: opt.ruleSet == "fever15"     ? Rules::FEVER15_ONLINE
 			: opt.ruleSet == "efvs"        ? Rules::ENDLESSFEVERVS_ONLINE
+			: opt.ruleSet == "tsu-offline" ? Rules::TSU
+			: opt.ruleSet == "fever-offline" ? Rules::FEVER
+			: opt.ruleSet == "efvs-offline" ? Rules::ENDLESSFEVERVS
 										   : Rules::TSU_ONLINE);
 	rules.numPlayers = 2;
 	rules.colors = opt.colors;
@@ -548,7 +647,7 @@ int main(int argc, char** argv)
 
 	Network network;
 	game->m_network = &network;
-	game->m_connected = true;
+	game->m_connected = !offline;
 	game->m_channelName = "oracle";
 
 	// `sendUpdate` writes the snapshot of `m_players[0]`, the player's own
@@ -593,6 +692,9 @@ int main(int argc, char** argv)
 		p->bindPlayer("cpu" + std::to_string(i + 1), opt.ids[i], true);
 		p->m_proposedRandomSeed = static_cast<int>(opt.seed);
 		p->m_character = static_cast<PuyoCharacter>(opt.characters[i]);
+		// Offline, steered by the frontend's buttons (`Steering`).
+		if (offline)
+			continue;
 		// Steered by Legacy's own AI. The controller is marked ONLINE so
 		// `Game::playGame` leaves its counters to the AI, as it does for CPU
 		// Seats; the Seat itself stays HUMAN, so it sends what a player's
@@ -624,6 +726,8 @@ int main(int argc, char** argv)
 
 	// Each Seat's state as last written; `null` stands for it unchanged.
 	std::vector<std::string> last(2);
+	Steering steering[2];
+	std::string lastHeld;
 	int endTimer = -1;
 	for (int t = 0; t < opt.ticks; t++) {
 		g_out.clear();
@@ -632,6 +736,16 @@ int main(int argc, char** argv)
 		std::vector<int> gqBefore;
 		for (Player* p : game->m_players)
 			gqBefore.push_back(p->m_normalGarbage.gq);
+
+		std::string held;
+		std::array<std::array<float, 2>, 2> trayTimers {};
+		if (offline) {
+			for (int i = 0; i < 2; i++)
+				trayTimers[i] = { game->m_players[i]->m_normalTray.m_timer, game->m_players[i]->m_feverTray.m_timer };
+			for (int i = 0; i < 2; i++)
+				g_held[i] = steering[i].hold(game->m_players[i]);
+			held = "[" + std::to_string(buttonMask(g_held[0])) + "," + std::to_string(buttonMask(g_held[1])) + "]";
+		}
 
 		g_playing = -1;
 		game->playGame();
@@ -694,7 +808,19 @@ int main(int argc, char** argv)
 			continue;
 		}
 		std::vector<std::string> now { seatState(game->m_players[0]), seatState(game->m_players[1]) };
-		if (now == last && out.empty() && g_x87.empty()) {
+		const bool heldChanged = held != lastHeld;
+		lastHeld = held;
+		std::string trayUpdates;
+		if (offline) {
+			for (int i = 0; i < 2; i++) {
+				const Player* p = game->m_players[i];
+				trayUpdates += (i ? ",[" : "[") + std::to_string(trayUpdate(trayTimers[i][0], p->m_normalTray)) + ","
+					+ std::to_string(trayUpdate(trayTimers[i][1], p->m_feverTray)) + "]";
+			}
+			if (trayUpdates == "[0,0],[0,0]")
+				trayUpdates.clear();
+		}
+		if (now == last && out.empty() && g_x87.empty() && !heldChanged && trayUpdates.empty()) {
 			if (finish)
 				break;
 			continue;
@@ -707,6 +833,10 @@ int main(int argc, char** argv)
 
 		std::ostringstream o;
 		o << "{\"t\":" << tick;
+		if (heldChanged)
+			o << ",\"held\":" << held;
+		if (!trayUpdates.empty())
+			o << ",\"tray_updates\":[" << trayUpdates << "]";
 		if (!out.empty()) {
 			o << ",\"out\":[";
 			for (size_t i = 0; i < out.size(); i++) {
