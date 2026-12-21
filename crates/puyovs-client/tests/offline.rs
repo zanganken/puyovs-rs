@@ -1311,6 +1311,8 @@ fn drawn_tray(app: &mut App, seat: usize, tray: puyovs_client::ui::arena::TrayKi
         .iter()
         .zip(&scales)
         .map(|(&(_, r, tile, _, _), scale)| {
+            // An enlarged sheet sprite samples just inside its tile.
+            let tile = tile.map(|t: Rect| Rect::from_corners(t.min.round(), t.max.round()));
             let by_tile = [720, 360, 180, 30, 6, 1]
                 .into_iter()
                 .find(|&v| tile.is_some() && Some(tray_tiles(v)[0].1) == tile);
