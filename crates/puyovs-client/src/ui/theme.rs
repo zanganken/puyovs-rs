@@ -24,6 +24,11 @@ pub const BAR_BORDER: Color = rgb(0x2c323b);
 /// Cards, inputs, ghost buttons' fill.
 pub const CARD_BORDER: Color = rgb(0x323a45);
 
+// Scrollbars: thin, no track.
+pub const SCROLLBAR_THUMB: Color = rgb(0x3a4250);
+/// While the pointer is over the scrolling area.
+pub const SCROLLBAR_THUMB_HOVER: Color = rgb(0x566074);
+
 // Text.
 pub const TEXT: Color = rgb(0xdfe3ea);
 pub const MUTED: Color = rgb(0x8a94a3);

@@ -13,6 +13,7 @@
 use super::icons::{Icon, Icons};
 use super::play::OpenFindPlayer;
 use super::rooms::small_button;
+use super::scroll::FollowEnd;
 use super::shell::DockSlot;
 use super::theme::{self, *};
 use super::widgets::{
@@ -29,7 +30,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, LetterSpacing, LineHeight};
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::{Activate, Button, ScrollArea};
 use puyovs_net::version::LOBBY;
 
 /// What the dock's body shows for the active tab.
@@ -336,7 +337,8 @@ pub(crate) fn spawn_dock(
             overflow: Overflow::scroll_y(),
             ..default()
         },
-        ScrollPosition::default(),
+        ScrollArea,
+        FollowEnd::default(),
     ));
 
     // Users.
@@ -353,6 +355,7 @@ pub(crate) fn spawn_dock(
                 overflow: Overflow::scroll_y(),
                 ..default()
             },
+            ScrollArea,
         ))
         .id();
     commands.spawn((
@@ -816,7 +819,8 @@ fn spawn_line(commands: &mut Commands, list: Entity, line: &ChatLine) {
 }
 
 /// Keeps the message list in step with the active tab: rebuilt when the
-/// tab changes, new lines appended, and scrolled to the newest line.
+/// tab changes and new lines appended. It opens on the newest line and,
+/// unless the player has scrolled up, stays there.
 fn show_messages(
     chat: Res<Chat>,
     mut lists: Query<(Entity, &mut ScrollPosition), With<ChatMessages>>,
@@ -849,7 +853,9 @@ fn show_messages(
     for line in &lines[from..] {
         spawn_line(&mut commands, list, line);
     }
-    scroll.y = f32::MAX;
+    if !same_tab {
+        scroll.y = f32::MAX;
+    }
     *shown = Some((active, lines.len(), last));
 }
 
