@@ -8,8 +8,9 @@ Start
 
 What your system needs
   - A distribution from about 2022 or newer (glibc 2.35, as in Ubuntu 22.04).
-  - A Vulkan driver, or else Mesa's OpenGL. On Debian and Ubuntu:
-        sudo apt install mesa-vulkan-drivers libgl1-mesa-dri
+  - A Vulkan driver; the game does not run on OpenGL alone. On Debian and
+    Ubuntu, for AMD and Intel graphics (or a software fallback, very slow):
+        sudo apt install mesa-vulkan-drivers
     NVIDIA users need NVIDIA's own driver.
   - X11 or Wayland.
 
