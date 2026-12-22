@@ -5,7 +5,9 @@
 //!   see, which can be dragged;
 //! - a [`ScrollPosition`] that stays within its content.
 //!
-//! [`FollowEnd`] is for lists that grow at the bottom, like the chat.
+//! [`FollowEnd`] is for lists that grow at the bottom, like the chat. An
+//! overlay that covers an area, such as a dialog, is a child of it with
+//! [`IgnoreScroll`], so that it stays over what is shown.
 //!
 //! The scrollbar is a child of the area, so code that despawns an area's
 //! children takes it too; it comes back the same frame.

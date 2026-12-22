@@ -19,6 +19,7 @@ use puyovs_client::ui::controls::{BindingCell, ResetBindings};
 use puyovs_client::ui::dock::ChatMessages;
 use puyovs_client::ui::login::LoginButton;
 use puyovs_client::ui::offline::OfflineChoose;
+use puyovs_client::ui::rooms::{CreateChatroomButton, CreateChatroomDialog};
 use puyovs_client::ui::shell::{MainPanel, RailItem, SettingsTab, SettingsTabButton};
 use puyovs_net::Command;
 use puyovs_net::subchannel::channel;
@@ -316,4 +317,32 @@ fn the_arena_never_scrolls() {
     wheel_down(&mut app, panel, 100.0);
     assert_eq!(scrolled(&app, panel), 0.0);
     assert!(!scrollbar(&mut app, panel));
+}
+
+#[test]
+fn a_dialog_over_a_scrolled_screen_stays_in_view() {
+    let net = LoopbackNetwork::new();
+    let _relay = Relay::new(net.listen("10.0.0.1:2424".parse().unwrap()).unwrap()).spawn();
+    let data = tempfile::tempdir().unwrap();
+    let mut app = online_app(&net, data.path(), "10.0.0.1", "alice");
+    resize(&mut app, 640, 480);
+    open_section(&mut app, Section::Rooms);
+    let panel = find::<MainPanel>(&mut app);
+    let tall = app
+        .world_mut()
+        .spawn(Node {
+            height: px(EXTRA),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .id();
+    app.world_mut().entity_mut(panel).add_child(tall);
+    settle(&mut app);
+    wheel_down(&mut app, panel, 100.0);
+    assert!(scrolled(&app, panel) > 0.0);
+
+    let create = find::<CreateChatroomButton>(&mut app);
+    click(&mut app, create);
+    let dialog = find::<CreateChatroomDialog>(&mut app);
+    assert_eq!(span(&app, dialog), span(&app, panel));
 }
