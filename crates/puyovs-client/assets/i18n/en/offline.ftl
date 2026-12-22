@@ -22,7 +22,8 @@ offline-choose = Choose characters
 # $rules: the Rule Set's name.
 select-banner = Offline · { $rules } · choosing for
 select-banner-done = Offline · { $rules } · all characters chosen
-select-hint = Arrows move · A confirm · B undo
+# $confirm and $cancel: A and B, swapped by "Swap confirm and cancel".
+select-hint = Arrows move · { $confirm } confirm · { $cancel } undo
 select-undo = Undo
 select-back = Back
 select-play = Play
@@ -50,12 +51,12 @@ offline-hint = Esc pause · Start give up · F11 fullscreen
 offline-hint-versus = Esc pause · F11 fullscreen
 # Once the game is over, before the end menu opens.
 offline-hint-done = F11 fullscreen
-offline-hint-over = Up/Down choose · A confirm
+offline-hint-over = Up/Down choose · { $confirm } confirm
 offline-pause = Pause
 offline-resume = Resume
 offline-quit = Quit
 offline-paused = Paused
-offline-paused-hint = Press Esc or Select to resume, or B to quit.
+offline-paused-hint = Press Esc or Select to resume, or { $cancel } to quit.
 
 ## The end-of-match menu in the field (drawn from Legacy's images when the
 ## Content Folder has them)

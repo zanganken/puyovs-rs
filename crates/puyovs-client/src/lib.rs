@@ -16,9 +16,11 @@ pub mod data;
 pub mod end_menu;
 pub mod fonts;
 pub mod i18n;
+pub mod key_labels;
 pub mod net;
 pub mod play;
 pub mod ready_go;
+pub mod rebind;
 pub mod servers;
 pub mod session;
 pub mod settings;
@@ -54,6 +56,8 @@ impl Plugin for ClientPlugin {
                 window::WindowSetupPlugin,
                 ui::UiScreensPlugin,
                 controls::ControlsPlugin,
+                key_labels::KeyLabelsPlugin,
+                rebind::RebindPlugin,
                 play::PlayPlugin,
                 skin::SkinPlugin,
             ))
@@ -94,7 +98,11 @@ pub fn build_app() -> App {
                 ..default()
             }),
     )
-    .add_plugins((fonts::FontsPlugin, ClientPlugin));
+    .add_plugins((
+        fonts::FontsPlugin,
+        ClientPlugin,
+        key_labels::SystemLayoutPlugin,
+    ));
     debug_tools(&mut app);
     app
 }
