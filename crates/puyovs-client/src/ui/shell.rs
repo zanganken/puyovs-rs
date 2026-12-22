@@ -5,7 +5,8 @@
 //! The shell owns only the frame. Later screens fill its slots:
 //! - [`MainPanel`]: the active [`Section`]'s content. A screen spawns its
 //!   content as children of the panel in `OnEnter(Section::…)`, with
-//!   `DespawnOnExit(Section::…)`.
+//!   `DespawnOnExit(Section::…)`. The panel scrolls ([`super::scroll`]) when
+//!   the content is taller than it is, and each screen opens at the top.
 //! - [`DockSlot`]: the chat dock ([`super::dock`]), which also sets the
 //!   slot's width when it collapses.
 //! - [`GameTabsSlot`]: the open games' tabs (#59), between the server and
@@ -15,14 +16,16 @@
 //! - [`SettingsPage`]: the active [`SettingsTab`]'s content (#70, #71).
 
 use super::icons::{Icon, Icons};
+use super::play::PlayPage;
 use super::theme::{self, *};
 use super::widgets::ButtonStyle;
 use crate::i18n::Tr;
+use crate::play::OfflineView;
 use crate::session::{Screen, Section, Session};
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::{Activate, Button, ScrollArea};
 use bevy::window::PrimaryWindow;
 
 #[derive(Component, Debug, Clone, Copy)]
@@ -150,6 +153,10 @@ pub(crate) fn spawn_shell(mut commands: Commands, icons: Res<Icons>) {
             Node {
                 width: percent(100),
                 height: percent(100),
+                // A UI root otherwise grows to its content: a tall screen
+                // would stretch the shell past the window instead of
+                // scrolling in its panel.
+                min_height: px(0),
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
@@ -354,6 +361,7 @@ pub(crate) fn spawn_shell(mut commands: Commands, icons: Res<Icons>) {
             overflow: Overflow::scroll_y(),
             ..default()
         },
+        ScrollArea,
     ));
     commands.spawn((
         ChildOf(body),
@@ -465,6 +473,13 @@ fn show_session(
                 node.display = Display::None;
             }
         }
+    }
+}
+
+/// A screen opens at the top of the panel, not where the last one was left.
+fn open_at_the_top(mut panels: Query<&mut ScrollPosition, With<MainPanel>>) {
+    for mut scroll in &mut panels {
+        scroll.0 = Vec2::ZERO;
     }
 }
 
@@ -583,6 +598,16 @@ impl Plugin for ShellPlugin {
                     show_session.run_if(in_state(Screen::Shell)),
                     fit_padding,
                     light_settings_tab.run_if(in_state(Section::Settings)),
+                ),
+            )
+            // One per state that changes which screen the panel shows.
+            .add_systems(
+                Update,
+                (
+                    open_at_the_top.run_if(state_changed::<Section>),
+                    open_at_the_top.run_if(state_changed::<SettingsTab>),
+                    open_at_the_top.run_if(state_changed::<PlayPage>),
+                    open_at_the_top.run_if(state_changed::<OfflineView>),
                 ),
             );
     }

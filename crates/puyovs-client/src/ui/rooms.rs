@@ -20,6 +20,7 @@ use bevy::input_focus::{FocusedInput, InputFocus};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, LetterSpacing};
+use bevy::ui::IgnoreScroll;
 use bevy::ui_widgets::{Activate, Button};
 use bevy::window::PrimaryWindow;
 use puyovs_net::version::LOBBY;
@@ -418,6 +419,8 @@ fn open_create_dialog(
                 align_items: AlignItems::Center,
                 ..default()
             },
+            // Over what the panel shows, however far it is scrolled.
+            IgnoreScroll(BVec2::TRUE),
             GlobalZIndex(10),
             BackgroundColor(Color::BLACK.with_alpha(0.6)),
         ))

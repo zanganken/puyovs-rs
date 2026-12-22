@@ -12,6 +12,7 @@ pub mod pixels;
 pub mod play;
 pub mod ready_go;
 pub mod rooms;
+pub mod scroll;
 pub mod shell;
 pub mod theme;
 pub mod widgets;
@@ -30,6 +31,7 @@ impl Plugin for UiScreensPlugin {
         app.insert_resource(ClearColor(theme::APP_BG))
             .add_plugins((
                 widgets::WidgetsPlugin,
+                scroll::ScrollPlugin,
                 login::LoginCardPlugin,
                 shell::ShellPlugin,
                 dock::DockPlugin,
