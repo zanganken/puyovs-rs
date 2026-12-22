@@ -9,7 +9,7 @@ use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
-use bevy::window::{PrimaryWindow, WindowFocused};
+use bevy::window::WindowFocused;
 use common::*;
 use puyovs_client::charselect::CharacterSelect;
 use puyovs_client::play::{ArenaMatch, OfflineGame, OfflineRules, OfflineSetup, OfflineView};

@@ -304,13 +304,13 @@ impl SeatEffects {
         let field = &mut self.fields[self.active];
         // `Player::destroyPuyos` shows the word on the Tick the pop's Phase
         // ends, unless something else (a win) ended it.
-        if before.phase() == Phase::DestroyPuyo && after.phase() != Phase::DestroyPuyo {
-            if let Some(word) = self.next_word.take()
-                && !after.won()
-                && !after.lost()
-            {
-                self.word = Some(word);
-            }
+        if before.phase() == Phase::DestroyPuyo
+            && after.phase() != Phase::DestroyPuyo
+            && let Some(word) = self.next_word.take()
+            && !after.won()
+            && !after.lost()
+        {
+            self.word = Some(word);
         }
         for event in events {
             if let Event::Popped { chain, groups, .. } = event {
