@@ -15,6 +15,7 @@
 //!
 //! [`ArenaMatch::tick`]: crate::play::ArenaMatch::tick
 
+use crate::effects::Rng;
 use bevy::math::{Rect, Vec2, vec2};
 use puyovs_core::game::{
     Color, Event, MatchView, Phase, PieceShape, PieceView, PoppedGroup, PuyoKind, RuleSetKind,
@@ -23,9 +24,22 @@ use puyovs_core::game::{
 
 /// A puyo sprite's size on the sheet (`kPuyoX`, `kPuyoY`).
 const PUYO: f32 = 32.0;
-/// A field cell (`gridWidth`, `gridHeight`).
-const COLUMN: f32 = 32.0;
-const ROW: f32 = 28.0;
+/// From one column of the field to the next. Legacy's grid is 32 wide, but
+/// it draws the puyos 30 apart (`Puyo::updateSprite`, `Puyo.cpp:119-122`),
+/// the official games' proportion to the rows.
+pub const COLUMN: f32 = 30.0;
+/// From one row to the next (`gridHeight`).
+pub const ROW: f32 = 28.0;
+/// Column 0's centre, which centres the 6 columns in the 192 px field
+/// (Legacy's is at 19, left of centre).
+const FIRST_COLUMN: f32 = 21.0;
+/// The middle of a field.
+const FIELD_MIDDLE: f32 = 96.0;
+/// How much shorter than its tile a puyo on the field is drawn
+/// (`m_scaleYcor`, `Puyo.cpp:36, 125`): about 0.938, so that puyos overlap
+/// by 2 px down a column too. Legacy draws the falling piece at its full
+/// height.
+pub const FIELD_SQUEEZE: f32 = ROW / ((PUYO + ROW) / 2.01);
 /// Ticks the holder takes to bring the next pair in (`m_goNext`).
 pub const NEXT_SLIDE_TICKS: i32 = 16;
 /// The next-next pair's scale (`33/48`).
@@ -34,8 +48,10 @@ pub const SMALL_PAIR: f32 = 33.0 / 48.0;
 pub const FLASH_TICKS: u32 = 30;
 /// Ticks of losing before the lose art shows (`Player::drawLose`).
 pub const LOSE_ART_AFTER: i32 = 60;
-/// Digits the score shows.
-pub const SCORE_DIGITS: usize = 10;
+/// Digits the score shows, as in the official games (Legacy's shows 9).
+pub const SCORE_DIGITS: usize = 8;
+/// The highest score shown; the Match's own keeps counting past it.
+pub const SCORE_SHOWN_MAX: i32 = 99_999_999;
 /// The `×` glyph of `score.png`, after the digits 0-9.
 pub const TIMES_GLYPH: u8 = 10;
 
@@ -137,7 +153,7 @@ pub const FEVER_COLORS: [[f32; 3]; 6] = [
 pub struct SeatShow {
     pub next: NextHolder,
     /// The falling piece's axis, field pixels from the left to its centre
-    /// (`m_posReal[0].x`): it follows the piece's column 16 px a Tick.
+    /// (`m_posReal[0].x`): it follows the piece's column 15 px a Tick.
     pub piece_x: f32,
     pub flash: Option<Flash>,
     /// The fever background's tint, and the colour it moves towards.
@@ -148,12 +164,17 @@ pub struct SeatShow {
     next_active: bool,
     /// Ticks the Seat has shown as the winner.
     pub won_for: u32,
-    rng: u32,
+    rng: Rng,
 }
 
 /// The centre of column `x`, field pixels.
-fn column_centre(x: i32) -> f32 {
-    COLUMN * x as f32 + COLUMN / 2.0
+pub fn column_centre(x: i32) -> f32 {
+    FIRST_COLUMN + COLUMN * x as f32
+}
+
+/// The left edge of column `x`'s 32 px puyos, field pixels.
+pub fn cell_left(x: i32) -> f32 {
+    column_centre(x) - PUYO / 2.0
 }
 
 /// The holder's pairs: the first three of `colors`, dealt from turn
@@ -182,7 +203,7 @@ impl SeatShow {
             chains_dropped: view.fever().chains_dropped,
             next_active: next_slides(rules),
             won_for: 0,
-            rng: 0x9e37_79b9 ^ (seat as u32).wrapping_mul(0x85eb_ca6b),
+            rng: Rng::new(seat, 0x9e37_79b9),
         }
     }
 
@@ -227,10 +248,7 @@ impl SeatShow {
             // `Player::dropFeverChain`: another colour.
             let old = self.fever_color;
             while self.fever_color == old {
-                self.rng ^= self.rng << 13;
-                self.rng ^= self.rng >> 17;
-                self.rng ^= self.rng << 5;
-                self.fever_color = (self.rng % 5) as usize;
+                self.fever_color = self.rng.below(5) as usize;
             }
         }
         if fever.active {
@@ -249,9 +267,10 @@ impl SeatShow {
         }
     }
 
-    /// The score's ten glyphs at Tick count `now` (`ScoreCounter::draw`):
+    /// The score's glyphs at Tick count `now` (`ScoreCounter::draw`):
     /// for [`FLASH_TICKS`] Ticks after a link, its bonus, `×` and point
-    /// right-aligned with the rest blank; otherwise the score.
+    /// right-aligned with the rest blank; otherwise the score, at most
+    /// [`SCORE_SHOWN_MAX`].
     pub fn score_glyphs(&self, score: i32, now: u32) -> [Option<u8>; SCORE_DIGITS] {
         let mut out = [None; SCORE_DIGITS];
         match self.flash {
@@ -270,7 +289,7 @@ impl SeatShow {
                 }
             }
             _ => {
-                let score = score.max(0) as u64;
+                let score = score.clamp(0, SCORE_SHOWN_MAX) as u64;
                 for (i, slot) in out.iter_mut().enumerate() {
                     *slot = Some(((score / 10u64.pow((SCORE_DIGITS - 1 - i) as u32)) % 10) as u8);
                 }
@@ -610,7 +629,7 @@ pub fn piece_sprites(
         ],
         PieceShape::Quadruplet => {
             let (a1, a2) = (angle + 90.0, angle + 270.0);
-            let at = axis + vec2(PUYO / 2.0, -PUYO / 2.0 + PUYO * 0.18);
+            let at = axis + vec2(COLUMN / 2.0, -PUYO / 2.0 + PUYO * 0.18);
             let pivot = vec2(quad_centre, PUYO);
             vec![
                 SpritePart::new(quad_half(c1), at, pivot, c1).turned(a1),
@@ -621,7 +640,9 @@ pub fn piece_sprites(
         }
         PieceShape::Big => {
             let c = piece.cells[0].2;
-            vec![SpritePart::new(big(c), axis, low, c)]
+            // Centred on its two columns.
+            let at = axis + vec2((COLUMN - PUYO) / 2.0, 0.0);
+            vec![SpritePart::new(big(c), at, low, c)]
         }
     }
 }
@@ -761,8 +782,9 @@ impl LightPath {
 }
 
 /// Where a light flies (`Player::startGarbage`), in arena units: from the
-/// remembered cell's corner on the sending field (`getGlobalCoordinates`:
-/// 32 px a column from the field's left, 28 px a row up from its bottom)
+/// remembered cell's bottom-left corner on the sending field
+/// (`getGlobalCoordinates`; Legacy's cells there are 32 px apart, ours where
+/// the puyos are drawn)
 /// to 32 px above the middle of the receiving field's top
 /// (`getTopCoordinates(-1)`). The pull is 96 px up and 96 px to the side
 /// away from the sender's holder (`- dir * kPuyoX * 3`, `dir` +1 for the
@@ -773,12 +795,12 @@ pub fn light_path(
     cell: (i32, i32),
     (to_field, to_scale): (Vec2, f32),
 ) -> LightPath {
-    let start = from_field + vec2(COLUMN * cell.0 as f32, ROW * (12 - cell.1) as f32) * from_scale;
+    let start = from_field + vec2(cell_left(cell.0), ROW * (12 - cell.1) as f32) * from_scale;
     let dir = if local { 1.0 } else { -1.0 };
     LightPath {
         start,
         middle: start - vec2(dir * PUYO * 3.0, PUYO * 3.0),
-        end: to_field + vec2(COLUMN * 3.0, -PUYO) * to_scale,
+        end: to_field + vec2(FIELD_MIDDLE, -PUYO) * to_scale,
     }
 }
 
@@ -789,12 +811,12 @@ pub fn counter_light_path(
     (from_field, from_scale, local): (Vec2, f32, bool),
     (to_field, to_scale): (Vec2, f32),
 ) -> LightPath {
-    let start = from_field + vec2(COLUMN * 3.0, -PUYO) * from_scale;
+    let start = from_field + vec2(FIELD_MIDDLE, -PUYO) * from_scale;
     let dir = if local { 1.0 } else { -1.0 };
     LightPath {
         start,
         middle: start - vec2(dir * PUYO * 3.0, PUYO * 3.0),
-        end: to_field + vec2(COLUMN * 3.0, -PUYO) * to_scale,
+        end: to_field + vec2(FIELD_MIDDLE, -PUYO) * to_scale,
     }
 }
 
@@ -894,7 +916,7 @@ pub struct Lights {
 
 /// `Field::searchChain`: the first popped puyo higher than every one popped
 /// before it, from (0, 0); groups pop in order, each from its last cell.
-fn remember(groups: &[PoppedGroup]) -> (i32, i32) {
+pub(crate) fn highest_popped(groups: &[PoppedGroup]) -> (i32, i32) {
     let mut at = (0, 0);
     for g in groups {
         for &(x, y) in g.cells.iter().rev() {
@@ -925,7 +947,7 @@ impl Lights {
             let (i, counter) = match event {
                 Event::Popped { seat, groups, .. } => {
                     if let Some(at) = self.remember.get_mut(*seat) {
-                        *at = remember(groups);
+                        *at = highest_popped(groups);
                     }
                     continue;
                 }

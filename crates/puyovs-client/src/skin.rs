@@ -108,6 +108,8 @@ pub struct Background {
     pub next_l: Option<Handle<Image>>,
     /// Score digits: 0-9 then ×, 20×34 each.
     pub score: Option<Handle<Image>>,
+    /// The chain word: digits 0-9, 20×42 each, then "Chain!" (90×42).
+    pub chain: Option<Handle<Image>>,
     pub win: Option<Handle<Image>>,
     pub lose: Option<Handle<Image>>,
     /// The fever gauge's lights (160×80: four sizes, glows below).
@@ -160,6 +162,7 @@ impl ArenaSkin {
             next_r: image("nextR.png"),
             next_l: image("nextL.png"),
             score: image("score.png"),
+            chain: image("chain.png"),
             win: image("win.png"),
             lose: image("lose.png"),
             fever_gauge: image("fgauge.png"),

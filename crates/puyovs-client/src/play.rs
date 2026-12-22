@@ -19,6 +19,7 @@
 use crate::charselect::{CharacterSelect, SelectOutcome};
 use crate::controls::{ButtonSampler, menu_buttons};
 use crate::cpu::Cpu;
+use crate::effects::SeatEffects;
 use crate::end_menu::{self, EndChoice, EndMenu};
 use crate::session::Section;
 use crate::settings::Settings;
@@ -46,6 +47,7 @@ pub struct ArenaMatch {
     cues: Vec<(u32, Cue)>,
     /// Each Seat's presentation after the current Tick.
     shows: Vec<SeatShow>,
+    effects: Vec<SeatEffects>,
     lights: Lights,
     trays: TrayBounces,
 }
@@ -55,9 +57,13 @@ impl ArenaMatch {
         let shows: Vec<SeatShow> = (0..m.view().seat_count())
             .map(|seat| SeatShow::new(&m.view().seat(seat), seat, m.view().rule_set()))
             .collect();
+        let effects = (0..m.view().seat_count())
+            .map(|seat| SeatEffects::new(&m.view().seat(seat), seat))
+            .collect();
         Self {
             current: m,
             cues: Vec::new(),
+            effects,
             trays: TrayBounces::new(shows.len()),
             shows,
             lights: Lights::default(),
@@ -68,6 +74,11 @@ impl ArenaMatch {
     /// the current Tick.
     pub fn show(&self, seat: usize) -> &SeatShow {
         &self.shows[seat]
+    }
+
+    /// Seat `seat`'s pops, particles and chain word after the current Tick.
+    pub fn effects(&self, seat: usize) -> &SeatEffects {
+        &self.effects[seat]
     }
 
     /// Seat `seat`'s garbage trays' bounce after the current Tick.
@@ -102,13 +113,14 @@ impl ArenaMatch {
         let (before, after) = (previous.view(), self.current.view());
         self.lights.step(&after, &out.events);
         self.trays.step(&before, &after, &out.events, tick);
-        for (seat, show) in self.shows.iter_mut().enumerate() {
+        for (seat, (show, effects)) in self.shows.iter_mut().zip(&mut self.effects).enumerate() {
             let events: Vec<&Event> = out
                 .events
                 .iter()
                 .filter(|e| event_seat(e) == Some(seat))
                 .collect();
             show.step(&before.seat(seat), &after.seat(seat), &events, tick);
+            effects.step(&before.seat(seat), &after.seat(seat), &events);
         }
         out
     }

@@ -9,7 +9,7 @@ use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
-use bevy::window::{PrimaryWindow, WindowFocused};
+use bevy::window::WindowFocused;
 use common::*;
 use puyovs_client::charselect::CharacterSelect;
 use puyovs_client::play::{ArenaMatch, OfflineGame, OfflineRules, OfflineSetup, OfflineView};
@@ -480,17 +480,9 @@ fn the_arena_scales_as_one_block_to_fit() {
     let (mut app, _data) = offline(16);
     play(&mut app);
     for (w, h) in [(640, 480), (1366, 768), (1920, 1080), (800, 1000)] {
-        let mut q = app
-            .world_mut()
-            .query_filtered::<&mut Window, With<PrimaryWindow>>();
-        q.single_mut(app.world_mut())
-            .unwrap()
-            .resolution
-            .set(w as f32, h as f32);
-        for _ in 0..3 {
-            app.update();
-        }
+        set_screen(&mut app, w, h, 1.0);
         let (arena, fit) = arena_size(&mut app);
+        assert!(fit.x > w as f32 / 2.0, "{w}x{h}: the arena's area is {fit}");
         let scale = (fit.x / 640.0).min(fit.y / 480.0);
         assert!(
             (arena.x - 640.0 * scale).abs() < 1.0 && (arena.y - 480.0 * scale).abs() < 1.0,
@@ -836,8 +828,8 @@ fn the_falling_piece_is_drawn_where_the_current_tick_puts_it() {
     key(&mut app, KeyCode::ArrowLeft, ButtonState::Released);
     // The sprite follows the column half a column a Tick, starting the Tick
     // after the move (`moveSpriteX` runs before the controls): column 2's
-    // centre is 80 px into the field, column 1's 48.
-    for centre in [64.0, 48.0] {
+    // centre is 81 px into the field, column 1's 51.
+    for centre in [66.0, 51.0] {
         let t = tick(&app);
         update_until(&mut app, "a Tick", |app| tick(app) > t);
         let first = drawn_piece(&mut app);
@@ -1568,6 +1560,243 @@ fn a_fever_ends_with_the_normal_tray_back_in_place() {
         }
     }
     assert!(aside_seen && back_seen, "{aside_seen} {back_seen}");
+}
+
+/// A Seat's effect sprites as drawn, back to front: middle and size in
+/// field pixels.
+fn drawn_effects(app: &mut App, seat: usize) -> Vec<(Vec2, Vec2)> {
+    use puyovs_client::ui::arena::{EffectSprite, SeatLayout};
+    let mut roots = app.world_mut().query::<&ArenaRoot>();
+    let root = roots.single(app.world()).unwrap().scale;
+    let seats = the_match(app).view().seat_count();
+    let unit = root * SeatLayout::of(seat, seats).scale;
+    let mut q = app
+        .world_mut()
+        .query::<(&EffectSprite, &Visibility, &UiTransform)>();
+    let mut shown: Vec<_> = q
+        .iter(app.world())
+        .filter(|(e, v, _)| e.seat == seat && **v != Visibility::Hidden)
+        .map(|(e, _, t)| {
+            let (Val::Px(x), Val::Px(y)) = (t.translation.x, t.translation.y) else {
+                panic!("{t:?}");
+            };
+            (e.slot, vec2(x, y) / unit + 16.0, t.scale * 32.0)
+        })
+        .collect();
+    shown.sort_by_key(|s| s.0);
+    shown.into_iter().map(|(_, at, size)| (at, size)).collect()
+}
+
+fn effect_slots(app: &mut App) -> usize {
+    use puyovs_client::ui::arena::EffectSprite;
+    let mut q = app.world_mut().query::<&EffectSprite>();
+    q.iter(app.world()).count()
+}
+
+/// Puts a sheet and the chain word's art in the app's skin.
+fn with_effect_art(app: &mut App) {
+    use puyovs_client::skin::{ArenaSkin, Background};
+    let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+    let mut image = || Some(images.add(Image::default()));
+    let skin = ArenaSkin {
+        puyo: image(),
+        background: Background {
+            score: image(),
+            chain: image(),
+            ..default()
+        },
+        ..default()
+    };
+    app.insert_resource(skin);
+}
+
+fn effects_arena() -> (App, tempfile::TempDir) {
+    let (mut app, data) = offline(16);
+    with_effect_art(&mut app);
+    set_players(&mut app, 2);
+    choose_characters(&mut app);
+    pick_all_and_play(&mut app);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    (app, data)
+}
+
+/// Plays to the Tick a link pops; returns its Seat.
+fn to_link(game: &mut CpuGame) -> usize {
+    use puyovs_core::game::Event;
+    for _ in 0..40_000 {
+        let out = game.step();
+        if let Some(seat) = out.events.iter().find_map(|e| match e {
+            Event::Popped { seat, .. } => Some(*seat),
+            _ => None,
+        }) {
+            return seat;
+        }
+    }
+    panic!("no link");
+}
+
+/// Popping puyos stand on their cell's bottom edge, squeezed like the
+/// field's (28 / 29.85 of the height, `m_scaleYcor`), and are drawn from the
+/// first frame of the pop on.
+#[test]
+fn popping_puyos_and_particles_are_drawn_where_the_puyos_were() {
+    let (mut app, _data) = effects_arena();
+    let mut game = CpuGame::new();
+    let seat = to_link(&mut game);
+    // One frame only: nothing may be missing on it.
+    app.insert_resource(game.arena.clone());
+    app.update();
+    let popping = game.arena.effects(seat).field().popping.clone();
+    let drawn = drawn_effects(&mut app, seat);
+    assert_eq!(drawn.len(), popping.len());
+    for ((at, size), p) in drawn.iter().zip(&popping) {
+        let (x, y) = (p.cell.0 as f32, p.cell.1 as f32);
+        assert!(size.distance(vec2(41.6, 39.0196)) < 0.01, "{size}");
+        assert!((at.x - (21.0 + 30.0 * x)).abs() < 0.01, "{at}");
+        assert!(
+            (at.y + size.y / 2.0 - (336.0 - 28.0 * y)).abs() < 0.01,
+            "{at}"
+        );
+    }
+    for _ in 0..30 {
+        game.step();
+    }
+    app.insert_resource(game.arena.clone());
+    app.update();
+    let particles = game.arena.effects(seat).field().particles.clone();
+    let drawn = drawn_effects(&mut app, seat);
+    assert_eq!(drawn.len(), particles.len());
+    assert!(drawn.len() >= 12);
+    for ((at, size), p) in drawn.iter().zip(&particles) {
+        // The ball's middle is pixel (11, 10) of its 32 px tile.
+        assert!(size.distance(Vec2::splat(32.0 * p.scale)) < 0.01);
+        assert!((*at - vec2(5.0, 6.0) * p.scale).distance(p.at) < 0.01);
+    }
+}
+
+/// The chain word, in arena units: "Chain!" 6 px right of the popped
+/// puyo's cell, the digit 20 px left of it, two rows above the puyo, 3 px
+/// higher each Tick.
+#[test]
+fn the_chain_word_is_drawn_over_the_popped_puyos() {
+    use puyovs_client::ui::arena::{ChainWordNode, ChainWordPart, SeatLayout};
+    let (mut app, _data) = effects_arena();
+    let mut game = CpuGame::new();
+    let seat = to_link(&mut game);
+    let shown = |app: &mut App| {
+        let mut q = app
+            .world_mut()
+            .query::<(&ChainWordNode, &ArenaRect, &Visibility)>();
+        q.iter(app.world())
+            .find(|(n, _, v)| n.0 == seat && **v != Visibility::Hidden)
+            .map(|(_, r, _)| r.0.min)
+    };
+    for _ in 0..22 {
+        game.step();
+    }
+    game.show_in(&mut app);
+    assert_eq!(shown(&mut app), None);
+    game.step();
+    game.show_in(&mut app);
+    let (x, y) = game.arena.effects(seat).word().unwrap().cell;
+    let at = SeatLayout::of(seat, 2).field + vec2((5 + 30 * x) as f32, (28 * (9 - y)) as f32);
+    assert_eq!(shown(&mut app), Some(at));
+    let mut q = app.world_mut().query::<(
+        &ChainWordPart,
+        &ArenaRect,
+        &ImageNode,
+        &Visibility,
+        &ChildOf,
+    )>();
+    let parts: Vec<_> = q
+        .iter(app.world())
+        .filter(|(.., c)| {
+            app.world()
+                .get::<ChainWordNode>(c.parent())
+                .is_some_and(|n| n.0 == seat)
+        })
+        .map(|(p, r, i, v, _)| {
+            let tile = i.rect.unwrap();
+            (*p, r.0.min.x, tile.min.x.round(), *v != Visibility::Hidden)
+        })
+        .collect();
+    assert!(parts.contains(&(ChainWordPart::Word, 6.0, 200.0, true)));
+    assert!(parts.contains(&(ChainWordPart::Ones, -20.0, 20.0, true)));
+    assert!(
+        parts
+            .iter()
+            .any(|p| p.0 == ChainWordPart::Tens && p.1 == -40.0 && !p.3)
+    );
+    for _ in 0..20 {
+        game.step();
+    }
+    game.show_in(&mut app);
+    assert_eq!(shown(&mut app), Some(at - vec2(0.0, 42.0)));
+}
+
+/// Eight digits, 20 px apart, at the inner side of each field.
+#[test]
+fn the_score_has_eight_digits_at_the_fields_inner_side() {
+    use puyovs_client::ui::arena::ScoreDigit;
+    let (mut app, _data) = effects_arena();
+    app.update();
+    let mut q = app
+        .world_mut()
+        .query::<(&ScoreDigit, &ArenaRect, &Node, &ImageNode)>();
+    let mut digits: Vec<_> = q
+        .iter(app.world())
+        .filter(|(_, _, n, _)| n.display != Display::None)
+        .map(|(d, r, _, _)| (d.0, d.1, r.0))
+        .collect();
+    digits.sort_by_key(|d| (d.0, d.1));
+    assert_eq!(digits.len(), 16);
+    for (seat, i, rect) in digits {
+        let left = [48.0 + 26.0, 400.0 + 6.0][seat] + 20.0 * i as f32;
+        assert_eq!(rect, Rect::new(left, 428.0, left + 20.0, 462.0));
+    }
+}
+
+/// Effect sprites are kept and used again: a whole game makes no more of
+/// them than its busiest link needs. Nothing moves while no Tick is played,
+/// and a new game starts without any.
+#[test]
+fn effect_sprites_are_reused_freeze_on_pause_and_clear_on_a_new_round() {
+    let (mut app, _data) = effects_arena();
+    use puyovs_core::game::{RoomOptions, RuleSetKind};
+    // Fever chains, so that links are many and of every size.
+    let mut game = CpuGame::with(RuleSetKind::NonStopFever, 11, RoomOptions::default());
+    let mut needed = [16; 2];
+    for _ in 0..8 {
+        to_link(&mut game);
+        for _ in 0..60 {
+            app.insert_resource(game.arena.clone());
+            app.update();
+            for (seat, n) in needed.iter_mut().enumerate() {
+                *n = game.arena.effects(seat).sprites_ahead().max(*n);
+            }
+            game.step();
+        }
+        assert_eq!(effect_slots(&mut app), needed.iter().sum::<usize>());
+    }
+    let slots = effect_slots(&mut app);
+    // Mid-burst, with no Tick played, every frame is the same.
+    let seat = to_link(&mut game);
+    for _ in 0..30 {
+        game.step();
+    }
+    app.insert_resource(game.arena.clone());
+    app.update();
+    let frozen = drawn_effects(&mut app, seat);
+    assert!(!frozen.is_empty());
+    for _ in 0..5 {
+        app.update();
+        assert_eq!(drawn_effects(&mut app, seat), frozen);
+    }
+    // A new Match in the same arena: nothing left over.
+    app.insert_resource(CpuGame::new().arena);
+    app.update();
+    assert!(drawn_effects(&mut app, 0).is_empty() && drawn_effects(&mut app, 1).is_empty());
+    assert_eq!(effect_slots(&mut app), slots);
 }
 
 #[test]

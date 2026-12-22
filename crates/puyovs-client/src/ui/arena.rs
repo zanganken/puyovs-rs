@@ -5,7 +5,7 @@
 //! [`ArenaFit`] area; every frame it draws the [`ArenaMatch`]: fields
 //! (background, death cross, linked puyo sprites, the falling piece),
 //! borders, next-piece holders, garbage trays, score digits and win/lose
-//! art, the attack and defence lights, and in the Fever Rule Sets the fever
+//! art, popping puyos and their particles, chain words, the attack and defence lights, and in the Fever Rule Sets the fever
 //! gauge, fever time and the fever field's background. Falling, squash and
 //! bounce, and the animations [`crate::show`] steps per Tick (the next
 //! pair's slide, the piece's turn and slide, eyes, the score flash, the
@@ -23,23 +23,27 @@
 //! [`ArenaText`].
 
 use super::{pixels, theme};
+use crate::effects::{self, FieldSprite};
 use crate::play::{ArenaMatch, Cue};
-use crate::show::{self, SeatShow, SpritePart};
+use crate::show::{self, ROW, SCORE_DIGITS, SeatShow, SpritePart};
 use crate::skin::ArenaSkin;
 use bevy::prelude::*;
-use puyovs_core::game::{Color as PuyoColor, Event, Match, PuyoKind, PuyoView, RuleSetKind};
+use puyovs_core::game::{Color as PuyoColor, Match, PuyoKind, PuyoView, RuleSetKind};
 
 /// Legacy's arena size.
 pub const ARENA: Vec2 = Vec2::new(640.0, 480.0);
-/// A field: 6 columns of 32 px, 12 rows of 28 px.
+/// A field: 6 columns 30 px apart ([`show::column_centre`]), 12 rows of
+/// 28 px.
 pub const FIELD: Vec2 = Vec2::new(192.0, 336.0);
-const COLUMN: f32 = 32.0;
-const ROW: f32 = 28.0;
 const PUYO: f32 = 32.0;
 const NEXT_HOLDER: Vec2 = Vec2::new(65.0, 124.0);
-/// Build 31 draws the 20×34 score glyphs at about 0.9 scale, 18 px apart.
-const DIGIT: Vec2 = Vec2::new(18.0, 31.0);
-const DIGITS: usize = 10;
+/// The score's glyphs, at the art's own size and side by side, as Legacy
+/// draws them. Eight fill 0.83 of the field's width; in the official games
+/// they fill 0.80.
+const DIGIT: Vec2 = Vec2::new(20.0, 34.0);
+const SCORE_Y: f32 = 344.0;
+/// Space between the score and the field's edge (`ScoreCounter::init`).
+const SCORE_MARGIN: f32 = 6.0;
 const TRAY_SPRITES: usize = 6;
 const VISIBLE_ROWS: i32 = 12;
 
@@ -119,6 +123,18 @@ impl SeatLayout {
     }
 }
 
+/// The score's left edge, in Seat units. With two Seats each score is at
+/// the field's inner side, as in the official games; otherwise it is
+/// centred, as they do with four.
+fn score_x(seat: usize, seats: usize) -> f32 {
+    let spare = FIELD.x - DIGIT.x * SCORE_DIGITS as f32;
+    match (seats, seat) {
+        (2, 0) => spare - SCORE_MARGIN,
+        (2, _) => SCORE_MARGIN,
+        _ => spare / 2.0,
+    }
+}
+
 /// A Seat's field: puyos drawn in it are clipped to it, as in Legacy.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct FieldNode(pub usize);
@@ -143,7 +159,7 @@ pub struct DeathCross(pub usize, pub usize);
 
 /// The sprite for board cell `(x, y)` of a Seat.
 #[derive(Component, Debug, Clone, Copy)]
-struct CellSprite {
+pub(crate) struct CellSprite {
     seat: usize,
     x: i32,
     y: i32,
@@ -192,8 +208,59 @@ pub struct TraySprite {
     pub index: usize,
 }
 
+/// Digit `.1` of Seat `.0`'s score, from the left.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScoreDigit(pub usize, pub usize);
+
+/// The node a Seat's field effects are drawn in, over the field's puyos and
+/// under the falling piece.
 #[derive(Component, Debug, Clone, Copy)]
-struct ScoreDigit(usize, usize);
+struct EffectLayer {
+    seat: usize,
+    /// How many [`EffectSprite`]s it has. They are kept for the arena's
+    /// life and hidden while unused.
+    slots: usize,
+}
+
+/// Sprite `slot` of a Seat's field effects, drawn back to front: it shows
+/// whatever is `slot`th in [`effects::SeatEffects::sprites`]. It is moved
+/// and sized by its transform alone, which needs no new layout.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct EffectSprite {
+    pub seat: usize,
+    pub slot: usize,
+}
+
+/// A Seat's chain word, over its field and border.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ChainWordNode(pub usize);
+
+/// A sprite of the [`ChainWordNode`] it is a child of.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainWordPart {
+    Ones,
+    Tens,
+    /// "Chain!".
+    Word,
+}
+
+impl ChainWordPart {
+    /// Its place from the word's origin, and its size (`ChainWord::draw`).
+    fn rect(self, scale: f32) -> ArenaRect {
+        let (x, width) = match self {
+            Self::Tens => (-40.0, 20.0),
+            Self::Ones => (-20.0, 20.0),
+            Self::Word => (6.0, 90.0),
+        };
+        ArenaRect::new(x * scale, 0.0, width * scale, WORD_HEIGHT * scale)
+    }
+}
+
+const WORD_HEIGHT: f32 = 42.0;
+
+/// The chain word as text, without the skin's art.
+#[derive(Component, Debug, Clone, Copy)]
+struct ChainWordText;
 
 /// The score as text, without the skin's digits.
 #[derive(Component, Debug, Clone, Copy)]
@@ -233,12 +300,6 @@ fn puyo_tile(kind: PuyoKind, links: u32) -> Rect {
         PuyoKind::Color(c) => tile(links, c as u32),
         PuyoKind::Nuisance => tile(6, 12),
     }
-}
-
-/// A colour puyo's popping tile (`ColorPuyo::updateSprite`).
-fn pop_tile(color: PuyoColor) -> Rect {
-    let c = color as u32;
-    tile(2 * (c / 2), 12 + c % 2)
 }
 
 /// The garbage tray's sprites for `amount` (`NuisanceTray::update`): six at
@@ -359,7 +420,7 @@ pub fn spawn_arena(
                 ChildOf(field),
                 DeathCross(seat, i),
                 sprite(ArenaRect::new(
-                    (64.0 + 32.0 * i as f32) * s,
+                    show::cell_left(2 + i as i32) * s,
                     0.0,
                     PUYO * s,
                     PUYO * s,
@@ -395,6 +456,25 @@ pub fn spawn_arena(
                 ));
             }
         }
+        let effects = commands
+            .spawn((
+                ChildOf(field),
+                EffectLayer {
+                    seat,
+                    slots: INITIAL_EFFECT_SLOTS,
+                },
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100),
+                    height: percent(100),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .id();
+        for slot in 0..INITIAL_EFFECT_SLOTS {
+            spawn_effect_sprite(commands, effects, seat, slot, s);
+        }
         for i in 0..4 {
             commands.spawn((
                 ChildOf(field),
@@ -408,6 +488,9 @@ pub fn spawn_arena(
                 .spawn((ChildOf(root), sprite(l.at(-13.0, -19.0, 218.0, 374.0))))
                 .insert(ImageNode::new(border.clone()));
         }
+        // The chain word, over the border and under the rest
+        // (`Player::draw`); it may hang out of the field.
+        spawn_chain_word(commands, root, seat, s, skin);
         // The next-piece holder; puyos are clipped to it.
         let holder_image = if l.local { &bg.next_r } else { &bg.next_l };
         let holder = commands
@@ -525,11 +608,11 @@ pub fn spawn_arena(
             }
         }
         if bg.score.is_some() {
-            for i in 0..DIGITS {
+            for i in 0..SCORE_DIGITS {
                 commands.spawn((
                     ChildOf(root),
                     ScoreDigit(seat, i),
-                    sprite(l.at(6.0 + DIGIT.x * i as f32, 344.0, DIGIT.x, DIGIT.y)),
+                    sprite(digit_rect(seat, seats, i)),
                 ));
             }
         } else {
@@ -618,6 +701,78 @@ pub fn spawn_arena(
         .entity(layer)
         .insert(LightSlots(INITIAL_LIGHT_SLOTS));
     root
+}
+
+/// Where digit `i` of a Seat's score is.
+fn digit_rect(seat: usize, seats: usize, i: usize) -> ArenaRect {
+    let x = score_x(seat, seats) + DIGIT.x * i as f32;
+    SeatLayout::of(seat, seats).at(x, SCORE_Y, DIGIT.x, DIGIT.y)
+}
+
+/// Effect sprites a Seat's field starts with: enough for a link of four
+/// puyos and the particles they burst into. A bigger link makes more.
+const INITIAL_EFFECT_SLOTS: usize = 16;
+
+fn spawn_effect_sprite(
+    commands: &mut Commands,
+    layer: Entity,
+    seat: usize,
+    slot: usize,
+    scale: f32,
+) {
+    commands.spawn((
+        ChildOf(layer),
+        EffectSprite { seat, slot },
+        Visibility::Hidden,
+        sprite(ArenaRect::new(0.0, 0.0, PUYO * scale, PUYO * scale)),
+    ));
+}
+
+fn spawn_chain_word(
+    commands: &mut Commands,
+    root: Entity,
+    seat: usize,
+    scale: f32,
+    skin: &ArenaSkin,
+) {
+    let word = commands
+        .spawn((
+            ChildOf(root),
+            ChainWordNode(seat),
+            Visibility::Hidden,
+            ArenaRect::new(0.0, 0.0, 96.0 * scale, WORD_HEIGHT * scale),
+            Node {
+                position_type: PositionType::Absolute,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .id();
+    let Some(art) = &skin.background.chain else {
+        commands.spawn((
+            ChildOf(word),
+            ChainWordText,
+            Text::default(),
+            ArenaText(30.0 * scale),
+            theme::font_weight(30.0, 900),
+            TextColor(Color::srgb_u8(0xff, 0xf0, 0x40)),
+            TextLayout::no_wrap(),
+            Pickable::IGNORE,
+        ));
+        return;
+    };
+    for part in [
+        ChainWordPart::Word,
+        ChainWordPart::Ones,
+        ChainWordPart::Tens,
+    ] {
+        commands
+            .spawn((ChildOf(word), part, sprite(part.rect(scale))))
+            .insert(ImageNode {
+                rect: Some(Rect::new(200.0, 0.0, 290.0, WORD_HEIGHT)),
+                ..ImageNode::new(art.clone()).with_mode(NodeImageMode::Stretch)
+            });
+    }
 }
 
 /// Lights drawn at once before more sprites are made: two Seats' links
@@ -730,20 +885,24 @@ fn root_scale(
 /// Sizes every [`ArenaRect`] and [`ArenaText`] at its arena's scale.
 pub(crate) fn apply_arena_rects(
     changed_roots: Query<(), Changed<ArenaRoot>>,
-    mut rects: Query<(Entity, Ref<ArenaRect>, &mut Node)>,
+    mut rects: Query<(Entity, Ref<ArenaRect>, &mut Node, Has<CellSprite>)>,
     mut texts: Query<(Entity, &ArenaText, &mut TextFont)>,
     parents: Query<&ChildOf>,
     roots: Query<&ArenaRoot>,
 ) {
     let rescale = !changed_roots.is_empty();
-    for (entity, rect, mut node) in &mut rects {
+    for (entity, rect, mut node, on_field) in &mut rects {
         if !rescale && !rect.is_changed() {
             continue;
         }
         let Some((s, dpi)) = root_scale(entity, &parents, &roots) else {
             continue;
         };
-        let r = pixels::snap(rect.0, s, dpi);
+        let r = if on_field {
+            pixels::snap_puyo(rect.0, s, dpi)
+        } else {
+            pixels::snap(rect.0, s, dpi)
+        };
         node.left = px(r.min.x);
         node.top = px(r.min.y);
         node.width = px(r.width());
@@ -773,67 +932,30 @@ struct Bounce {
     end: f32,
 }
 
-/// A puyo popping.
-#[derive(Debug, Clone, Copy)]
-struct Pop {
-    seat: usize,
-    x: i32,
-    y: i32,
-    color: PuyoColor,
-    start: u32,
-    /// `m_chainPopSpeed`: 25, or 11 in fever.
-    speed: f32,
-}
-
 /// What the arena animates beyond the Match's own state.
 #[derive(Resource, Debug, Default)]
 pub struct ArenaAnimations {
     bounces: Vec<Bounce>,
-    pops: Vec<Pop>,
 }
 
 /// Legacy's bounce timer: from 2, +2 per Tick (`m_puyoBounceSpeed`), over
 /// at 50 (`m_puyoBounceEnd`), 40 in fever (`Player::startFever`).
 const BOUNCE_END: f32 = 50.0;
 const FEVER_BOUNCE_END: f32 = 40.0;
-/// `m_chainPopSpeed`: a popped group is on screen for that many Ticks; fever's is shorter (`Player::startFever`).
-const POP_SPEED: f32 = 25.0;
-const FEVER_POP_SPEED: f32 = 11.0;
 
 impl ArenaAnimations {
     fn take(&mut self, cues: Vec<(u32, Cue)>, m: &Match) {
         for (tick, cue) in cues {
-            match cue {
-                Cue::Landed { seat, x, y } => {
-                    let view = m.view().seat(seat);
-                    let end = if view.fever().active {
-                        FEVER_BOUNCE_END
-                    } else {
-                        BOUNCE_END
-                    };
-                    self.land(|x, y| view.cell(x, y), seat, (x, y), tick, end);
-                }
-                Cue::Event(Event::Popped { seat, groups, .. }) => {
-                    let speed = if m.view().seat(seat).fever().active {
-                        FEVER_POP_SPEED
-                    } else {
-                        POP_SPEED
-                    };
-                    for g in groups {
-                        for (x, y) in g.cells {
-                            self.pops.push(Pop {
-                                seat,
-                                x,
-                                y,
-                                color: g.color,
-                                start: tick,
-                                speed,
-                            });
-                        }
-                    }
-                }
-                _ => {}
-            }
+            let Cue::Landed { seat, x, y } = cue else {
+                continue;
+            };
+            let view = m.view().seat(seat);
+            let end = if view.fever().active {
+                FEVER_BOUNCE_END
+            } else {
+                BOUNCE_END
+            };
+            self.land(|x, y| view.cell(x, y), seat, (x, y), tick, end);
         }
     }
 
@@ -898,19 +1020,9 @@ impl ArenaAnimations {
             .filter(|(t, b)| *t < b.end)
     }
 
-    fn pop_at(&self, seat: usize, x: i32, y: i32, time: f32) -> Option<(f32, &Pop)> {
-        self.pops
-            .iter()
-            .find(|p| p.seat == seat && p.x == x && p.y == y)
-            .map(|p| ((time - p.start as f32).max(0.0), p))
-            .filter(|(e, p)| pop_scale(*e, p.speed).is_some())
-    }
-
     fn expire(&mut self, time: f32) {
         self.bounces
             .retain(|b| 2.0 + 2.0 * (time - b.start as f32) < b.end);
-        self.pops
-            .retain(|p| pop_scale(time - p.start as f32, p.speed).is_some());
     }
 }
 
@@ -985,23 +1097,6 @@ fn puyo_rect(l: &SeatLayout, cx: f32, bottom: f32, sx: f32, sy: f32) -> ArenaRec
     ArenaRect::new((cx - w / 2.0) * s, (bottom - h) * s, w * s, h * s)
 }
 
-/// A popped puyo's scale `e` Ticks after the pop began, `None` once gone.
-/// Legacy's timer is pre-incremented (`Puyo::pop`, `Puyo.cpp:142`), so
-/// timer = `e + 1`: 1.3 through timer 10, then
-/// `1.3 - 1.3 * (timer - 10) / speed`, deleted at timer > `speed`
-/// (`Puyo.cpp:159-165`), so `speed` Ticks are drawn.
-fn pop_scale(e: f32, speed: f32) -> Option<f32> {
-    let timer = e + 1.0;
-    if timer > speed {
-        return None;
-    }
-    Some(if timer < 10.0 {
-        1.3
-    } else {
-        1.3 - 1.3 * (timer - 10.0) / speed
-    })
-}
-
 /// The bottom edge of row `y` on the field, in Seat units.
 fn row_bottom(y: f32) -> f32 {
     ROW * (VISIBLE_ROWS as f32 - y)
@@ -1016,16 +1111,7 @@ fn cell_look(
     y: i32,
 ) -> Option<Look> {
     let view = moment.current.view().seat(seat);
-    let cx = COLUMN * x as f32 + COLUMN / 2.0;
-    if let Some((e, pop)) = anims.pop_at(seat, x, y, moment.time) {
-        let scale = pop_scale(e, pop.speed)?;
-        let bottom = row_bottom(y as f32) - ROW / 2.0 + PUYO * scale / 2.0;
-        return Some(Look::new(
-            puyo_rect(l, cx, bottom, scale, scale),
-            Some(pop_tile(pop.color)),
-            Some(PuyoKind::Color(pop.color)),
-        ));
-    }
+    let cx = show::column_centre(x);
     let p = view.cell(x, y)?;
     let rise = p.rise as f32;
     let bounce = if p.rise == 0 {
@@ -1057,13 +1143,19 @@ fn cell_look(
         } else {
             0
         };
+    // Linked upwards, it is as tall as it takes to reach under that puyo.
+    let height = if links & 2 != 0 {
+        (ROW + pixels::LINK_REACH) / PUYO
+    } else {
+        show::FIELD_SQUEEZE
+    };
     Some(Look::new(
         puyo_rect(
             l,
             cx,
             row_bottom(y as f32) - rise / 4.0 + dy + fallen,
             sx,
-            sy,
+            sy * height,
         ),
         Some(puyo_tile(p.kind, links)),
         Some(p.kind),
@@ -1314,6 +1406,145 @@ fn draw_trays(
     }
 }
 
+/// Makes the effect sprites the popping puyos will need, before the frame
+/// that shows them. None is ever despawned, so a chain makes sprites only
+/// while its links outgrow every one before.
+fn grow_effects(
+    mut commands: Commands,
+    arena: Option<Res<ArenaMatch>>,
+    mut layers: Query<(Entity, &mut EffectLayer)>,
+) {
+    let Some(arena) = arena else { return };
+    let seats = arena.current().view().seat_count();
+    for (entity, mut layer) in &mut layers {
+        if layer.seat >= seats {
+            continue;
+        }
+        let needed = arena.effects(layer.seat).sprites_ahead();
+        if needed <= layer.slots {
+            continue;
+        }
+        let scale = SeatLayout::of(layer.seat, seats).scale;
+        for slot in layer.slots..needed {
+            spawn_effect_sprite(&mut commands, entity, layer.seat, slot, scale);
+        }
+        layer.slots = needed;
+    }
+}
+
+fn set_visible(visibility: &mut Mut<Visibility>, on: bool) {
+    visibility.set_if_neq(if on {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+}
+
+/// Popping puyos and their particles.
+#[allow(clippy::type_complexity)]
+fn draw_effects(
+    arena: Option<Res<ArenaMatch>>,
+    skin: Res<ArenaSkin>,
+    mut sprites: Query<(
+        Entity,
+        &EffectSprite,
+        &mut Visibility,
+        &mut UiTransform,
+        &mut ImageNode,
+        &mut BackgroundColor,
+        &mut Node,
+    )>,
+    parents: Query<&ChildOf>,
+    roots: Query<&ArenaRoot>,
+) {
+    let Some(arena) = arena else { return };
+    let seats = arena.current().view().seat_count();
+    let drawn: Vec<Vec<FieldSprite>> = (0..seats)
+        .map(|seat| arena.effects(seat).sprites().collect())
+        .collect();
+    for (entity, e, mut visible, mut transform, mut image, mut fill, mut node) in &mut sprites {
+        let look = drawn.get(e.seat).and_then(|d| d.get(e.slot));
+        set_visible(&mut visible, look.is_some());
+        let Some(look) = look else { continue };
+        let Some((root, dpi)) = root_scale(entity, &parents, &roots) else {
+            continue;
+        };
+        let unit = SeatLayout::of(e.seat, seats).scale * root;
+        let size = if skin.puyo.is_some() {
+            look.size
+        } else {
+            Vec2::splat(look.placeholder)
+        };
+        let corner = (look.centre - Vec2::splat(PUYO / 2.0)) * unit;
+        transform.set_if_neq(UiTransform {
+            translation: Val2::px(corner.x, corner.y),
+            scale: size / PUYO,
+            ..UiTransform::IDENTITY
+        });
+        if let Some(sheet) = &skin.puyo {
+            let tile = Some(pixels::within_tile(look.tile, size * unit * dpi));
+            if image.image != *sheet {
+                image.image = sheet.clone();
+            }
+            if image.rect != tile {
+                image.rect = tile;
+            }
+        } else {
+            fill.set_if_neq(BackgroundColor(placeholder_color(look.kind)));
+            let round = BorderRadius::all(percent(50));
+            if node.border_radius != round {
+                node.border_radius = round;
+            }
+        }
+    }
+}
+
+fn draw_chain_words(
+    arena: Option<Res<ArenaMatch>>,
+    mut words: Query<(&ChainWordNode, &mut ArenaRect, &mut Visibility, &Children)>,
+    mut parts: Query<(&ChainWordPart, &mut ImageNode, &mut Visibility), Without<ChainWordNode>>,
+    mut texts: Query<&mut Text, With<ChainWordText>>,
+) {
+    let Some(arena) = arena else { return };
+    let seats = arena.current().view().seat_count();
+    for (node, mut rect, mut visible, children) in &mut words {
+        let word = (node.0 < seats)
+            .then(|| arena.effects(node.0).word())
+            .flatten();
+        set_visible(&mut visible, word.is_some());
+        let Some(word) = word else { continue };
+        let l = SeatLayout::of(node.0, seats);
+        // `ChainWord::move` scales the step by the Seat's size, and the
+        // field it is drawn in scales it again.
+        let risen = effects::WORD_RISE * l.scale * word.rises() as f32;
+        let at = word.origin() - vec2(0.0, risen);
+        rect.set_if_neq(l.at(at.x, at.y, 96.0, WORD_HEIGHT));
+        for child in children {
+            if let Ok((part, mut image, mut visible)) = parts.get_mut(*child) {
+                let digit = match part {
+                    ChainWordPart::Ones => word.chain % 10,
+                    ChainWordPart::Tens => word.chain / 10 % 10,
+                    ChainWordPart::Word => continue,
+                };
+                set_visible(
+                    &mut visible,
+                    *part == ChainWordPart::Ones || word.chain >= 10,
+                );
+                let x = 20.0 * digit as f32;
+                let tile = Rect::new(x, 0.0, x + 20.0, WORD_HEIGHT);
+                if image.rect.map(pixels::logical_tile) != Some(tile) {
+                    image.rect = Some(tile);
+                }
+            } else if let Ok(mut text) = texts.get_mut(*child) {
+                let value = format!("{} Chain!", word.chain);
+                if text.0 != value {
+                    text.0 = value;
+                }
+            }
+        }
+    }
+}
+
 /// Scores, or a link's point × bonus for a while after it.
 fn draw_scores(
     arena: Option<Res<ArenaMatch>>,
@@ -1336,7 +1567,7 @@ fn draw_scores(
         let look = glyphs(d.0)[d.1].map(|g| {
             let x = 20.0 * f32::from(g);
             Look::new(
-                SeatLayout::of(d.0, seats).at(6.0 + DIGIT.x * d.1 as f32, 344.0, DIGIT.x, DIGIT.y),
+                digit_rect(d.0, seats, d.1),
                 Some(Rect::new(x, 0.0, x + 20.0, 34.0)),
                 None,
             )
@@ -1640,8 +1871,10 @@ impl Plugin for ArenaPlugin {
             PostUpdate,
             (
                 fit_arenas,
-                advance_animations,
+                (advance_animations, grow_effects),
                 (
+                    draw_effects,
+                    draw_chain_words,
                     draw_cells,
                     draw_pieces,
                     draw_next,
@@ -1663,33 +1896,6 @@ impl Plugin for ArenaPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Legacy's popped puyo, Tick by Tick (`Puyo::pop`, `Puyo.cpp:139-157`):
-    /// `m_destroyTimer` is pre-incremented, so the first drawn Tick is 1;
-    /// scale 1.3 through timer 10, then `1.3 - 1.3 * (timer - 10) / 25`;
-    /// `destroyPuyo` (`Puyo.cpp:159-165`) deletes at timer > 25, so 25 Ticks
-    /// are drawn and the last scale is 0.52.
-    #[test]
-    fn pop_scale_matches_legacy_tick_by_tick() {
-        // Our elapsed Ticks `e` are Legacy's timer minus one.
-        for e in 0..10 {
-            assert_eq!(pop_scale(e as f32, 25.0), Some(1.3), "timer {}", e + 1);
-        }
-        let expect = [
-            (10, 1.3 - 1.3 * 1.0 / 25.0),
-            (11, 1.3 - 1.3 * 2.0 / 25.0),
-            (17, 1.3 - 1.3 * 8.0 / 25.0),
-            (24, 1.3 - 1.3 * 15.0 / 25.0),
-        ];
-        for (e, s) in expect {
-            let got = pop_scale(e as f32, 25.0).expect("visible");
-            assert!((got - s).abs() < 1e-5, "e {e}: {got} vs {s}");
-        }
-        // Timer 25 (e = 24) is the last visible Tick, at 0.52; timer 26 is gone.
-        let last = pop_scale(24.0, 25.0).expect("visible");
-        assert!((last - 0.52).abs() < 1e-5, "{last}");
-        assert_eq!(pop_scale(25.0, 25.0), None);
-    }
 
     fn column(cells: &[Option<PuyoKind>]) -> impl Fn(i32, i32) -> Option<PuyoView> + '_ {
         move |x, y| {
@@ -1767,13 +1973,5 @@ mod tests {
         anims.land(column(&cells), 0, (2, 0), 10, FEVER_BOUNCE_END);
         assert_eq!(drawn(&anims, 0, 29), Some((38.0, 1.0)));
         assert_eq!(drawn(&anims, 0, 30), None);
-    }
-
-    /// Fever pops with `m_chainPopSpeed` 11 (`Player::startFever`): the same
-    /// rule, so 11 Ticks drawn.
-    #[test]
-    fn pop_scale_visible_for_chain_pop_speed_ticks() {
-        assert!(pop_scale(10.0, 11.0).is_some());
-        assert_eq!(pop_scale(11.0, 11.0), None);
     }
 }
