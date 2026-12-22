@@ -230,7 +230,8 @@ fn a_fever_attack_light_lands_in_13_ticks() {
 }
 
 /// The path (`Player::startGarbage`): from the remembered cell's corner
-/// (`Field::getGlobalCoordinates`, `Field.cpp:143-149`) to 32 px above the
+/// (`Field::getGlobalCoordinates`, `Field.cpp:143-149`, on our columns:
+/// 5 + 30 px each, where Legacy has 32 px each) to 32 px above the
 /// middle of the receiving field's top (`getTopCoordinates(-1)`,
 /// `Field.cpp:120-126`), pulled through a middle point 96 px up and 96 px
 /// to the side away from the sender's holder (`dir` +1 for player 1,
@@ -241,19 +242,19 @@ fn the_light_path_matches_legacys_points() {
     let p2 = (vec2(400.0, 84.0), 1.0, false);
     // Player 1's link at column 3, row 5 attacks player 2.
     let path = light_path(p1, (3, 5), (p2.0, p2.1));
-    assert_eq!(path.start, vec2(144.0, 280.0));
-    assert_eq!(path.middle, vec2(48.0, 184.0));
+    assert_eq!(path.start, vec2(143.0, 280.0));
+    assert_eq!(path.middle, vec2(47.0, 184.0));
     assert_eq!(path.end, vec2(496.0, 52.0));
     // Player 2's defence at column 0, row 11 flies to its own tray.
     let path = light_path(p2, (0, 11), (p2.0, p2.1));
-    assert_eq!(path.start, vec2(400.0, 112.0));
-    assert_eq!(path.middle, vec2(496.0, 16.0));
+    assert_eq!(path.start, vec2(405.0, 112.0));
+    assert_eq!(path.middle, vec2(501.0, 16.0));
     assert_eq!(path.end, vec2(496.0, 52.0));
     // A quarter-size opponent (5 players): scaled cell and top, unscaled pull.
     let small = (vec2(400.0, 84.0), 0.5, false);
     let path = light_path(small, (2, 0), (p1.0, p1.1));
-    assert_eq!(path.start, vec2(432.0, 252.0));
-    assert_eq!(path.middle, vec2(528.0, 156.0));
+    assert_eq!(path.start, vec2(432.5, 252.0));
+    assert_eq!(path.middle, vec2(528.5, 156.0));
     assert_eq!(path.end, vec2(144.0, 52.0));
 }
 
@@ -269,7 +270,7 @@ fn the_light_and_its_tail_follow_the_bezier() {
     );
     // Worked by hand at u = 0.48: (1-u)² S + 2u(1-u) M + u² E.
     let p = path.at(0.48);
-    assert!(close(p.x, 177.1776) && close(p.y, 179.5456), "{p}");
+    assert!(close(p.x, 176.408) && close(p.y, 179.5456), "{p}");
     let mut g = Game::new(RuleSetKind::Tsu, 11);
     first_attack(&mut g);
     let light = g.lights()[0];

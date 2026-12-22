@@ -78,6 +78,21 @@ pub fn app_in(net: &LoopbackNetwork, folder: DataFolder) -> App {
     app
 }
 
+/// Gives the UI a screen of `width` × `height` screen pixels, `dpi` of them
+/// to a logical pixel. Without a renderer nothing else does: a resized
+/// `Window` changes no layout, and until this is called the screen is 0 × 0.
+pub fn set_screen(app: &mut App, width: u32, height: u32, dpi: f32) {
+    let mut cameras = app.world_mut().query::<&mut Camera>();
+    let mut camera = cameras.single_mut(app.world_mut()).expect("one camera");
+    camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+        physical_size: UVec2::new(width, height),
+        scale_factor: dpi,
+    });
+    for _ in 0..3 {
+        app.update();
+    }
+}
+
 /// Runs frames until `done` holds, failing after [`TIMEOUT`].
 pub fn update_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
     let deadline = Instant::now() + TIMEOUT;
