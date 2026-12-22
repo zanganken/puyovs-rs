@@ -2,6 +2,7 @@
 
 pub mod arena;
 pub mod charselect;
+pub mod controls;
 pub mod dock;
 pub mod end_menu;
 pub mod icons;
@@ -39,6 +40,7 @@ impl Plugin for UiScreensPlugin {
                 end_menu::EndMenuPlugin,
                 charselect::CharSelectPlugin,
                 offline::OfflineScreenPlugin,
+                controls::ControlsScreenPlugin,
             ))
             .add_systems(PreStartup, (spawn_camera, icons::draw_icons));
     }

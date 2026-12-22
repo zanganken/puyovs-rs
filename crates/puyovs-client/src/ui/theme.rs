@@ -34,6 +34,8 @@ pub const ACCENT_TEXT: Color = rgb(0x7fb8ff);
 pub const ONLINE: Color = rgb(0x44cc44);
 pub const ERROR: Color = rgb(0xe07a6a);
 pub const AMBER: Color = rgb(0xe0b050);
+/// Behind amber text: an unbound Binding cell.
+pub const AMBER_BG: Color = rgb(0x3a3018);
 /// Ready and "you" text.
 pub const GREEN: Color = rgb(0x6fcf8a);
 /// Row dividers.
