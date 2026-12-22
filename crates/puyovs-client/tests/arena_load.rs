@@ -34,6 +34,7 @@ fn ten_players_chaining() {
         ..default()
     };
     app.insert_resource(skin.clone());
+    set_screen(&mut app, 1920, 1080, 1.0);
     let parent = app
         .world_mut()
         .spawn(Node {

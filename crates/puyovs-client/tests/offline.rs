@@ -480,17 +480,9 @@ fn the_arena_scales_as_one_block_to_fit() {
     let (mut app, _data) = offline(16);
     play(&mut app);
     for (w, h) in [(640, 480), (1366, 768), (1920, 1080), (800, 1000)] {
-        let mut q = app
-            .world_mut()
-            .query_filtered::<&mut Window, With<PrimaryWindow>>();
-        q.single_mut(app.world_mut())
-            .unwrap()
-            .resolution
-            .set(w as f32, h as f32);
-        for _ in 0..3 {
-            app.update();
-        }
+        set_screen(&mut app, w, h, 1.0);
         let (arena, fit) = arena_size(&mut app);
+        assert!(fit.x > w as f32 / 2.0, "{w}x{h}: the arena's area is {fit}");
         let scale = (fit.x / 640.0).min(fit.y / 480.0);
         assert!(
             (arena.x - 640.0 * scale).abs() < 1.0 && (arena.y - 480.0 * scale).abs() < 1.0,
