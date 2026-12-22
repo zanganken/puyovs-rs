@@ -159,7 +159,7 @@ pub struct DeathCross(pub usize, pub usize);
 
 /// The sprite for board cell `(x, y)` of a Seat.
 #[derive(Component, Debug, Clone, Copy)]
-struct CellSprite {
+pub(crate) struct CellSprite {
     seat: usize,
     x: i32,
     y: i32,
@@ -885,20 +885,24 @@ fn root_scale(
 /// Sizes every [`ArenaRect`] and [`ArenaText`] at its arena's scale.
 pub(crate) fn apply_arena_rects(
     changed_roots: Query<(), Changed<ArenaRoot>>,
-    mut rects: Query<(Entity, Ref<ArenaRect>, &mut Node)>,
+    mut rects: Query<(Entity, Ref<ArenaRect>, &mut Node, Has<CellSprite>)>,
     mut texts: Query<(Entity, &ArenaText, &mut TextFont)>,
     parents: Query<&ChildOf>,
     roots: Query<&ArenaRoot>,
 ) {
     let rescale = !changed_roots.is_empty();
-    for (entity, rect, mut node) in &mut rects {
+    for (entity, rect, mut node, on_field) in &mut rects {
         if !rescale && !rect.is_changed() {
             continue;
         }
         let Some((s, dpi)) = root_scale(entity, &parents, &roots) else {
             continue;
         };
-        let r = pixels::snap(rect.0, s, dpi);
+        let r = if on_field {
+            pixels::snap_puyo(rect.0, s, dpi)
+        } else {
+            pixels::snap(rect.0, s, dpi)
+        };
         node.left = px(r.min.x);
         node.top = px(r.min.y);
         node.width = px(r.width());
@@ -1139,13 +1143,19 @@ fn cell_look(
         } else {
             0
         };
+    // Linked upwards, it is as tall as it takes to reach under that puyo.
+    let height = if links & 2 != 0 {
+        (ROW + pixels::LINK_REACH) / PUYO
+    } else {
+        show::FIELD_SQUEEZE
+    };
     Some(Look::new(
         puyo_rect(
             l,
             cx,
             row_bottom(y as f32) - rise / 4.0 + dy + fallen,
             sx,
-            sy * show::FIELD_SQUEEZE,
+            sy * height,
         ),
         Some(puyo_tile(p.kind, links)),
         Some(p.kind),

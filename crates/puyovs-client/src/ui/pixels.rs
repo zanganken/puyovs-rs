@@ -19,6 +19,21 @@ pub(crate) fn snap(rect: Rect, scale: f32, dpi: f32) -> Rect {
     }
 }
 
+/// [`snap`] for a puyo on the field: its top edge is rounded up, never
+/// down, so that rounding only ever adds to how far it reaches under the
+/// puyo above ([`LINK_REACH`]).
+pub(crate) fn snap_puyo(rect: Rect, scale: f32, dpi: f32) -> Rect {
+    let mut out = snap(rect, scale, dpi);
+    out.min.y = (rect.min.y * scale * dpi + 1.0 / 128.0).floor() / dpi;
+    out
+}
+
+/// How far a puyo linked upwards reaches under the one above it, in field
+/// pixels. The art leaves the two top rows of such a tile empty, so
+/// Legacy's 2 px overlap only just covers them, and any rounding shows the
+/// background between the two.
+pub(crate) const LINK_REACH: f32 = 2.6;
+
 /// The part of the sheet to draw `tile` from on a node `size` screen pixels
 /// big, so that linear sampling never mixes in the neighbouring tile: an
 /// enlarged tile's outermost screen pixels read its outermost texels'
@@ -108,6 +123,39 @@ mod tests {
                     }
                     let px = a.max.x * dpi;
                     assert!((px - px.round()).abs() < 1e-3, "{px}");
+                }
+            }
+        }
+    }
+
+    /// A tile linked upwards may be empty in its first two rows (red's,
+    /// yellow's and purple's are). Below the upper puyo's bottom edge the
+    /// first screen row must read a full row: texel 2.5 or further down.
+    #[test]
+    fn linked_puyos_join_down_a_column_at_every_scale() {
+        for scale in SCALES {
+            for seat in [1.0, 1.0 / 2.0, 1.0 / 3.0] {
+                for dpi in DPI {
+                    for row in 1..12 {
+                        let edge = 28.0 * row as f32 * seat;
+                        let lower = Rect::new(
+                            0.0,
+                            edge - LINK_REACH * seat,
+                            32.0 * seat,
+                            edge + 28.0 * seat,
+                        );
+                        let lower = snap_puyo(lower, scale, dpi);
+                        let upper = snap(Rect::new(0.0, 0.0, 1.0, edge), scale, dpi);
+                        let height = lower.height() * dpi;
+                        let tile = Rect::new(0.0, 0.0, 32.0, 32.0);
+                        let read = within_tile(tile, Vec2::splat(height));
+                        let k = (upper.max.y - lower.min.y) * dpi;
+                        let texel = read.min.y + (k + 0.5) * read.height() / height;
+                        assert!(
+                            texel > 2.49,
+                            "scale {scale} seat {seat} dpi {dpi} row {row}: {texel}"
+                        );
+                    }
                 }
             }
         }
