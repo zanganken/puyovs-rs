@@ -1,0 +1,141 @@
+# Test builds: a portable puyovs-client folder for play-testing, one artifact
+# per OS (Windows x86_64, Linux x86_64, macOS universal).
+#
+# How to start a build:
+#   - Push any commit to a `test-build/**` branch, e.g. the integration tip:
+#       git push origin spec/33-rust-client:refs/heads/test-build/spec-33 --force
+#   - Or, once this file is on the default branch (GitHub only offers
+#     workflow_dispatch for workflows on the default branch):
+#       gh workflow run test-builds.yml --ref <branch>
+# Download: gh run download <run-id> -n puyovs-rs-<windows|linux|macos>-<short-sha>
+#
+# The Windows artifact is the unzipped layout below; run puyovs-client.exe from
+# it. The Linux and macOS artifacts hold one <artifact-name>.tar.gz of the same
+# layout, because GitHub's artifact zips drop the executable bit.
+# pad-probe (same folder) prints what a gamepad sends and writes
+# pad-probe.txt beside itself; run it, press every button, close it.
+# Windows only: pad-probe-wgi.bat runs `pad-probe.exe --wgi`, the raw Windows
+# view; pad-probe-nofilter.bat runs `pad-probe.exe --nofilter`: gilrs without
+# the axis_dpad_to_button filter (D-pad hats as DPadX/DPadY axis values).
+# Linux and macOS get a README.txt for testers (.github/test-builds/).
+# The folder holds the `portable` marker, so Settings.json and User/ are written
+# beside the program. These are early slices of #73's packages
+# (`cargo xtask dist`): no .app, AppImage or signing yet.
+name: Test builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['test-build/**']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: puyovs-client (${{ matrix.name }}, release)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest }
+          # The oldest hosted Ubuntu, so the binaries run with an older glibc.
+          - { name: linux, os: ubuntu-22.04 }
+          # Apple Silicon runner; also cross-builds the Intel half.
+          - { name: macos, os: macos-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Release build: CI's debug test cache wouldn't help, so keep its own.
+          shared-key: test-build-${{ matrix.name }}
+      # Legacy defaults (ADR 0006) and Noto Sans CJK SC (ADR 0009), pinned and
+      # checksummed by fetch-assets; cached so reruns don't download them again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            builtin-content
+            fonts
+          key: fetched-assets-${{ hashFiles('crates/xtask/assets.sha256', 'crates/xtask/fonts.sha256') }}
+      - run: cargo xtask fetch-assets
+      # --no-default-features: release builds must not compile the BRP crates.
+      # pad-probe is a console tool for gamepad button/axis diagnosis (its own
+      # crate, gilrs only, no Bevy), built separately so features don't mix.
+      - name: Build
+        if: runner.os != 'macOS'
+        run: |
+          cargo build --release --package puyovs-client --no-default-features
+          cargo build --release --package pad-probe
+      - name: Build universal binaries
+        if: runner.os == 'macOS'
+        run: |
+          targets="--target aarch64-apple-darwin --target x86_64-apple-darwin"
+          cargo build --release $targets --package puyovs-client --no-default-features
+          cargo build --release $targets --package pad-probe
+          mkdir -p target/release
+          for bin in puyovs-client pad-probe; do
+            lipo -create -output "target/release/$bin" \
+              "target/aarch64-apple-darwin/release/$bin" "target/x86_64-apple-darwin/release/$bin"
+            lipo "target/release/$bin" -verify_arch arm64 x86_64
+          done
+      # The patched gilrs-core's own tests (vendor/README.md); its fix is Windows-only code.
+      - if: runner.os == 'Windows'
+        run: cargo test --manifest-path vendor/gilrs-core/Cargo.toml --lib
+      - name: Check that no BRP crate was compiled
+        run: |
+          tree="$(cargo tree --package puyovs-client --no-default-features -e normal --target all)"
+          if grep -E 'bevy_remote|bevy_brp' <<<"$tree"; then
+            echo "BRP crates are in the release dependency tree" >&2
+            exit 1
+          fi
+      - name: Lay out the portable folder
+        id: layout
+        run: |
+          name="puyovs-rs-${{ matrix.name }}-${GITHUB_SHA:0:7}"
+          out="dist/$name"
+          exe=""
+          [ "$RUNNER_OS" = Windows ] && exe=".exe"
+          mkdir -p "$out/fonts"
+          cp "target/release/puyovs-client$exe" "target/release/pad-probe$exe" "$out/"
+          # The client looks beside the exe for each of these (content.rs,
+          # fonts.rs::locate_cjk_fallback, data.rs::PORTABLE_MARKER).
+          cp -r builtin-content "$out/builtin-content"
+          cp fonts/NotoSansCJKsc-Regular.otf fonts/NotoSansCJK-OFL.txt "$out/fonts/"
+          cp crates/puyovs-client/assets/fonts/Inter-OFL.txt "$out/fonts/"
+          : > "$out/portable"
+          cp NOTICE LICENSE.md "$out/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            printf '@echo off\r\n"%%~dp0pad-probe.exe" --wgi\r\n' > "$out/pad-probe-wgi.bat"
+            printf '@echo off\r\n"%%~dp0pad-probe.exe" --nofilter\r\n' > "$out/pad-probe-nofilter.bat"
+            upload="$out/"
+          else
+            cp ".github/test-builds/README-${{ matrix.name }}.txt" "$out/README.txt"
+            # COPYFILE_DISABLE keeps macOS tar from adding `._` files.
+            COPYFILE_DISABLE=1 tar -czf "$out.tar.gz" -C dist "$name"
+            # grep reads the whole listing: `head` would break the pipe and fail the step.
+            tar -tvzf "$out.tar.gz" | grep -E "puyovs-client|pad-probe"
+            upload="$out.tar.gz"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "upload=$upload" >> "$GITHUB_OUTPUT"
+          find "$out" -maxdepth 2 | sort
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.layout.outputs.name }}
+          path: ${{ steps.layout.outputs.upload }}
+          retention-days: 14
+          if-no-files-found: error
