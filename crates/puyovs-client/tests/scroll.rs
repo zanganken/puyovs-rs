@@ -4,7 +4,6 @@
 
 mod common;
 
-use bevy::camera::RenderTargetInfo;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
@@ -32,22 +31,15 @@ fn settle(app: &mut App) {
     }
 }
 
-/// Sizes the window, and the camera's view of it, which headless apps don't
-/// compute: without it the layout has no window to fit.
-fn resize(app: &mut App, width: f32, height: f32) {
+/// Sizes the window, and the screen the UI is laid out on.
+fn resize(app: &mut App, width: u32, height: u32) {
     let window = window(app);
     app.world_mut()
         .get_mut::<Window>(window)
         .unwrap()
         .resolution
-        .set(width, height);
-    let mut cameras = app.world_mut().query::<&mut Camera>();
-    let mut camera = cameras.single_mut(app.world_mut()).unwrap();
-    camera.computed.target_info = Some(RenderTargetInfo {
-        physical_size: UVec2::new(width as u32, height as u32),
-        scale_factor: 1.0,
-    });
-    settle(app);
+        .set(width as f32, height as f32);
+    set_screen(app, width, height, 1.0);
 }
 
 fn click(app: &mut App, entity: Entity) {
@@ -77,7 +69,7 @@ fn controls() -> (App, tempfile::TempDir) {
     let mut app = app(&net, data.path());
     let button = find_eq(&mut app, LoginButton(LoginRequest::PlayOffline));
     click(&mut app, button);
-    resize(&mut app, 640.0, 480.0);
+    resize(&mut app, 640, 480);
     open_section(&mut app, Section::Settings);
     open_tab(&mut app, SettingsTab::Controls);
     let panel = find::<MainPanel>(&mut app);
@@ -199,7 +191,7 @@ fn a_taller_window_leaves_no_scroll_past_the_end() {
     let (mut app, _data) = controls();
     let panel = find::<MainPanel>(&mut app);
     wheel_down(&mut app, panel, 100.0);
-    resize(&mut app, 640.0, 2000.0);
+    resize(&mut app, 640, 2000);
     assert_eq!(scrolled(&app, panel), 0.0);
 }
 
@@ -222,7 +214,7 @@ fn a_scrollbar_shows_only_while_there_is_more_to_see() {
     let (mut app, _data) = controls();
     let panel = find::<MainPanel>(&mut app);
     assert!(scrollbar(&mut app, panel));
-    resize(&mut app, 1366.0, 2000.0);
+    resize(&mut app, 1366, 2000);
     assert!(!scrollbar(&mut app, panel));
 }
 
@@ -270,7 +262,7 @@ fn the_wheel_scrolls_what_is_under_it_and_the_chat_follows_until_scrolled_up() {
     let mut app = online_app(&net, data.path(), "10.0.0.1", "alice");
     let bob = Peer::log_in(&net, "10.0.0.1", "bob", &mut app);
     bob.join_lobby(&mut app);
-    resize(&mut app, 1366.0, 480.0);
+    resize(&mut app, 1366, 480);
     let chat = find::<ChatMessages>(&mut app);
     let panel = find::<MainPanel>(&mut app);
     let lines = |app: &App| app.world().get::<Children>(chat).map_or(0, |c| c.len());
@@ -316,7 +308,7 @@ fn the_arena_never_scrolls() {
     let mut app = app(&net, data.path());
     let button = find_eq(&mut app, LoginButton(LoginRequest::PlayOffline));
     click(&mut app, button);
-    resize(&mut app, 640.0, 480.0);
+    resize(&mut app, 640, 480);
     open_section(&mut app, Section::Offline);
     let choose = find::<OfflineChoose>(&mut app);
     click(&mut app, choose);
