@@ -8,7 +8,7 @@
 //! even one that goes down and up within a single frame.
 //! Losing the window's focus, or a pad disconnecting, releases every
 //! Button: whatever was held then counts again only once it is let go and
-//! pressed anew.
+//! pressed anew. So does a change of Bindings ([`crate::rebind`]).
 
 use bevy::input::InputSystems;
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
@@ -105,6 +105,43 @@ impl Default for Bindings {
     }
 }
 
+impl Bindings {
+    /// Binds `key` to `button`. A key bound to another Button moves: that
+    /// Button is left unbound and returned.
+    pub fn bind_key(&mut self, button: GameButton, key: KeyCode) -> Option<GameButton> {
+        self.keyboard.bind(button, KeyName(key))
+    }
+
+    /// Like [`Bindings::bind_key`], for the gamepad.
+    pub fn bind_pad(&mut self, button: GameButton, input: PadBinding) -> Option<GameButton> {
+        self.gamepad.bind(button, PadName(input))
+    }
+}
+
+/// Keys no Button can have: Esc (pause, cancel), F1-F12, the OS key, and
+/// keys the platform can't name, which could not be saved.
+pub fn is_reserved_key(key: KeyCode) -> bool {
+    use KeyCode::*;
+    matches!(
+        key,
+        Escape | F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 | F11 | F12
+    ) || matches!(key, SuperLeft | SuperRight | Meta | Hyper | Unidentified(_))
+}
+
+/// A and B exchanged when "Swap confirm and cancel" is on, for the
+/// in-arena menus (Legacy `swapABConfirm`): they read A as confirm and B
+/// as cancel.
+pub fn menu_buttons(buttons: Buttons, swap: bool) -> Buttons {
+    if !swap || buttons.contains(Buttons::A) == buttons.contains(Buttons::B) {
+        return buttons;
+    }
+    if buttons.contains(Buttons::A) {
+        buttons.without(Buttons::A) | Buttons::B
+    } else {
+        buttons.without(Buttons::B) | Buttons::A
+    }
+}
+
 /// One optional value per Button, saved by Button name.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +167,32 @@ impl<T> PerButton<T> {
             GameButton::Start => self.start.as_ref(),
         }
     }
+
+    pub fn get_mut(&mut self, button: GameButton) -> &mut Option<T> {
+        match button {
+            GameButton::Up => &mut self.up,
+            GameButton::Down => &mut self.down,
+            GameButton::Left => &mut self.left,
+            GameButton::Right => &mut self.right,
+            GameButton::A => &mut self.a,
+            GameButton::B => &mut self.b,
+            GameButton::Start => &mut self.start,
+        }
+    }
+}
+
+impl<T: PartialEq> PerButton<T> {
+    /// Gives `button` `value`, taking it from whichever Button had it.
+    fn bind(&mut self, button: GameButton, value: T) -> Option<GameButton> {
+        let from = GameButton::ALL
+            .into_iter()
+            .find(|b| *b != button && self.get(*b) == Some(&value));
+        if let Some(from) = from {
+            *self.get_mut(from) = None;
+        }
+        *self.get_mut(button) = Some(value);
+        from
+    }
 }
 
 /// A key, saved by its `KeyCode` name (the physical key, so a layout
@@ -138,7 +201,8 @@ impl<T> PerButton<T> {
 pub struct KeyName(pub KeyCode);
 
 /// A gamepad Binding, saved as a `GamepadButton` name, or a `GamepadAxis`
-/// name after `+` or `-`.
+/// name after `+` or `-`. A button or axis the driver gives no name is
+/// `Other:` and its code.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PadName(pub PadBinding);
 
@@ -146,6 +210,30 @@ pub struct PadName(pub PadBinding);
 /// input enums need no `serialize` feature.
 fn unit_variant<T: FromReflect>(name: &str) -> Option<T> {
     T::from_reflect(&DynamicEnum::new(name, DynamicVariant::Unit))
+}
+
+/// The name of a gamepad button or axis, its code included for `Other`.
+fn pad_part_name<T: Enum>(part: &T, code: Option<u32>) -> String {
+    match code {
+        Some(code) => format!("{OTHER}{code}"),
+        None => part.variant_name().to_owned(),
+    }
+}
+
+const OTHER: &str = "Other:";
+
+fn pad_button(name: &str) -> Option<GamepadButton> {
+    match name.strip_prefix(OTHER) {
+        Some(code) => code.parse().ok().map(GamepadButton::Other),
+        None => unit_variant(name),
+    }
+}
+
+fn pad_axis(name: &str) -> Option<GamepadAxis> {
+    match name.strip_prefix(OTHER) {
+        Some(code) => code.parse().ok().map(GamepadAxis::Other),
+        None => unit_variant(name),
+    }
 }
 
 impl Serialize for KeyName {
@@ -166,10 +254,20 @@ impl<'de> Deserialize<'de> for KeyName {
 impl Serialize for PadName {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self.0 {
-            PadBinding::Button(b) => s.serialize_str(b.variant_name()),
+            PadBinding::Button(b) => {
+                let code = match b {
+                    GamepadButton::Other(code) => Some(code),
+                    _ => None,
+                };
+                s.serialize_str(&pad_part_name(&b, code))
+            }
             PadBinding::Axis { axis, positive } => {
                 let sign = if positive { '+' } else { '-' };
-                s.serialize_str(&format!("{sign}{}", axis.variant_name()))
+                let code = match axis {
+                    GamepadAxis::Other(code) => Some(code),
+                    _ => None,
+                };
+                s.serialize_str(&format!("{sign}{}", pad_part_name(&axis, code)))
             }
         }
     }
@@ -178,13 +276,12 @@ impl Serialize for PadName {
 impl<'de> Deserialize<'de> for PadName {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let name = String::deserialize(d)?;
-        let axis = |rest: &str, positive| {
-            unit_variant(rest).map(|axis| PadBinding::Axis { axis, positive })
-        };
+        let axis =
+            |rest: &str, positive| pad_axis(rest).map(|axis| PadBinding::Axis { axis, positive });
         let binding = match name.split_at_checked(1) {
             Some(("+", rest)) => axis(rest, true),
             Some(("-", rest)) => axis(rest, false),
-            _ => unit_variant(&name).map(PadBinding::Button),
+            _ => pad_button(&name).map(PadBinding::Button),
         };
         binding
             .map(PadName)
@@ -295,6 +392,14 @@ impl ButtonSampler {
         self.pressed = Buttons::NONE;
     }
 
+    /// Starts over under new Bindings: what they read as held counts again
+    /// only once let go (the key just bound is still down).
+    fn rebound(&mut self, raw: Frame) {
+        self.held = Buttons::NONE;
+        self.pressed = Buttons::NONE;
+        self.released = raw.held | raw.pressed;
+    }
+
     /// Takes in the devices' frame. A press that is already let go counts
     /// for the next sample only, never as held.
     fn read(&mut self, raw: Frame) {
@@ -316,6 +421,7 @@ pub fn read_buttons(
     mut focus: MessageReader<WindowFocused>,
     mut connections: MessageReader<GamepadConnectionEvent>,
     mut sampler: ResMut<ButtonSampler>,
+    mut last: Local<Option<Bindings>>,
 ) {
     let lost_focus = focus.read().filter(|f| !f.focused).count() > 0;
     let disconnected = connections
@@ -330,6 +436,9 @@ pub fn read_buttons(
     let mut raw = key_buttons(&keys, bindings);
     for pad in &pads {
         raw = raw | pad_buttons(pad, bindings);
+    }
+    if last.as_ref() != Some(bindings) && last.replace(bindings.clone()).is_some() {
+        sampler.rebound(raw);
     }
     sampler.read(raw);
 }
