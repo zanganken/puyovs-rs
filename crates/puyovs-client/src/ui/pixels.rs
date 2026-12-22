@@ -2,6 +2,7 @@
 //! on whole screen pixels, and sampling that stays inside each tile. Both
 //! work on whatever sheet the skin loaded.
 
+use super::arena::EffectSprite;
 use crate::skin::ArenaSkin;
 use bevy::prelude::*;
 
@@ -22,7 +23,7 @@ pub(crate) fn snap(rect: Rect, scale: f32, dpi: f32) -> Rect {
 /// big, so that linear sampling never mixes in the neighbouring tile: an
 /// enlarged tile's outermost screen pixels read its outermost texels'
 /// centres. The inset is under half a texel, and none at the tile's size.
-fn within_tile(tile: Rect, size: Vec2) -> Rect {
+pub(crate) fn within_tile(tile: Rect, size: Vec2) -> Rect {
     let inset = |texels: f32, pixels: f32| {
         if pixels > texels {
             0.5 * (pixels - texels) / (pixels - 1.0)
@@ -46,18 +47,26 @@ pub(crate) fn logical_tile(rect: Rect) -> Rect {
     }
 }
 
-/// Keeps every puyo sheet sprite's sampling within its tile, at the size it
-/// is drawn.
+/// Keeps every sprite of the puyo sheet, the score's digits and the chain
+/// word sampling within its tile, at the size it is drawn. The field
+/// effects see to their own, as their transform sets their size.
 pub(crate) fn keep_sampling_in_tiles(
     skin: Res<ArenaSkin>,
-    mut sprites: Query<(&Node, &ComputedNode, &mut ImageNode)>,
+    mut sprites: Query<(&Node, &ComputedNode, &mut ImageNode), Without<EffectSprite>>,
 ) {
-    let Some(sheet) = &skin.puyo else { return };
+    let background = &skin.background;
+    let sheets = [&skin.puyo, &background.score, &background.chain];
+    if sheets.iter().all(|s| s.is_none()) {
+        return;
+    }
     for (node, computed, mut image) in &mut sprites {
         let (Val::Px(w), Val::Px(h)) = (node.width, node.height) else {
             continue;
         };
-        let Some(rect) = image.rect.filter(|_| image.image == *sheet) else {
+        let Some(rect) = image
+            .rect
+            .filter(|_| sheets.iter().any(|s| s.as_ref() == Some(&image.image)))
+        else {
             continue;
         };
         let size = vec2(w, h) / computed.inverse_scale_factor();
@@ -76,17 +85,27 @@ mod tests {
     const SCALES: [f32; 6] = [1.0, 1.4083333, 1.4583334, 1.6, 2.25, 0.33333334];
     const DPI: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 
+    /// Field puyos are 32 by about 30 units, 30 apart across and 28 down:
+    /// neighbours overlap by about 2 units, and never leave a pixel between
+    /// them, down to an eighth of the arena's size.
     #[test]
-    fn neighbouring_sprites_share_an_edge_on_a_whole_pixel() {
-        for s in SCALES {
+    fn neighbouring_puyos_overlap_at_every_scale() {
+        for s in SCALES.into_iter().chain([0.125, 0.2]) {
             for dpi in DPI {
-                for col in 0..5 {
+                for i in 0..11 {
                     let cell = |c: i32| {
-                        let x = 32.0 * c as f32 * s;
-                        snap(Rect::new(x, 0.0, x + 32.0 * s, 32.0 * s), 1.0, dpi)
+                        let (x, bottom) = (5.0 + 30.0 * c as f32, 28.0 * (12 - c) as f32);
+                        snap(Rect::new(x, bottom - 30.015, x + 32.0, bottom), s, dpi)
                     };
-                    let (a, b) = (cell(col), cell(col + 1));
-                    assert_eq!(a.max.x, b.min.x, "scale {s} dpi {dpi} col {col}");
+                    let (a, b) = (cell(i), cell(i + 1));
+                    let across = (a.max.x - b.min.x) * dpi;
+                    let down = (b.max.y - a.min.y) * dpi;
+                    for overlap in [across, down] {
+                        assert!(
+                            overlap > -1e-3 && (overlap - 2.0 * s * dpi).abs() < 1.1,
+                            "scale {s} dpi {dpi} cell {i}: {overlap}"
+                        );
+                    }
                     let px = a.max.x * dpi;
                     assert!((px - px.round()).abs() < 1e-3, "{px}");
                 }

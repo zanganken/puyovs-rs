@@ -243,14 +243,14 @@ fn a_turn_eases_over_8_ticks() {
 fn the_piece_slides_half_a_column_a_tick() {
     let mut a = solo(RuleSetKind::Tsu, 0, 6);
     to_move(&mut a);
-    assert_eq!(a.show(0).piece_x, 80.0, "column 2's centre");
+    assert_eq!(a.show(0).piece_x, 81.0, "column 2's centre");
     hold(&mut a, Buttons::RIGHT);
     assert_eq!(piece(&a).cells[0].0, 3);
-    assert_eq!(a.show(0).piece_x, 80.0, "drawn where it was this Tick");
+    assert_eq!(a.show(0).piece_x, 81.0, "drawn where it was this Tick");
     idle(&mut a);
     assert_eq!(a.show(0).piece_x, 96.0);
     idle(&mut a);
-    assert_eq!(a.show(0).piece_x, 112.0);
+    assert_eq!(a.show(0).piece_x, 111.0);
 }
 
 #[test]
@@ -290,18 +290,7 @@ fn the_score_flashes_point_times_bonus_for_31_ticks_after_each_link() {
     };
     assert_eq!(
         shown(&a),
-        [
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(4),
-            Some(0),
-            x,
-            Some(1)
-        ]
+        [None, None, None, None, Some(4), Some(0), x, Some(1)]
     );
     for _ in 0..30 {
         idle(&mut a);
@@ -314,20 +303,26 @@ fn the_score_flashes_point_times_bonus_for_31_ticks_after_each_link() {
     while a.show(0).flash.unwrap().bonus == 1 {
         idle(&mut a);
     }
-    assert_eq!(shown(&a)[6..], [Some(4), Some(0), x, Some(8)]);
+    assert_eq!(shown(&a)[4..], [Some(4), Some(0), x, Some(8)]);
     for _ in 0..30 {
         idle(&mut a);
     }
-    assert_eq!(shown(&a)[6..], [Some(4), Some(0), x, Some(8)]);
+    assert_eq!(shown(&a)[4..], [Some(4), Some(0), x, Some(8)]);
     idle(&mut a);
     let score = a.current().view().seat(0).score();
     // 360 for the chain, the rest soft-drop points.
     assert_eq!(score, 443);
     assert_eq!(
         shown(&a),
-        [0, 0, 0, 0, 0, 0, 0, 4, 4, 3].map(Some),
+        [0, 0, 0, 0, 0, 4, 4, 3].map(Some),
         "the score again"
     );
+    // Past 8 digits the display stays full.
+    let at = |score| a.show(0).score_glyphs(score, a.current().view().tick());
+    assert_eq!(at(12_345_678), [1, 2, 3, 4, 5, 6, 7, 8].map(Some));
+    assert_eq!(at(99_999_999), [Some(9); 8]);
+    assert_eq!(at(100_000_000), [Some(9); 8]);
+    assert_eq!(at(i32::MAX), [Some(9); 8]);
 }
 
 #[test]
@@ -442,7 +437,7 @@ fn triplets_and_quadruplets_wear_eyes_and_big_pieces_one_big_sprite() {
     assert_eq!(t.len(), 3);
     assert_eq!(t[0].tile, Rect::new(0.0, 161.0, 32.0, 224.0));
     assert_eq!(t[0].angle, 0.0);
-    assert!((t[1].pos - vec2(112.0, 12.0)).length() < 1e-3);
+    assert!((t[1].pos - vec2(110.0, 12.0)).length() < 1e-3);
     assert_eq!(t[2].tile, Rect::new(32.0, 384.0, 64.0, 416.0), "red's eyes");
     assert!((t[2].pos - vec2(80.0, -20.0)).length() < 1e-3);
     // A one-colour triplet is one L sprite.
@@ -474,7 +469,8 @@ fn triplets_and_quadruplets_wear_eyes_and_big_pieces_one_big_sprite() {
     let big = piece_sprites(&b, axis, 90.0, 32.0);
     assert_eq!(big.len(), 1);
     assert_eq!(big[0].tile, Rect::new(256.0, 224.0, 320.0, 288.0));
-    assert!((big[0].centre() - vec2(96.0, -4.0)).length() < 1e-3);
+    // Centred on its two columns, 30 px apart.
+    assert!((big[0].centre() - vec2(95.0, -4.0)).length() < 1e-3);
 }
 
 #[test]
@@ -491,10 +487,10 @@ fn a_doublets_second_puyo_orbits_the_axis() {
         flip: false,
     };
     let axis = vec2(80.0, 100.0);
-    // 32 px across, 28 down: an ellipse through the neighbouring cells.
+    // 30 px across, 28 down: an ellipse through the neighbouring cells.
     for (angle, at) in [
         (0.0, vec2(80.0, 72.0)),
-        (90.0, vec2(112.0, 100.0)),
+        (90.0, vec2(110.0, 100.0)),
         (180.0, vec2(80.0, 128.0)),
     ] {
         let s = piece_sprites(&p, axis, angle, 32.0);
