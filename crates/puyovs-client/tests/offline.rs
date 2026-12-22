@@ -1806,3 +1806,122 @@ fn effect_sprites_are_reused_freeze_on_pause_and_clear_on_a_new_round() {
     assert!(drawn_effects(&mut app, 0).is_empty() && drawn_effects(&mut app, 1).is_empty());
     assert_eq!(effect_slots(&mut app), slots);
 }
+
+#[test]
+fn a_rebind_applies_to_the_match_in_progress() {
+    use puyovs_client::controls::GameButton;
+    use puyovs_client::rebind::Device;
+    use puyovs_client::ui::controls::BindingCell;
+    use puyovs_client::ui::shell::{RailItem, SettingsTab, SettingsTabButton};
+    let (mut app, _data) = offline(16);
+    play(&mut app);
+    to_move(&mut app);
+    let rail = find_eq(&mut app, RailItem(Section::Settings));
+    activate(&mut app, rail);
+    app.update();
+    let tab = find_eq(&mut app, SettingsTabButton(SettingsTab::Controls));
+    activate(&mut app, tab);
+    app.update();
+    let cell = find_eq(
+        &mut app,
+        BindingCell {
+            button: GameButton::Left,
+            device: Device::Keyboard,
+        },
+    );
+    activate(&mut app, cell);
+    app.update();
+    key(&mut app, KeyCode::KeyJ, ButtonState::Pressed);
+    app.update();
+    let rail = find_eq(&mut app, RailItem(Section::Offline));
+    activate(&mut app, rail);
+    app.update();
+    assert!(app.world().resource::<OfflineGame>().paused);
+    tap_escape(&mut app);
+    let start = column(&app);
+    // Still held from binding it: it moves nothing until pressed anew.
+    run_ticks(&mut app, 30);
+    assert_eq!(column(&app), start);
+    key(&mut app, KeyCode::KeyJ, ButtonState::Released);
+    run_ticks(&mut app, 1);
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Pressed);
+    run_ticks(&mut app, 2);
+    key(&mut app, KeyCode::ArrowLeft, ButtonState::Released);
+    assert_eq!(column(&app), start, "the old key is unbound");
+    key(&mut app, KeyCode::KeyJ, ButtonState::Pressed);
+    run_ticks(&mut app, 2);
+    assert_eq!(column(&app), start - 1, "the new key");
+}
+
+fn tap_escape(app: &mut App) {
+    key(app, KeyCode::Escape, ButtonState::Pressed);
+    app.update();
+    key(app, KeyCode::Escape, ButtonState::Released);
+    app.update();
+}
+
+fn swap_confirm_and_cancel(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<puyovs_client::settings::Settings>()
+        .swap_confirm_cancel = true;
+}
+
+#[test]
+fn swapped_b_confirms_and_a_undoes_in_character_select() {
+    let (mut app, _data) = offline(16);
+    swap_confirm_and_cancel(&mut app);
+    set_players(&mut app, 2);
+    choose_characters(&mut app);
+    select_ticks(&mut app, 81);
+    tap(&mut app, KeyCode::KeyZ);
+    assert!(select(&app).any_chosen(), "B confirms");
+    tap(&mut app, KeyCode::KeyX);
+    assert!(!select(&app).any_chosen(), "A undoes");
+    assert!(ui_strings(&mut app).contains(&"Arrows move · B confirm · A undo".to_owned()));
+    // With nothing chosen, cancel backs out, so A doesn't confirm.
+    key(&mut app, KeyCode::KeyX, ButtonState::Pressed);
+    update_until(&mut app, "the setup", |app| {
+        view(app) == Some(OfflineView::Setup)
+    });
+}
+
+#[test]
+fn swapped_b_confirms_the_end_menu_and_a_quits_the_pause() {
+    let (mut app, _data) = offline(16);
+    swap_confirm_and_cancel(&mut app);
+    set_players(&mut app, 1);
+    choose_characters(&mut app);
+    select_ticks(&mut app, 81);
+    tap(&mut app, KeyCode::KeyZ);
+    key(&mut app, KeyCode::KeyZ, ButtonState::Pressed);
+    update_until(&mut app, "the game", |app| {
+        view(app) == Some(OfflineView::Game)
+    });
+    key(&mut app, KeyCode::KeyZ, ButtonState::Released);
+
+    tap_escape(&mut app);
+    assert!(
+        ui_strings(&mut app)
+            .iter()
+            .any(|s| s.ends_with("or A to quit."))
+    );
+    // Give up, so the end menu opens.
+    tap_escape(&mut app);
+    key(&mut app, KeyCode::Enter, ButtonState::Pressed);
+    run_ticks(&mut app, 2);
+    key(&mut app, KeyCode::Enter, ButtonState::Released);
+    update_until(&mut app, "the end menu", |app| {
+        app.world().resource::<OfflineGame>().end_menu.is_some()
+    });
+    key(&mut app, KeyCode::KeyX, ButtonState::Pressed);
+    run_ticks(&mut app, 5);
+    key(&mut app, KeyCode::KeyX, ButtonState::Released);
+    run_ticks(&mut app, 2);
+    assert!(
+        app.world().resource::<OfflineGame>().end_menu.is_some(),
+        "A does nothing"
+    );
+    let before = tick(&app);
+    key(&mut app, KeyCode::KeyZ, ButtonState::Pressed);
+    update_until(&mut app, "the rematch", |app| tick(app) < before);
+}

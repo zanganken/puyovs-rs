@@ -454,6 +454,59 @@ fn style_checkboxes(
     }
 }
 
+/// An on/off switch: `.toggle`. Insert [`Checked`] to turn it on.
+pub fn toggle(marker: impl Bundle) -> impl Bundle {
+    (
+        marker,
+        Switch,
+        Checkbox,
+        TabIndex(0),
+        Hovered::default(),
+        Node {
+            width: px(34),
+            height: px(18),
+            flex_shrink: 0.0,
+            border_radius: BorderRadius::all(px(9)),
+            ..default()
+        },
+        BackgroundColor(CARD_BORDER),
+        children![(
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(2),
+                left: px(2),
+                width: px(14),
+                height: px(14),
+                border_radius: BorderRadius::all(px(7)),
+                ..default()
+            },
+            BackgroundColor(MUTED),
+            Pickable::IGNORE,
+        )],
+    )
+}
+
+#[derive(Component, Debug, Clone, Copy)]
+struct Switch;
+
+fn style_toggles(
+    mut toggles: Query<(Has<Checked>, &Children, &mut BackgroundColor), With<Switch>>,
+    mut knobs: Query<(&mut Node, &mut BackgroundColor), Without<Switch>>,
+) {
+    for (on, children, mut fill) in &mut toggles {
+        fill.set_if_neq(BackgroundColor(if on { ACCENT } else { CARD_BORDER }));
+        for child in children {
+            if let Ok((mut node, mut knob)) = knobs.get_mut(*child) {
+                let left = px(if on { 18 } else { 2 });
+                if node.left != left {
+                    node.left = left;
+                }
+                knob.set_if_neq(BackgroundColor(if on { WHITE } else { MUTED }));
+            }
+        }
+    }
+}
+
 /// One choice of a [`Select`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Choice {
@@ -699,6 +752,7 @@ impl Plugin for WidgetsPlugin {
                     style_buttons,
                     setup_checkboxes,
                     style_checkboxes,
+                    style_toggles,
                     show_selections,
                     hover_rows,
                     show_placeholders,

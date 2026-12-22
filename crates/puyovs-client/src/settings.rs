@@ -28,6 +28,9 @@ pub struct Settings {
     pub remember_me: bool,
     /// The keyboard and gamepad Bindings of the 7 Buttons.
     pub controls: crate::controls::Bindings,
+    /// B confirms and A cancels in the in-arena menus. Local only: it is
+    /// never sent to peers.
+    pub swap_confirm_cancel: bool,
     /// Legacy's "Save chat logs": chat goes to `User/Logs/`.
     pub save_chat_logs: bool,
 }
@@ -42,6 +45,7 @@ impl Default for Settings {
             password: String::new(),
             remember_me: true,
             controls: crate::controls::Bindings::default(),
+            swap_confirm_cancel: false,
             save_chat_logs: true,
         }
     }

@@ -21,6 +21,10 @@ const ENGLISH: &[(&str, &str)] = &[
         include_str!("../assets/i18n/en/characters.ftl"),
     ),
     ("lobby.ftl", include_str!("../assets/i18n/en/lobby.ftl")),
+    (
+        "controls.ftl",
+        include_str!("../assets/i18n/en/controls.ftl"),
+    ),
 ];
 
 /// The loaded UI language.
