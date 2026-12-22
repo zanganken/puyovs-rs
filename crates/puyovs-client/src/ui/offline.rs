@@ -21,6 +21,7 @@ use crate::i18n::{Strings, Tr};
 use crate::play::{
     ArenaMatch, MAX_PLAYERS, OfflineGame, OfflineRequest, OfflineRules, OfflineSetup, OfflineView,
 };
+use crate::settings::Settings;
 use crate::skin::ArenaSkin;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
@@ -449,11 +450,17 @@ fn spawn_arena_screen(
     (screen, fit, banner)
 }
 
-fn spawn_hint(commands: &mut Commands, banner: Entity, key: &'static str) {
+/// A hint naming the menus' confirm and cancel Buttons.
+fn menu_hint(key: &'static str, swap: bool) -> Tr {
+    let (confirm, cancel) = if swap { ("B", "A") } else { ("A", "B") };
+    Tr::new(key).arg("confirm", confirm).arg("cancel", cancel)
+}
+
+fn spawn_hint(commands: &mut Commands, banner: Entity, hint: Tr) {
     commands.spawn((
         ChildOf(banner),
         BannerHint,
-        Tr::new(key),
+        hint,
         theme::font(BODY),
         TextColor(TEXT.with_alpha(DIM)),
         Node {
@@ -470,6 +477,7 @@ fn spawn_select(
     panel: Single<Entity, With<MainPanel>>,
     skin: Res<ArenaSkin>,
     select: Option<Res<CharacterSelect>>,
+    settings: Res<Settings>,
 ) {
     let players = select.map_or(1, |s| s.pickers().len());
     let (_, fit, banner) =
@@ -522,7 +530,11 @@ fn spawn_select(
             ..default()
         },
     ));
-    spawn_hint(&mut commands, banner, "select-hint");
+    spawn_hint(
+        &mut commands,
+        banner,
+        menu_hint("select-hint", settings.swap_confirm_cancel),
+    );
     commands
         .spawn((
             ChildOf(banner),
@@ -636,6 +648,7 @@ fn spawn_game(
     panel: Single<Entity, With<MainPanel>>,
     skin: Res<ArenaSkin>,
     arena: Option<Res<ArenaMatch>>,
+    settings: Res<Settings>,
 ) {
     let seats = arena.map_or(1, |a| a.current().view().seat_count());
     let (_, fit, banner) =
@@ -671,7 +684,7 @@ fn spawn_game(
                 },
             ),
             (
-                Tr::new("offline-paused-hint"),
+                menu_hint("offline-paused-hint", settings.swap_confirm_cancel),
                 ArenaText(15.0),
                 theme::font(15.0),
                 TextColor(WHITE),
@@ -691,7 +704,11 @@ fn spawn_game(
             ..default()
         },
     ));
-    spawn_hint(&mut commands, banner, "offline-hint");
+    spawn_hint(
+        &mut commands,
+        banner,
+        menu_hint("offline-hint", settings.swap_confirm_cancel),
+    );
     commands
         .spawn((
             ChildOf(banner),
@@ -717,6 +734,7 @@ fn follow_game_texts(
     game: Option<Res<OfflineGame>>,
     arena: Option<Res<ArenaMatch>>,
     strings: Res<Strings>,
+    settings: Res<Settings>,
     screens: Query<&ComputedNode, With<OfflineGameScreen>>,
     mut titles: Query<&mut Tr, (With<BannerTitle>, Without<BannerHint>)>,
     mut hints: Query<(&mut Tr, &mut Node), With<BannerHint>>,
@@ -740,13 +758,14 @@ fn follow_game_texts(
         .is_none_or(|n| n.size().x * n.inverse_scale_factor() > HINT_MIN_WIDTH);
     for (mut tr, mut node) in &mut hints {
         let menu = game.end_menu.is_some();
-        tr.set_if_neq(Tr::new(match (over, game.solo()) {
+        let key = match (over, game.solo()) {
             (true, _) if menu => "offline-hint-over",
             (true, _) => "offline-hint-done",
             (false, true) => "offline-hint",
             // Start gives up only a game alone.
             (false, false) => "offline-hint-versus",
-        }));
+        };
+        tr.set_if_neq(menu_hint(key, settings.swap_confirm_cancel));
         if node.display != shown(wide) {
             node.display = shown(wide);
         }

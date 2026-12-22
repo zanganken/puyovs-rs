@@ -17,10 +17,11 @@
 //! the same timestep.
 
 use crate::charselect::{CharacterSelect, SelectOutcome};
-use crate::controls::ButtonSampler;
+use crate::controls::{ButtonSampler, menu_buttons};
 use crate::cpu::Cpu;
 use crate::end_menu::{self, EndChoice, EndMenu};
 use crate::session::Section;
+use crate::settings::Settings;
 use crate::show::{Light, Lights, SeatShow, SeatTrays, TrayBounces};
 use bevy::prelude::*;
 use puyovs_core::game::{
@@ -458,13 +459,14 @@ fn quit_paused(
     game: Res<OfflineGame>,
     mut sampler: ResMut<ButtonSampler>,
     mut last: Local<Buttons>,
+    settings: Res<Settings>,
     mut requests: MessageWriter<OfflineRequest>,
 ) {
     if !game.paused {
         *last = Buttons::NONE;
         return;
     }
-    let held = sampler.sample();
+    let held = menu_buttons(sampler.sample(), settings.swap_confirm_cancel);
     if held.without(*last).contains(Buttons::B) {
         requests.write(OfflineRequest::Quit);
     }
@@ -476,6 +478,7 @@ fn tick_offline(
     mut game: ResMut<OfflineGame>,
     mut arena: ResMut<ArenaMatch>,
     mut sampler: ResMut<ButtonSampler>,
+    settings: Res<Settings>,
     mut requests: MessageWriter<OfflineRequest>,
 ) {
     if game.paused {
@@ -491,7 +494,7 @@ fn tick_offline(
     }
     // Legacy plays the menu before the players (`Game::playGame`).
     if let Some(menu) = game.end_menu.as_mut()
-        && let Some(choice) = menu.tick(fresh)
+        && let Some(choice) = menu.tick(menu_buttons(fresh, settings.swap_confirm_cancel))
     {
         requests.write(match choice {
             EndChoice::Rematch => OfflineRequest::Play,
@@ -532,10 +535,11 @@ fn tick_offline(
 fn tick_select(
     select: Option<ResMut<CharacterSelect>>,
     mut sampler: ResMut<ButtonSampler>,
+    settings: Res<Settings>,
     mut requests: MessageWriter<OfflineRequest>,
 ) {
     let Some(mut select) = select else { return };
-    match select.tick(sampler.sample()) {
+    match select.tick(menu_buttons(sampler.sample(), settings.swap_confirm_cancel)) {
         SelectOutcome::Choosing => {}
         SelectOutcome::Back => {
             requests.write(OfflineRequest::Undo);
